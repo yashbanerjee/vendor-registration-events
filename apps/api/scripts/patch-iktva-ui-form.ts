@@ -304,19 +304,19 @@ async function main() {
           break;
         case "renders_3d":
           field.label = "3D Renders";
-          field.description = "Add one or more files";
+          field.description = "Add one or more files (Max File Support 300MB)";
           break;
         case "cad_drawings":
           field.label = "Technical Drawings in CAD & pdf";
-          field.description = "Add one or more files";
+          field.description = "Add one or more files (Max File Support 300MB)";
           break;
         case "electrical_layout":
           field.label = "Electrical grid plan";
-          field.description = "Add one or more files";
+          field.description = "Add one or more files (Max File Support 300MB)";
           break;
         case "structural_calculations":
           field.label = "Structural calculations for complex structures (only for double decker)";
-          field.description = "Add one or more files";
+          field.description = "Add one or more files (Max File Support 300MB)";
           break;
         default:
           break;

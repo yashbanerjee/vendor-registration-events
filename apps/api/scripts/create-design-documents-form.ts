@@ -138,10 +138,10 @@ function schema(templates: { key: string; assetId: string; filename: string }[])
       field(compliance, 3, { key: "trade_license", type: "reupload", label: "Trade license / commercial registration", required: true, file: { accept: pdfAccept }, template: templateFor("trade_license") }),
       field(compliance, 4, { key: "insurance", type: "reupload", label: "Contractor's all-risk insurance with public liability cover", required: true, description: "See the insurance requirements in the sponsor manual.", file: { accept: pdfAccept }, template: templateFor("insurance") }),
       field(compliance, 5, { key: "construction_phase_plan", type: "reupload", label: "Construction plan phase", required: true, description: "PDF or image", file: { accept: pdfAccept }, template: templateFor("construction_phase_plan") }),
-      field(compliance, 6, { key: "renders_3d", type: "files", label: "3D Renders", required: true, description: "Add one or more files", file: { accept: [".pdf", ".png", ".jpg", ".jpeg"] } }),
-      field(compliance, 7, { key: "cad_drawings", type: "file", label: "Technical Drawings in CAD & pdf", required: true, description: "Add one or more files", file: { accept: pdfAccept } }),
-      field(compliance, 8, { key: "electrical_layout", type: "file", label: "Electrical grid plan", required: true, description: "Add one or more files", file: { accept: pdfAccept } }),
-      field(compliance, 9, { key: "structural_calculations", type: "file", label: "Structural calculations for complex structures (only for double decker)", required: false, description: "Add one or more files", file: { accept: pdfAccept } }),
+      field(compliance, 6, { key: "renders_3d", type: "files", label: "3D Renders", required: true, description: "Add one or more files (Max File Support 300MB)", file: { accept: [".pdf", ".png", ".jpg", ".jpeg"] } }),
+      field(compliance, 7, { key: "cad_drawings", type: "file", label: "Technical Drawings in CAD & pdf", required: true, description: "Add one or more files (Max File Support 300MB)", file: { accept: pdfAccept } }),
+      field(compliance, 8, { key: "electrical_layout", type: "file", label: "Electrical grid plan", required: true, description: "Add one or more files (Max File Support 300MB)", file: { accept: pdfAccept } }),
+      field(compliance, 9, { key: "structural_calculations", type: "file", label: "Structural calculations for complex structures (only for double decker)", required: false, description: "Add one or more files (Max File Support 300MB)", file: { accept: pdfAccept } }),
       field(drawings, 10, { key: "handling_order_form", type: "reupload", label: "Handling Order Form", required: false, description: "PDF or image", file: { accept: pdfAccept }, template: templateFor("handling_order_form") }),
       ...powerItems.map((item, index) =>
         field(powerSection, 11 + index, {
