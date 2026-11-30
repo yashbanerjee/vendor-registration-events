@@ -39,7 +39,7 @@ export default function ErrorsPage() {
     <div>
       <PageHeader
         title="API & upload errors"
-        description="Failed uploads and API errors are saved here and emailed to info@vedha.ae and saadbhati1002@gmail.com with the affected user details."
+        description="Failed uploads and API errors are saved here and emailed to the configured support recipients with the affected user details."
       />
       {query.isLoading ? <LoadingState label="Loading errors…" description="Fetching recent API and upload failures." /> : null}
       <div className="table-wrap">

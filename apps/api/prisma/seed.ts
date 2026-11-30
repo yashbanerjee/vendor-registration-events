@@ -20,8 +20,8 @@ async function main() {
     await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
     const organization = await tx.organization.upsert({
       where: { slug: "vehda" },
-      update: { name: "Vedha" },
-      create: { name: "Vedha", slug: "vehda" },
+      update: { name: "iktva Forum 2027" },
+      create: { name: "iktva Forum 2027", slug: "vehda" },
     });
     const permissions = new Map<string, string>();
     for (const key of ALL_PERMISSIONS) {
@@ -44,11 +44,11 @@ async function main() {
     const reviewerRole = await tx.role.findUniqueOrThrow({ where: { name: "REVIEWER" } });
     const admin = await tx.user.upsert({
       where: { email: adminEmail },
-      update: { name: "Vedha Admin", status: "ACTIVE", passwordHash: adminHash },
+      update: { name: "Admin", status: "ACTIVE", passwordHash: adminHash },
       create: {
         organizationId: organization.id,
         email: adminEmail,
-        name: "Vedha Admin",
+        name: "Admin",
         status: "ACTIVE",
         passwordHash: adminHash,
       },
@@ -83,9 +83,9 @@ async function main() {
       update: {},
       create: {
         organizationId: organization.id,
-        name: "Vedha Exhibition",
+        name: "iktva Forum 2027",
         code: "VEHDA-2026",
-        venue: "Vedha",
+        venue: "Main Venue",
         description: "Exhibition vendor registration.",
         startsAt: new Date("2026-11-12T09:00:00.000Z"),
         endsAt: new Date("2026-11-15T18:00:00.000Z"),
