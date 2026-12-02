@@ -6,7 +6,7 @@ import { COUNTRIES, isFieldVisible, type FormField, type FormSchemaDefinition } 
 import { FileLink, RemoteFileLink } from "./file-preview";
 import { isEditable } from "@/lib/locking";
 import { vendorErrorMessage } from "@/lib/errors";
-import { UploadStatus, UploadTick } from "@/components/ui";
+import { UploadStatus, UploadTick, inputClass } from "@/components/ui";
 import { cn } from "@/lib/utils";
 
 type Upload = (field: FormField, file: File) => Promise<{ documentId: string; filename: string }>;
@@ -259,7 +259,7 @@ function PowerDetailsTable({
                   <td data-label="Qty">
                     <select
                       id={id}
-                      className="ff-control h-10 w-full min-w-[4.5rem] px-2"
+                      className={cn(inputClass, "min-w-[4.5rem] pr-8")}
                       value={POWER_QTY_OPTIONS.includes(value) ? value : ""}
                       disabled={!editable}
                       aria-label={`${field.label} quantity`}
