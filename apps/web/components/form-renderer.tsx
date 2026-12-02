@@ -161,6 +161,8 @@ function isPowerQtyField(field: FormField) {
   return field.key.startsWith("power_qty_");
 }
 
+const POWER_QTY_OPTIONS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
+
 /** Order / Additional packs use boxed "Document required" cards for reupload fields. */
 function isDocumentField(field: FormField) {
   return field.type === "reupload";
@@ -171,7 +173,7 @@ function fileHint(field: FormField) {
   const formats = field.file?.accept?.map((item) => item.replace(/^\./, "").replace(/^.*\//, "").toUpperCase()).filter(Boolean) ?? [];
   const base = field.type === "image" ? "Images only" : formats.length ? `Accepted formats: ${formats.join(", ")}` : field.type === "files" ? "Add one or more files" : "PDF or image";
   const megabytes = field.file?.maxSizeBytes ? Math.max(1, Math.round(field.file.maxSizeBytes / 1_000_000)) : 0;
-  return megabytes ? `${base} – max. ${megabytes} MB` : base;
+  return megabytes ? `${base}. Max size: ${megabytes} MB` : base;
 }
 
 // A floating label is one line inside the box. A longer question goes above its field instead, so it can wrap.
@@ -255,18 +257,19 @@ function PowerDetailsTable({
                     {error ? <p className="mt-1 text-xs text-danger">{error}</p> : null}
                   </td>
                   <td data-label="Qty">
-                    <input
+                    <select
                       id={id}
                       className="ff-control h-10 w-full min-w-[4.5rem] px-2"
-                      type="number"
-                      min={0}
-                      step={1}
-                      inputMode="numeric"
-                      value={value}
+                      value={POWER_QTY_OPTIONS.includes(value) ? value : ""}
                       disabled={!editable}
                       aria-label={`${field.label} quantity`}
-                      onChange={(event) => onChange?.(field.id, event.target.value === "" ? "" : event.target.value)}
-                    />
+                      onChange={(event) => onChange?.(field.id, event.target.value)}
+                    >
+                      <option value="">—</option>
+                      {POWER_QTY_OPTIONS.map((option) => (
+                        <option key={option} value={option}>{option}</option>
+                      ))}
+                    </select>
                   </td>
                 </tr>
               );
@@ -736,10 +739,15 @@ function isStoredDocument(id: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
 }
 
-/** Catch wrong file types before upload so vendors see a clear message, not a server error. */
+/** Catch wrong file types / oversized files before upload so vendors see a clear message, not a server error. */
 function fileAcceptError(field: FormField, file: File) {
   if (field.type === "image" && !file.type.startsWith("image/")) {
     return `${field.label} must be an image.`;
+  }
+  const maxBytes = field.file?.maxSizeBytes;
+  if (maxBytes && file.size > maxBytes) {
+    const megabytes = Math.max(1, Math.round(maxBytes / 1_000_000));
+    return `${field.label} must be ${megabytes} MB or smaller.`;
   }
   const accept = field.file?.accept ?? [];
   if (!accept.length) return "";

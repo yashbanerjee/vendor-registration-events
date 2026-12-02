@@ -23,9 +23,7 @@ const requiredOrder = [
   "internet_order_form",
   "security_order_form",
   "five_star_cleaning_order_form",
-  "cleaning_order_form",
   "waste_skips_order_form",
-  "catering_order_form",
 ];
 const requiredPower = [
   "power_qty_32a_single",
@@ -38,8 +36,6 @@ const requiredPower = [
   "power_additional_notes",
 ];
 const requiredAdditional = [
-  "av_order_form",
-  "furniture_order_form",
   "contractor_vehicle_access_pass",
   "performance_bond_form",
   "on_stand_activity_form",

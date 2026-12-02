@@ -235,40 +235,110 @@ export class WorkflowService {
     return assignment.id;
   }
 
-  /** Queues the invitation email once. After a successful send the button stays disabled. */
-  async sendInvite(user: AuthContext, id: string) {
+  /** Queues the combined contractor account + submission invitation email. */
+  async sendInvite(user: AuthContext, id: string, body: unknown = {}) {
+    const input = z.object({ force: z.boolean().optional() }).parse(body ?? {});
     await this.tenant.transaction(user.organizationId, async (tx) => {
+      await this.queueInviteEmail(tx, user, id, { force: Boolean(input.force) });
+    });
+    return this.get(user, id);
+  }
+
+  /** Bulk-queue invitation emails for selected assignments. */
+  async sendInvites(user: AuthContext, body: unknown) {
+    const input = z.object({
+      assignmentIds: z.array(z.string().uuid()).min(1).max(200),
+      force: z.boolean().optional(),
+    }).parse(body);
+    const uniqueIds = [...new Set(input.assignmentIds)];
+    let sent = 0;
+    const skipped: { assignmentId: string; reason: string }[] = [];
+    for (const assignmentId of uniqueIds) {
+      try {
+        await this.tenant.transaction(user.organizationId, async (tx) => {
+          await this.queueInviteEmail(tx, user, assignmentId, { force: Boolean(input.force) });
+        });
+        sent += 1;
+      } catch (error) {
+        const reason = error instanceof ConflictException || error instanceof NotFoundException
+          ? error.message
+          : "Could not queue invitation email.";
+        skipped.push({ assignmentId, reason });
+      }
+    }
+    return { data: { sent, skipped, requested: uniqueIds.length } };
+  }
+
+  /** Create a fresh invite/portal link an organizer can copy and send manually. */
+  async inviteLink(user: AuthContext, id: string) {
+    return this.tenant.transaction(user.organizationId, async (tx) => {
       const assignment = await this.load(tx, user, id);
-      if (assignment.invitationSentAt) {
-        throw new ConflictException("The invitation email was already sent for this form.");
-      }
       if (["APPROVED", "REVOKED", "REJECTED"].includes(assignment.status)) {
-        throw new ConflictException("This assignment can no longer be invited.");
+        throw new ConflictException("This assignment no longer has an open invite link.");
       }
-      await this.issueInvitation(tx, user, {
+      const purpose = assignment.status === "CORRECTION_REQUESTED" ? "CORRECTION" : "FORM_ASSIGNMENT";
+      const invite = await this.createInviteToken(tx, user, {
         vendor: assignment.vendor,
         assignmentId: assignment.id,
-        purpose: "FORM_ASSIGNMENT",
-        kind: "invitation",
-        formName: assignment.formVersion.template.name,
-        exhibitionName: assignment.exhibition.name,
-        intro: `${user.name} assigned ${assignment.formVersion.template.name} for ${assignment.exhibition.name}.`,
-      });
-      await tx.formAssignment.update({
-        where: { id: assignment.id },
-        data: { invitationSentAt: new Date() },
+        purpose,
       });
       await this.audit.record(tx, {
         organizationId: user.organizationId,
         actorId: user.id,
         actorRole: user.roles.join(","),
-        action: "invitation.sent",
+        action: "invitation.link_created",
         resourceType: "assignment",
         resourceId: id,
         vendorId: assignment.vendorId,
       });
+      return {
+        data: {
+          link: invite.link,
+          portal: invite.portal,
+          expiresAt: invite.expiresAt.toISOString(),
+        },
+      };
     });
-    return this.get(user, id);
+  }
+
+  private async queueInviteEmail(
+    tx: Tx,
+    user: AuthContext,
+    id: string,
+    options: { force?: boolean } = {},
+  ) {
+    const assignment = await this.load(tx, user, id);
+    if (assignment.invitationSentAt && !options.force) {
+      throw new ConflictException("The invitation email was already sent for this form. Use Send again to resend it.");
+    }
+    if (["APPROVED", "REVOKED", "REJECTED"].includes(assignment.status)) {
+      throw new ConflictException("This assignment can no longer be invited.");
+    }
+    await this.issueInvitation(tx, user, {
+      vendor: assignment.vendor,
+      assignmentId: assignment.id,
+      purpose: "FORM_ASSIGNMENT",
+      kind: "invitation",
+      formName: assignment.formVersion.template.name,
+      exhibitionName: assignment.exhibition.name,
+      intro: `${user.name} assigned ${assignment.formVersion.template.name} for ${assignment.exhibition.name}.`,
+      notifyAdmins: false,
+    });
+    if (!assignment.invitationSentAt) {
+      await tx.formAssignment.update({
+        where: { id: assignment.id },
+        data: { invitationSentAt: new Date() },
+      });
+    }
+    await this.audit.record(tx, {
+      organizationId: user.organizationId,
+      actorId: user.id,
+      actorRole: user.roles.join(","),
+      action: options.force ? "invitation.resent" : "invitation.sent",
+      resourceType: "assignment",
+      resourceId: id,
+      vendorId: assignment.vendorId,
+    });
   }
 
   async resend(user: AuthContext, id: string) {
@@ -945,11 +1015,53 @@ export class WorkflowService {
     return composeEmailTemplate(key, vars, parseStored(organization?.settings).emailTemplates);
   }
 
+  private async createInviteToken(
+    tx: Tx,
+    user: AuthContext,
+    input: {
+      vendor: { id: string; email: string };
+      assignmentId: string;
+      purpose: "FORM_ASSIGNMENT" | "CORRECTION";
+    },
+  ) {
+    await tx.invitation.updateMany({
+      where: { assignmentId: input.assignmentId, purpose: input.purpose, usedAt: null, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    const organization = await tx.organization.findUnique({ where: { id: user.organizationId }, select: { settings: true } });
+    const stored = parseStored(organization?.settings);
+    const invitationHours = effectiveSettings(stored).invitationTtlHours;
+    const token = randomToken();
+    const expiresAt = new Date(Date.now() + invitationHours * 60 * 60 * 1000);
+    const invitation = await tx.invitation.create({
+      data: {
+        organizationId: user.organizationId,
+        purpose: input.purpose,
+        email: input.vendor.email,
+        tokenHash: sha256(token),
+        vendorId: input.vendor.id,
+        assignmentId: input.assignmentId,
+        expiresAt,
+        createdById: user.id,
+      },
+    });
+    const origin = env().WEB_ORIGIN.replace(/\/$/, "");
+    return {
+      invitation,
+      token,
+      invitationHours,
+      expiresAt,
+      link: `${origin}/invite/${token}`,
+      portal: `${origin}/login`,
+      stored,
+    };
+  }
+
   private async issueInvitation(
     tx: Tx,
     user: AuthContext,
     input: {
-      vendor: { id: string; email: string; companyName: string; users?: { id: string }[] };
+      vendor: { id: string; email: string; companyName: string; reference?: string; users?: { id: string }[] };
       assignmentId: string;
       purpose: "FORM_ASSIGNMENT" | "CORRECTION";
       kind: "invitation" | "invitation-changed" | "reminder" | "correction";
@@ -962,44 +1074,31 @@ export class WorkflowService {
       notifyAdmins?: boolean;
     },
   ) {
-    await tx.invitation.updateMany({
-      where: { assignmentId: input.assignmentId, purpose: input.purpose, usedAt: null, revokedAt: null },
-      data: { revokedAt: new Date() },
+    const invite = await this.createInviteToken(tx, user, {
+      vendor: input.vendor,
+      assignmentId: input.assignmentId,
+      purpose: input.purpose,
     });
-    const organization = await tx.organization.findUnique({ where: { id: user.organizationId }, select: { settings: true } });
-    const stored = parseStored(organization?.settings);
-    const invitationHours = effectiveSettings(stored).invitationTtlHours;
-    const token = randomToken();
-    const invitation = await tx.invitation.create({
-      data: {
-        organizationId: user.organizationId,
-        purpose: input.purpose,
-        email: input.vendor.email,
-        tokenHash: sha256(token),
-        vendorId: input.vendor.id,
-        assignmentId: input.assignmentId,
-        expiresAt: new Date(Date.now() + invitationHours * 60 * 60 * 1000),
-        createdById: user.id,
-      },
-    });
-    const link = `${env().WEB_ORIGIN}/invite/${token}`;
-    const idempotencyKey = `invitation:${invitation.id}`;
+    const idempotencyKey = `invitation:${invite.invitation.id}`;
     const fieldCount = input.fieldCount ?? 0;
     const vars = {
       companyName: input.vendor.companyName,
       formName: input.formName,
       exhibitionName: input.exhibitionName,
+      email: input.vendor.email,
+      portal: invite.portal,
+      vendorId: input.vendor.reference || input.vendor.id,
       intro: input.intro,
       fieldList: input.fieldList || input.intro,
       deadline: input.deadline || "the submission deadline",
-      link,
-      invitationHours,
+      link: invite.link,
+      invitationHours: invite.invitationHours,
       actorName: user.name,
       fieldCount,
       fieldCountPlural: fieldCount === 1 ? "" : "s",
     };
     const templateKey: EmailTemplateKey = input.kind;
-    const copy = composeEmailTemplate(templateKey, vars, stored.emailTemplates);
+    const copy = composeEmailTemplate(templateKey, vars, invite.stored.emailTemplates);
     const outboxTemplate = input.purpose === "CORRECTION" ? "correction" : input.kind === "reminder" ? "reminder" : "invitation";
     await this.outbox.enqueue(tx, {
       organizationId: user.organizationId,
@@ -1014,8 +1113,8 @@ export class WorkflowService {
         text: copy.body,
         actionLabel: copy.actionLabel,
         vars,
-        link: `/invite/${token}`,
-        actionUrl: link,
+        link: `/invite/${invite.token}`,
+        actionUrl: invite.link,
         audience: "vendor",
         idempotencyKey,
       },

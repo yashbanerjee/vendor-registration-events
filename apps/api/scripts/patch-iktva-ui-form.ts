@@ -50,14 +50,10 @@ const orderForms: ReuploadSpec[] = [
   { key: "internet_order_form", label: "Internet Connection Order Form", required: false, filename: "Internet_Connection_Order_Form.pdf" },
   { key: "security_order_form", label: "Security Order Form", required: false, filename: "Security_Order_Form.pdf" },
   { key: "five_star_cleaning_order_form", label: "5 Star Cleaning Order Form", required: false, filename: "5_Star_Cleaning_Order_Form.pdf" },
-  { key: "cleaning_order_form", label: "Cleaning order form", required: false, filename: "Cleaning_order_form.pdf" },
   { key: "waste_skips_order_form", label: "Waste Skips Order Form", required: false, filename: "Waste_Skips_Order_Form.pdf" },
-  { key: "catering_order_form", label: "Catering order form", required: false, filename: "Catering_order_form.pdf" },
 ];
 
 const additionalDocs: ReuploadSpec[] = [
-  { key: "av_order_form", label: "AV order form", required: false, filename: "AV_order_form.pdf" },
-  { key: "furniture_order_form", label: "Furniture order form", required: false, filename: "Furniture_order_form.pdf" },
   { key: "contractor_vehicle_access_pass", label: "Contractor & Vehicle Access Pass", required: true, filename: "Contractor_Vehicle_Access_Pass.pdf" },
   { key: "performance_bond_form", label: "Performance Bond Form", required: true, filename: "Performance_Bond_Form.pdf" },
   { key: "on_stand_activity_form", label: "On stand activity Form", required: false, filename: "On_stand_activity_Form.pdf" },
@@ -161,7 +157,7 @@ function ensureReupload(
     existing.sectionId = sectionId;
     existing.order = order;
     existing.description = "PDF or image";
-    existing.file = { accept: pdfImageAccept };
+    existing.file = { accept: pdfImageAccept, maxSizeBytes: 500_000_000 };
     existing.template = templateAsset;
     return;
   }
@@ -175,7 +171,7 @@ function ensureReupload(
     sectionId,
     order,
     conditional: null,
-    file: { accept: pdfImageAccept },
+    file: { accept: pdfImageAccept, maxSizeBytes: 500_000_000 },
     template: templateAsset,
   });
 }
@@ -278,7 +274,7 @@ async function main() {
       schema.sections,
       /undertaking|declaration/i,
       "CONTRACTOR UNDERTAKING",
-      "Authorized representative declaration for exhibition participation.",
+      "",
       3,
     );
 
@@ -304,19 +300,24 @@ async function main() {
           break;
         case "renders_3d":
           field.label = "3D Renders";
-          field.description = "Add one or more files (Max File Support 300MB)";
+          field.description = "Add one or more files";
+          field.file = { ...(field.file ?? {}), accept: field.file?.accept ?? [".pdf", ".png", ".jpg", ".jpeg"], maxSizeBytes: 300_000_000 };
           break;
         case "cad_drawings":
           field.label = "Technical Drawings in CAD & pdf";
-          field.description = "Add one or more files (Max File Support 300MB)";
+          field.type = "files";
+          field.description = "Add one or more files";
+          field.file = { ...(field.file ?? {}), accept: [".pdf", ".dwg", ".dxf"], maxSizeBytes: 300_000_000, maxFiles: 20 };
           break;
         case "electrical_layout":
           field.label = "Electrical grid plan";
-          field.description = "Add one or more files (Max File Support 300MB)";
+          field.description = "Add one or more files";
+          field.file = { ...(field.file ?? {}), accept: field.file?.accept ?? [".pdf"], maxSizeBytes: 300_000_000 };
           break;
         case "structural_calculations":
           field.label = "Structural calculations for complex structures (only for double decker)";
-          field.description = "Add one or more files (Max File Support 300MB)";
+          field.description = "Add one or more files";
+          field.file = { ...(field.file ?? {}), accept: field.file?.accept ?? [".pdf"], maxSizeBytes: 300_000_000 };
           break;
         default:
           break;
@@ -335,6 +336,16 @@ async function main() {
       resolvedTemplates.set(spec.key, resolved);
       ensureReupload(schema.fields, additionalId, spec, order++, resolved);
     }
+
+    // Drop retired order/additional fields that must not reappear on re-run.
+    const retiredKeys = new Set([
+      "cleaning_order_form",
+      "catering_order_form",
+      "av_order_form",
+      "furniture_order_form",
+      "electrical_order_form",
+    ]);
+    schema.fields = schema.fields.filter((field) => !retiredKeys.has(field.key));
 
     for (const field of schema.fields) {
       if (field.sectionId !== undertakingId) continue;

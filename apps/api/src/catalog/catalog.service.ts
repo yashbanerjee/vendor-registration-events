@@ -10,10 +10,7 @@ import { decodeCursor, encodeCursor } from "../common/http";
 import { env } from "../config/env";
 import { AuditService } from "../audit/audit.service";
 import { mimeForFilename, scanBuffer } from "../documents/scan";
-import { composeEmailTemplate } from "../jobs/email-catalog";
-import { EMAIL_BRAND_NAME } from "../jobs/email-templates";
-import { OutboxService } from "../jobs/jobs.service";
-import { EMAIL_HOLD_UNTIL, effectiveSettings, parseStored } from "../platform/org-settings";
+import { effectiveSettings, parseStored } from "../platform/org-settings";
 import { TenantService } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
 import { WorkflowService } from "../workflow/workflow.service";
@@ -73,7 +70,7 @@ const vendorSchema = vendorFields.superRefine((value, ctx) => {
     ctx.addIssue({
       code: "custom",
       path: ["formVersionId"],
-      message: "Choose both an exhibition and a published form so the invitation email can be sent.",
+      message: "Choose both an exhibition and a published form so the assignment can be created.",
     });
   }
 });
@@ -149,7 +146,6 @@ export class CatalogService {
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(WorkflowService) private readonly workflow: WorkflowService,
     @Inject(StorageService) private readonly storage: StorageService,
-    @Inject(OutboxService) private readonly outbox: OutboxService,
   ) {}
 
   async listVendors(user: AuthContext, query: { cursor?: string; q?: string; status?: string; limit?: string; categoryId?: string }) {
@@ -236,16 +232,11 @@ export class CatalogService {
     const email = input.email.toLowerCase();
     const password = temporaryPassword();
     const passwordHash = await argonHash(password, argonOptions);
-    const portal = `${env().WEB_ORIGIN.replace(/\/$/, "")}/login`;
     const created = await this.tenant.transaction(user.organizationId, async (tx) => {
       const existingUser = await tx.user.findUnique({ where: { email } });
       if (existingUser) throw new ConflictException("This email already has a portal account.");
       const vendorRole = await tx.role.findUnique({ where: { name: "VENDOR" } });
-      if (!vendorRole) throw new ConflictException("Sponsor access is not configured.");
-      const organization = await tx.organization.findUnique({ where: { id: user.organizationId }, select: { name: true, settings: true } });
-      const exhibition = input.exhibitionId
-        ? await tx.exhibition.findFirst({ where: { id: input.exhibitionId, organizationId: user.organizationId }, select: { name: true } })
-        : null;
+      if (!vendorRole) throw new ConflictException("Contractor access is not configured.");
       const vendor = await tx.vendor.create({
         data: {
           organizationId: user.organizationId,
@@ -290,37 +281,7 @@ export class CatalogService {
           })),
         });
       }
-      const exhibitionName = exhibition?.name || EMAIL_BRAND_NAME;
-      const vars = {
-        portal,
-        email,
-        password,
-        companyName: vendor.companyName,
-        vendorId: vendor.reference,
-        exhibitionName,
-      };
-      const copy = composeEmailTemplate("credentials", vars, parseStored(organization?.settings).emailTemplates);
-      const mailSettings = effectiveSettings(parseStored(organization?.settings));
-      await this.outbox.enqueue(tx, {
-        organizationId: user.organizationId,
-        type: "email.credentials",
-        idempotencyKey: `credentials:${vendor.id}`,
-        availableAt: mailSettings.emailSendEnabled ? new Date() : EMAIL_HOLD_UNTIL,
-        payload: {
-          to: email,
-          userId: account.id,
-          template: "credentials",
-          audience: "vendor",
-          subject: copy.subject,
-          title: copy.title,
-          text: copy.body,
-          actionLabel: copy.actionLabel,
-          vars,
-          link: "/login",
-          actionUrl: portal,
-          idempotencyKey: `credentials:${vendor.id}`,
-        },
-      });
+      // Account + submission details are emailed only when an organizer taps Send mail.
       await this.audit.record(tx, {
         organizationId: user.organizationId,
         actorId: user.id,
@@ -329,7 +290,7 @@ export class CatalogService {
         resourceType: "vendor",
         resourceId: vendor.id,
         vendorId: vendor.id,
-        newValue: { reference: vendor.reference, email: vendor.email, credentialsEmailed: true },
+        newValue: { reference: vendor.reference, email: vendor.email, userId: account.id, credentialsEmailed: false },
       });
       if (input.formVersionId && input.exhibitionId) {
         await this.workflow.createAssignment(tx, user, {

@@ -13,10 +13,7 @@ import { z } from "zod";
 import type { AuthContext } from "../common/auth";
 import { env } from "../config/env";
 import { AuditService } from "../audit/audit.service";
-import { composeEmailTemplate } from "../jobs/email-catalog";
-import { EMAIL_BRAND_NAME } from "../jobs/email-templates";
-import { OutboxService } from "../jobs/jobs.service";
-import { EMAIL_HOLD_UNTIL, effectiveSettings, parseStored } from "../platform/org-settings";
+import { effectiveSettings, parseStored } from "../platform/org-settings";
 import { TenantService } from "../prisma/prisma.service";
 const rowSchema = z.object({
   reference: z.string().min(2).max(40).regex(/^[A-Za-z0-9_-]+$/),
@@ -62,7 +59,6 @@ export class ImportsService {
   constructor(
     @Inject(TenantService) private readonly tenant: TenantService,
     @Inject(AuditService) private readonly audit: AuditService,
-    @Inject(OutboxService) private readonly outbox: OutboxService,
   ) {}
 
   template() {
@@ -128,7 +124,6 @@ export class ImportsService {
       const password = temporaryPassword();
       prepared.push({ row, password, passwordHash: await argonHash(password, argonOptions) });
     }
-    const portal = `${env().WEB_ORIGIN.replace(/\/$/, "")}/login`;
     const job = await this.tenant.transaction(user.organizationId, async (tx) => {
       const created = await tx.importJob.create({
         data: {
@@ -144,9 +139,6 @@ export class ImportsService {
       const seenReferences = new Set<string>();
       const vendorRole = await tx.role.findUnique({ where: { name: "VENDOR" } });
       if (!vendorRole) throw new ConflictException("Vendor access is not configured.");
-      const organization = await tx.organization.findUnique({ where: { id: user.organizationId }, select: { name: true, settings: true } });
-      const emailTemplates = parseStored(organization?.settings).emailTemplates;
-      const exhibitionName = EMAIL_BRAND_NAME;
       let createdCount = 0;
       let skippedCount = 0;
       let errorCount = 0;
@@ -251,7 +243,7 @@ export class ImportsService {
           },
         });
         if (!item.password || !item.passwordHash) throw new ConflictException("The account password could not be prepared.");
-        const account = await tx.user.create({
+        await tx.user.create({
           data: {
             organizationId: user.organizationId,
             email,
@@ -263,36 +255,7 @@ export class ImportsService {
             roles: { create: { roleId: vendorRole.id } },
           },
         });
-        const vars = {
-          portal,
-          email,
-          password: item.password,
-          companyName: parsed.data.companyName,
-          vendorId: vendor.reference,
-          exhibitionName,
-        };
-        const copy = composeEmailTemplate("credentials", vars, emailTemplates);
-        const mailSettings = effectiveSettings(parseStored(organization?.settings));
-        await this.outbox.enqueue(tx, {
-          organizationId: user.organizationId,
-          type: "email.credentials",
-          idempotencyKey: `credentials:${vendor.id}`,
-          availableAt: mailSettings.emailSendEnabled ? new Date() : EMAIL_HOLD_UNTIL,
-          payload: {
-            to: email,
-            userId: account.id,
-            template: "credentials",
-            audience: "vendor",
-            subject: copy.subject,
-            title: copy.title,
-            text: copy.body,
-            actionLabel: copy.actionLabel,
-            vars,
-            link: "/login",
-            actionUrl: portal,
-            idempotencyKey: `credentials:${vendor.id}`,
-          },
-        });
+        // Account + submission details are emailed only when an organizer taps Send mail.
         createdCount += 1;
         createdVendorIds.push(vendor.id);
         await tx.importJobRow.create({

@@ -90,7 +90,7 @@ async function main() {
       schema.sections,
       /electric(al)? power order/i,
       "Electric Power Order",
-      "Select quantities for the power points you need, then add any extra remarks. No prices are shown in this section.",
+      "Select quantities for the power points you need. No prices are shown in this section.",
       powerOrder,
     );
 
@@ -108,13 +108,17 @@ async function main() {
     POWER_ITEMS.forEach((item, index) => {
       ensureField(schema.fields, powerSectionId, {
         key: item.key,
-        type: "number",
+        type: "select",
         label: item.label,
         description: undefined,
         required: false,
-        placeholder: "0",
+        placeholder: "Select qty",
         order: index + 1,
-        validation: { min: 0 },
+        options: Array.from({ length: 10 }, (_, optionIndex) => {
+          const value = String(optionIndex + 1);
+          return { value, label: value };
+        }),
+        validation: { min: 1, max: 10 },
       });
     });
 

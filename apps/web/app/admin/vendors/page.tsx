@@ -54,27 +54,37 @@ function canRemind(assignment: Assignment | undefined) {
   return Boolean(assignment && !CLOSED_ASSIGNMENT.has(assignment.status));
 }
 
+function canMail(assignment: Assignment | undefined) {
+  return Boolean(assignment && !CLOSED_ASSIGNMENT.has(assignment.status));
+}
+
 function VendorActions({
   vendor,
   sending,
   reminding,
+  copying,
   onSendMail,
   onRemind,
+  onCopyLink,
   onChange,
   onDelete,
 }: {
   vendor: Vendor;
   sending: boolean;
   reminding: boolean;
-  onSendMail: (vendor: Vendor) => void;
+  copying: boolean;
+  onSendMail: (vendor: Vendor, force?: boolean) => void;
   onRemind: (vendor: Vendor) => void;
+  onCopyLink: (vendor: Vendor) => void;
   onChange: (vendor: Vendor) => void;
   onDelete: (vendor: Vendor) => void;
 }) {
   const anchorRef = useRef<HTMLSpanElement>(null);
   const [menu, setMenu] = useState<{ top: number; left: number } | null>(null);
   const assignment = vendor.assignments[0];
-  const canSend = Boolean(assignment) && !assignment.invitationSentAt;
+  const mailReady = canMail(assignment);
+  const canSendFirst = mailReady && !assignment?.invitationSentAt;
+  const canSendAgain = mailReady && Boolean(assignment?.invitationSentAt);
   const remindReady = canRemind(assignment);
 
   function toggle() {
@@ -84,8 +94,8 @@ function VendorActions({
       return;
     }
     const rect = node.getBoundingClientRect();
-    const width = 200;
-    const height = 132;
+    const width = 220;
+    const height = 180;
     const left = Math.min(Math.max(8, rect.right - width), window.innerWidth - width - 8);
     const top = rect.bottom + 4 + height > window.innerHeight ? Math.max(8, rect.top - height - 4) : rect.bottom + 4;
     setMenu({ top, left });
@@ -96,17 +106,26 @@ function VendorActions({
       {assignment ? (
         <Button
           size="sm"
-          variant={canSend ? "primary" : "secondary"}
-          disabled={!canSend || sending || reminding}
-          onClick={() => onSendMail(vendor)}
+          variant={canSendFirst || canSendAgain ? "primary" : "secondary"}
+          disabled={!mailReady || sending || reminding || copying}
+          onClick={() => onSendMail(vendor, canSendAgain)}
         >
-          {sending ? "Sending…" : assignment.invitationSentAt ? "Mail sent" : "Send mail"}
+          {sending ? "Sending…" : canSendAgain ? "Send again" : canSendFirst ? "Send mail" : "Closed"}
         </Button>
       ) : null}
       <span ref={anchorRef} className="inline-flex">
         <Button size="sm" aria-expanded={Boolean(menu)} aria-haspopup="menu" onClick={toggle}>Actions</Button>
         {menu ? (
-          <div role="menu" className="fixed z-50 w-52 rounded-md border border-border bg-surface p-1 shadow-panel" style={{ top: menu.top, left: menu.left }}>
+          <div role="menu" className="fixed z-50 w-56 rounded-md border border-border bg-surface p-1 shadow-panel" style={{ top: menu.top, left: menu.left }}>
+            <button
+              type="button"
+              role="menuitem"
+              className="block w-full rounded px-2 py-1.5 text-left text-sm hover:bg-secondary disabled:opacity-50"
+              disabled={!mailReady || copying}
+              onClick={() => { setMenu(null); onCopyLink(vendor); }}
+            >
+              {copying ? "Copying…" : "Copy portal link"}
+            </button>
             <button
               type="button"
               role="menuitem"
@@ -143,8 +162,11 @@ export default function VendorsPage() {
   const [formAssigned, setFormAssigned] = useState(false);
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [remindingId, setRemindingId] = useState<string | null>(null);
+  const [copyingId, setCopyingId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [confirmRemind, setConfirmRemind] = useState(false);
+  const [confirmBulkMail, setConfirmBulkMail] = useState(false);
+  const [bulkMailForce, setBulkMailForce] = useState(false);
   const query = useQuery({
     queryKey: ["vendors", q],
     queryFn: () => api<{ data: Vendor[] }>(`/vendors?limit=100&q=${encodeURIComponent(q)}`),
@@ -170,7 +192,7 @@ export default function VendorsPage() {
       setOpen(false);
       setForm(emptyVendor);
       setError("");
-      setNotice("Vendor created. Sponsor account credentials were emailed. Use Send mail for the form invitation.");
+      setNotice("Vendor created. Use Send mail when you are ready to email the contractor account and submission link.");
       await refresh();
     },
     onError: (caught) => setError(fieldError(caught, "Could not create the vendor.")),
@@ -184,21 +206,60 @@ export default function VendorsPage() {
     },
     onSuccess: async () => {
       setChanging(null);
-      setNotice("The form was saved. Use Send mail in the list to email the invitation once.");
+      setNotice("The form was saved. Use Send mail when you are ready to email the invitation.");
       await refresh();
     },
     onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not change the form."),
   });
   const sendMail = useMutation({
-    mutationFn: (assignmentId: string) => api(`/assignments/${assignmentId}/send-invite`, { method: "POST" }),
-    onMutate: (assignmentId) => setSendingId(assignmentId),
-    onSuccess: async () => {
-      setNotice("Invitation email queued. This vendor can only be emailed once for this form.");
+    mutationFn: ({ assignmentId, force }: { assignmentId: string; force?: boolean }) =>
+      api(`/assignments/${assignmentId}/send-invite`, { method: "POST", body: JSON.stringify({ force: Boolean(force) }) }),
+    onMutate: ({ assignmentId }) => setSendingId(assignmentId),
+    onSuccess: async (_result, variables) => {
+      setNotice(variables.force ? "Invitation email queued again." : "Invitation email queued.");
       setError("");
       await refresh();
     },
     onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not send the invitation email."),
     onSettled: () => setSendingId(null),
+  });
+  const sendBulkMail = useMutation({
+    mutationFn: ({ assignmentIds, force }: { assignmentIds: string[]; force?: boolean }) =>
+      api<{ data: { sent: number; skipped: { assignmentId: string; reason: string }[]; requested: number } }>(
+        "/assignments/invites",
+        { method: "POST", body: JSON.stringify({ assignmentIds, force: Boolean(force) }) },
+      ),
+    onSuccess: async (result, variables) => {
+      const { sent, skipped } = result.data;
+      setConfirmBulkMail(false);
+      setBulkMailForce(false);
+      setSelectedIds(new Set());
+      setError("");
+      setNotice(
+        skipped.length
+          ? `Queued ${sent} invitation email${sent === 1 ? "" : "s"}${variables.force ? " again" : ""}. ${skipped.length} skipped.`
+          : `Queued ${sent} invitation email${sent === 1 ? "" : "s"}${variables.force ? " again" : ""}.`,
+      );
+      await refresh();
+    },
+    onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not send invitation emails."),
+  });
+  const copyInviteLink = useMutation({
+    mutationFn: async (assignmentId: string) => {
+      const result = await api<{ data: { link: string; portal: string; expiresAt: string } }>(
+        `/assignments/${assignmentId}/invite-link`,
+        { method: "POST" },
+      );
+      await navigator.clipboard.writeText(result.data.link);
+      return result.data;
+    },
+    onMutate: (assignmentId) => setCopyingId(assignmentId),
+    onSuccess: () => {
+      setError("");
+      setNotice("Portal invite link copied. You can paste it and send it directly to the contractor.");
+    },
+    onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not copy the portal link."),
+    onSettled: () => setCopyingId(null),
   });
   const sendReminders = useMutation({
     mutationFn: (assignmentIds: string[]) =>
@@ -253,17 +314,19 @@ export default function VendorsPage() {
     mutationFn: () => api<{ data: { assigned: number; failed: number; failedVendorIds: string[] } }>("/assignments/bulk", { method: "POST", body: JSON.stringify({ vendorIds: importResult?.createdVendorIds ?? [], exhibitionId: bulkExhibitionId, formVersionId: bulkFormId }) }),
     onSuccess: async (result) => {
       setFormAssigned(true);
-      setNotice(`${result.data.assigned} vendors were assigned the form. Use Send mail in the list to email each invitation once.${result.data.failed ? ` ${result.data.failed} could not be assigned.` : ""}`);
+      setNotice(`${result.data.assigned} vendors were assigned the form. Select them and use Send mail to email invitations.${result.data.failed ? ` ${result.data.failed} could not be assigned.` : ""}`);
       await refresh();
     },
     onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not assign the form."),
   });
   const vendors = usePagedRows(query.data?.data ?? [], q);
   const allVendors = query.data?.data ?? [];
-  const remindableOnPage = vendors.rows.filter((vendor) => canRemind(vendor.assignments[0]));
-  const selectedRemindable = allVendors.filter((vendor) => selectedIds.has(vendor.id) && canRemind(vendor.assignments[0]));
-  const pageSelectedRemindable = remindableOnPage.filter((vendor) => selectedIds.has(vendor.id));
-  const allRemindableSelected = remindableOnPage.length > 0 && pageSelectedRemindable.length === remindableOnPage.length;
+  const mailableOnPage = vendors.rows.filter((vendor) => canMail(vendor.assignments[0]));
+  const selectedMailable = allVendors.filter((vendor) => selectedIds.has(vendor.id) && canMail(vendor.assignments[0]));
+  const selectedUnsent = selectedMailable.filter((vendor) => !vendor.assignments[0]?.invitationSentAt);
+  const selectedSent = selectedMailable.filter((vendor) => Boolean(vendor.assignments[0]?.invitationSentAt));
+  const pageSelectedMailable = mailableOnPage.filter((vendor) => selectedIds.has(vendor.id));
+  const allMailableSelected = mailableOnPage.length > 0 && pageSelectedMailable.length === mailableOnPage.length;
 
   function toggleVendor(vendorId: string, checked: boolean) {
     setSelectedIds((current) => {
@@ -274,15 +337,22 @@ export default function VendorsPage() {
     });
   }
 
-  function toggleAllRemindable(checked: boolean) {
+  function toggleAllMailable(checked: boolean) {
     setSelectedIds((current) => {
       const next = new Set(current);
-      for (const vendor of remindableOnPage) {
+      for (const vendor of mailableOnPage) {
         if (checked) next.add(vendor.id);
         else next.delete(vendor.id);
       }
       return next;
     });
+  }
+
+  function mailAssignmentIds(vendorList: Vendor[]) {
+    return vendorList
+      .map((vendor) => vendor.assignments[0])
+      .filter((assignment): assignment is Assignment => canMail(assignment))
+      .map((assignment) => assignment.id);
   }
 
   function reminderAssignmentIds(vendorList: Vendor[]) {
@@ -299,21 +369,21 @@ export default function VendorsPage() {
         <input
           type="checkbox"
           className="size-4 accent-[var(--primary)]"
-          checked={allRemindableSelected}
-          disabled={remindableOnPage.length === 0 || sendReminders.isPending}
-          aria-label="Select all vendors that can receive a deadline reminder"
-          onChange={(event) => toggleAllRemindable(event.target.checked)}
+          checked={allMailableSelected}
+          disabled={mailableOnPage.length === 0 || sendBulkMail.isPending || sendReminders.isPending}
+          aria-label="Select all vendors that can receive mail"
+          onChange={(event) => toggleAllMailable(event.target.checked)}
         />
       ),
       cell: (info) => {
         const vendor = info.row.original;
-        const ready = canRemind(vendor.assignments[0]);
+        const ready = canMail(vendor.assignments[0]);
         return (
           <input
             type="checkbox"
             className="size-4 accent-[var(--primary)]"
             checked={selectedIds.has(vendor.id)}
-            disabled={!ready || sendReminders.isPending}
+            disabled={!ready || sendBulkMail.isPending || sendReminders.isPending}
             aria-label={`Select ${vendor.companyName}`}
             onChange={(event) => toggleVendor(vendor.id, event.target.checked)}
           />
@@ -335,6 +405,18 @@ export default function VendorsPage() {
     }),
     helper.accessor("email", { header: "Email", cell: (info) => <span className="block truncate sm:max-w-[220px]" title={info.getValue()}>{info.getValue()}</span> }),
     helper.display({ id: "form", header: "Form", cell: (info) => formLabel(info.row.original) }),
+    helper.display({
+      id: "mail",
+      header: "Mail",
+      cell: (info) => {
+        const assignment = info.row.original.assignments[0];
+        if (!assignment) return <span className="text-xs text-muted">No form</span>;
+        if (CLOSED_ASSIGNMENT.has(assignment.status)) return <span className="text-xs text-muted">Closed</span>;
+        return assignment.invitationSentAt
+          ? <span className="text-xs text-[var(--success)]">Sent</span>
+          : <span className="text-xs text-muted">Not sent</span>;
+      },
+    }),
     helper.accessor("status", { header: "Status", cell: (info) => <StatusBadge status={info.getValue()} /> }),
     helper.display({
       id: "actions",
@@ -347,11 +429,12 @@ export default function VendorsPage() {
             vendor={vendor}
             sending={Boolean(assignment && sendingId === assignment.id)}
             reminding={Boolean(assignment && remindingId === assignment.id)}
-            onSendMail={(row) => {
+            copying={Boolean(assignment && copyingId === assignment.id)}
+            onSendMail={(row, force) => {
               const target = row.assignments[0];
-              if (!target || target.invitationSentAt) return;
+              if (!canMail(target)) return;
               setError("");
-              sendMail.mutate(target.id);
+              sendMail.mutate({ assignmentId: target!.id, force: Boolean(force) });
             }}
             onRemind={(row) => {
               const target = row.assignments[0];
@@ -359,6 +442,12 @@ export default function VendorsPage() {
               setError("");
               setSelectedIds(new Set([row.id]));
               setConfirmRemind(true);
+            }}
+            onCopyLink={(row) => {
+              const target = row.assignments[0];
+              if (!canMail(target)) return;
+              setError("");
+              copyInviteLink.mutate(target!.id);
             }}
             onChange={(row) => { setError(""); const current = row.assignments[0]; setNextFormId(current?.formVersion.id ?? ""); setNextExhibitionId(current?.exhibitionId ?? ""); setChanging(row); }}
             onDelete={(row) => { setError(""); setRemoving(row); }}
@@ -368,12 +457,13 @@ export default function VendorsPage() {
     }),
   ];
   const table = useReactTable({ data: vendors.rows, columns, getCoreRowModel: getCoreRowModel(), autoResetPageIndex: false });
-  const selectedCount = selectedRemindable.length;
+  const selectedCount = selectedMailable.length;
+  const selectedRemindCount = selectedMailable.filter((vendor) => canRemind(vendor.assignments[0])).length;
   return (
     <div>
       <PageHeader
         title="Vendors"
-        description="Add or import vendors, assign a form, then press Send mail once per vendor. Select one or more vendors to send deadline reminder emails."
+        description="Add or import vendors, assign a form, then select vendors to send bulk mail. Use Send again or Copy portal link if a contractor did not receive the email."
         actions={
           <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
             <Button onClick={() => void download("/imports/template", "vendor-demo.csv").catch(() => setError("Could not download the demo CSV."))}>Demo CSV</Button>
@@ -397,13 +487,27 @@ export default function VendorsPage() {
         <div className="col-span-2 flex flex-wrap items-center gap-2 sm:col-span-1 sm:justify-end">
           <Button
             variant="primary"
-            disabled={selectedCount === 0 || sendReminders.isPending}
+            disabled={selectedUnsent.length === 0 || sendBulkMail.isPending || sendReminders.isPending}
+            onClick={() => { setError(""); setBulkMailForce(false); setConfirmBulkMail(true); }}
+          >
+            {sendBulkMail.isPending && !bulkMailForce ? "Sending…" : `Send mail${selectedUnsent.length ? ` (${selectedUnsent.length})` : ""}`}
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={selectedSent.length === 0 || sendBulkMail.isPending || sendReminders.isPending}
+            onClick={() => { setError(""); setBulkMailForce(true); setConfirmBulkMail(true); }}
+          >
+            {sendBulkMail.isPending && bulkMailForce ? "Sending…" : `Send again${selectedSent.length ? ` (${selectedSent.length})` : ""}`}
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={selectedRemindCount === 0 || sendReminders.isPending || sendBulkMail.isPending}
             onClick={() => { setError(""); setConfirmRemind(true); }}
           >
-            {sendReminders.isPending ? "Sending…" : `Send deadline reminder${selectedCount ? ` (${selectedCount})` : ""}`}
+            {sendReminders.isPending ? "Sending…" : `Deadline reminder${selectedRemindCount ? ` (${selectedRemindCount})` : ""}`}
           </Button>
           {selectedCount > 0 ? (
-            <Button type="button" variant="secondary" disabled={sendReminders.isPending} onClick={() => setSelectedIds(new Set())}>
+            <Button type="button" variant="secondary" disabled={sendBulkMail.isPending || sendReminders.isPending} onClick={() => setSelectedIds(new Set())}>
               Clear selection
             </Button>
           ) : null}
@@ -463,7 +567,7 @@ export default function VendorsPage() {
               {(exhibitions.data?.data ?? []).map((exhibition) => <option key={exhibition.id} value={exhibition.id}>{exhibition.name}</option>)}
             </select>
           </Field>
-          <Field label="Form" hint="Assigns the form now. Use Send mail in the list to email the invitation once.">
+          <Field label="Form" hint="Assigns the form now. Use Send mail when you are ready to email the invitation.">
             <select className={inputClass} required value={form.formVersionId} onChange={(event) => setForm({ ...form, formVersionId: event.target.value })}>
               <option value="">Select</option>
               {publishedForms.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
@@ -484,7 +588,7 @@ export default function VendorsPage() {
               </select>
             </Field>
           ) : null}
-          <Field label="Form" hint="This replaces the current form. After saving, use Send mail once from the list.">
+          <Field label="Form" hint="This replaces the current form. After saving, use Send mail from the list.">
             <select className={inputClass} required value={nextFormId} onChange={(event) => setNextFormId(event.target.value)}>
               <option value="">Select</option>
               {publishedForms.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}

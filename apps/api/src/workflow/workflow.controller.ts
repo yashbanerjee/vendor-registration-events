@@ -62,10 +62,22 @@ export class WorkflowController {
     return this.workflow.sendDeadlineReminders(request.user!, body);
   }
 
+  @Post("assignments/invites")
+  @RequirePermissions(PERMISSIONS.assignmentsWrite)
+  sendInvites(@Req() request: AuthedRequest, @Body() body: unknown) {
+    return this.workflow.sendInvites(request.user!, body);
+  }
+
   @Post("assignments/:id/send-invite")
   @RequirePermissions(PERMISSIONS.assignmentsWrite)
-  sendInvite(@Req() request: AuthedRequest, @Param("id") id: string) {
-    return this.workflow.sendInvite(request.user!, id);
+  sendInvite(@Req() request: AuthedRequest, @Param("id") id: string, @Body() body: unknown) {
+    return this.workflow.sendInvite(request.user!, id, body);
+  }
+
+  @Post("assignments/:id/invite-link")
+  @RequirePermissions(PERMISSIONS.assignmentsWrite)
+  inviteLink(@Req() request: AuthedRequest, @Param("id") id: string) {
+    return this.workflow.inviteLink(request.user!, id);
   }
 
   @Post("assignments/:id/remind")

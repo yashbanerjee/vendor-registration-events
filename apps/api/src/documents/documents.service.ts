@@ -75,6 +75,10 @@ export class DocumentsService {
           if (field.file?.accept?.length && !fileMatchesAccept(field.file.accept, filename, mimeType)) {
             throw new ConflictException(`${field.label} must be uploaded as ${field.file.accept.join(", ")}.`);
           }
+          if (field.file?.maxSizeBytes && file.size > field.file.maxSizeBytes) {
+            const megabytes = Math.max(1, Math.round(field.file.maxSizeBytes / 1_000_000));
+            throw new ConflictException(`${field.label} must be ${megabytes} MB or smaller.`);
+          }
           replacesSingleFile = field.type === "file" || field.type === "image" || field.type === "reupload";
         }
       }
