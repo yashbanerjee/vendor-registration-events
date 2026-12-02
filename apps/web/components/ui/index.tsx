@@ -13,7 +13,7 @@ export { Badge as ShadcnBadge, badgeVariants } from "@/components/ui/badge";
 export { Card, CardHeader, CardFooter, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 export { Table, TableHeader, TableBody, TableFooter, TableHead, TableRow, TableCell, TableCaption } from "@/components/ui/table";
 export { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
-export { Input } from "@/components/ui/input";
+export { Input, PasswordInput } from "@/components/ui/input";
 export { Label } from "@/components/ui/label";
 export { LoadingState, Spinner } from "@/components/ui/loader";
 

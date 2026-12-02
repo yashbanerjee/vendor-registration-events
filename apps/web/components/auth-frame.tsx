@@ -1,6 +1,7 @@
 "use client";
 
-import { useId } from "react";
+import { Eye, EyeOff } from "lucide-react";
+import { useId, useState } from "react";
 import { BRAND_LOGO } from "./brand-mark";
 
 /**
@@ -44,12 +45,33 @@ export function AuthFrame({
 }
 
 /** Text input with the label inside the box. The label shrinks once the field has focus or a value. */
-export function FloatingInput({ label, value, ...props }: Omit<React.ComponentProps<"input">, "value" | "className" | "placeholder"> & { label: string; value: string }) {
+export function FloatingInput({
+  label,
+  value,
+  type,
+  ...props
+}: Omit<React.ComponentProps<"input">, "value" | "className" | "placeholder"> & { label: string; value: string }) {
   const id = useId();
+  const [visible, setVisible] = useState(false);
+  const isPassword = type === "password";
+  const inputType = isPassword ? (visible ? "text" : "password") : type;
+
   return (
-    <div className="ff" data-filled={value ? "true" : undefined}>
-      <input id={id} className="ff-control" placeholder=" " value={value} {...props} />
+    <div className={isPassword ? "ff ff--password" : "ff"} data-filled={value ? "true" : undefined}>
+      <input id={id} className="ff-control" placeholder=" " type={inputType} value={value} {...props} />
       <label htmlFor={id}>{label}</label>
+      {isPassword ? (
+        <button
+          type="button"
+          className="ff-reveal"
+          aria-label={visible ? "Hide password" : "Show password"}
+          aria-pressed={visible}
+          disabled={props.disabled}
+          onClick={() => setVisible((current) => !current)}
+        >
+          {visible ? <EyeOff size={18} aria-hidden /> : <Eye size={18} aria-hidden />}
+        </button>
+      ) : null}
     </div>
   );
 }

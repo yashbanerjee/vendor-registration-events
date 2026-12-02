@@ -836,6 +836,29 @@ input[type="file"]:disabled {
   }
   .ff--select > label { max-width: calc(100% - 2.5rem); }
   .ff--locked > label { max-width: calc(100% - 2.75rem); }
+  .ff--password > input.ff-control { padding-right: 2.75rem; }
+  .ff--password > label { max-width: calc(100% - 2.75rem); }
+  .ff-reveal {
+    position: absolute;
+    top: 0;
+    right: 0.35rem;
+    z-index: 3;
+    display: inline-flex;
+    height: 58px;
+    width: 2.5rem;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    background: transparent;
+    color: var(--dim);
+    cursor: pointer;
+  }
+  .ff-reveal:hover { color: var(--foreground); }
+  .ff-reveal:disabled { cursor: not-allowed; opacity: 0.5; }
+  .ff-reveal:focus-visible {
+    outline: none;
+    color: var(--link);
+  }
   .ff:focus-within > label,
   .ff[data-filled="true"] > label,
   .ff-control:-webkit-autofill ~ label {

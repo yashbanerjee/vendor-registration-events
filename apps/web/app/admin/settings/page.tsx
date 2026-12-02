@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/api";
 import { applyTheme, readTheme, type ThemeChoice } from "@/lib/theme";
-import { Badge, Button, ErrorNote, Field, LoadingState, Notice, PageHeader, inputClass } from "@/components/ui";
+import { Badge, Button, ErrorNote, Field, LoadingState, Notice, PageHeader, PasswordInput, inputClass } from "@/components/ui";
 
 type Settings = {
   sessionTtlHours: number;
@@ -221,7 +221,7 @@ export default function SettingsPage() {
                 <input className={inputClass} value={form.smtpUser} onChange={(event) => set("smtpUser", event.target.value)} autoComplete="off" />
               </Field>
               <Field label="SMTP password" hint={form.smtpPasswordSet ? "A password is saved. Leave blank to keep it." : "Leave blank to use the server password."}>
-                <input className={inputClass} type="password" value={smtpPassword} onChange={(event) => setSmtpPassword(event.target.value)} autoComplete="new-password" />
+                <PasswordInput className={inputClass} value={smtpPassword} onChange={(event) => setSmtpPassword(event.target.value)} autoComplete="new-password" />
               </Field>
             </div>
             <label className="flex items-start gap-2.5 text-sm leading-5">
@@ -273,7 +273,7 @@ export default function SettingsPage() {
               </Field>
               <div className="sm:col-span-2">
                 <Field label="Secret access key" hint={form.storageSecretSet ? "A secret is saved. Leave blank to keep it." : "Filled from Railway when the service starts with bucket variables."}>
-                  <input className={inputClass} type="password" value={storageSecret} onChange={(event) => setStorageSecret(event.target.value)} autoComplete="new-password" />
+                  <PasswordInput className={inputClass} value={storageSecret} onChange={(event) => setStorageSecret(event.target.value)} autoComplete="new-password" />
                 </Field>
               </div>
             </div>
