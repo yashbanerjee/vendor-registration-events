@@ -607,12 +607,42 @@ export default function VendorsPage() {
           </ModalActions>
         </form>
       </Modal>
+      <Modal open={confirmBulkMail} title={bulkMailForce ? "Send mail again" : "Send mail"} onClose={() => { if (!sendBulkMail.isPending) { setConfirmBulkMail(false); setBulkMailForce(false); } }}>
+        <form
+          className="grid gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const vendorList = bulkMailForce ? selectedSent : selectedUnsent;
+            const assignmentIds = mailAssignmentIds(vendorList);
+            if (!assignmentIds.length) {
+              setError(bulkMailForce ? "Select at least one vendor that already received mail." : "Select at least one vendor that has not been emailed yet.");
+              setConfirmBulkMail(false);
+              return;
+            }
+            setError("");
+            sendBulkMail.mutate({ assignmentIds, force: bulkMailForce });
+          }}
+        >
+          <ErrorNote message={error} />
+          <p className="text-sm">
+            {bulkMailForce
+              ? <>Queue the contractor account and submission email again for <strong>{selectedSent.length}</strong> vendor{selectedSent.length === 1 ? "" : "s"}?</>
+              : <>Queue the contractor account and submission email for <strong>{selectedUnsent.length}</strong> vendor{selectedUnsent.length === 1 ? "" : "s"}?</>}
+          </p>
+          <ModalActions>
+            <Button type="button" disabled={sendBulkMail.isPending} onClick={() => { setConfirmBulkMail(false); setBulkMailForce(false); }}>Cancel</Button>
+            <Button type="submit" variant="primary" disabled={sendBulkMail.isPending || (bulkMailForce ? selectedSent.length === 0 : selectedUnsent.length === 0)}>
+              {sendBulkMail.isPending ? "Sending…" : bulkMailForce ? "Send again" : "Send mail"}
+            </Button>
+          </ModalActions>
+        </form>
+      </Modal>
       <Modal open={confirmRemind} title="Send deadline reminder" onClose={() => { if (!sendReminders.isPending) setConfirmRemind(false); }}>
         <form
           className="grid gap-3"
           onSubmit={(event) => {
             event.preventDefault();
-            const assignmentIds = reminderAssignmentIds(selectedRemindable);
+            const assignmentIds = reminderAssignmentIds(selectedMailable);
             if (!assignmentIds.length) {
               setError("Select at least one vendor with an open form assignment.");
               setConfirmRemind(false);
@@ -625,15 +655,12 @@ export default function VendorsPage() {
           <ErrorNote message={error} />
           <p className="text-sm">
             Queue the Submission Deadline Reminder email for{" "}
-            <strong>{selectedCount}</strong> vendor{selectedCount === 1 ? "" : "s"}?
+            <strong>{selectedRemindCount}</strong> vendor{selectedRemindCount === 1 ? "" : "s"}?
             Closed assignments (approved, rejected, or revoked) are skipped.
           </p>
-          {selectedCount === 1 && selectedRemindable[0] ? (
-            <p className="text-sm text-muted">{selectedRemindable[0].companyName} · {selectedRemindable[0].email}</p>
-          ) : null}
           <ModalActions>
             <Button type="button" disabled={sendReminders.isPending} onClick={() => setConfirmRemind(false)}>Cancel</Button>
-            <Button type="submit" variant="primary" disabled={sendReminders.isPending || selectedCount === 0}>
+            <Button type="submit" variant="primary" disabled={sendReminders.isPending || selectedRemindCount === 0}>
               {sendReminders.isPending ? "Sending…" : "Send reminders"}
             </Button>
           </ModalActions>
@@ -658,7 +685,7 @@ export default function VendorsPage() {
             </dl>
             {importResult.createdVendorIds.length > 0 && !formAssigned ? (
               <>
-                <p className="text-sm text-muted">Assign a form to everyone transferred in this file. Then use Send mail in the Vendors list to email each invitation once.</p>
+                <p className="text-sm text-muted">Assign a form to everyone transferred in this file. Then select vendors and use Send mail.</p>
                 <Field label="Exhibition">
                   <select className={inputClass} required value={bulkExhibitionId} onChange={(event) => setBulkExhibitionId(event.target.value)}>
                     <option value="">Select</option>
@@ -674,7 +701,7 @@ export default function VendorsPage() {
                 <Button type="submit" variant="primary" disabled={assignImported.isPending || !bulkFormId || !bulkExhibitionId}>Assign form</Button>
               </>
             ) : null}
-            {formAssigned ? <p className="text-sm text-muted">Forms assigned. Close this window and press Send mail next to each vendor.</p> : null}
+            {formAssigned ? <p className="text-sm text-muted">Forms assigned. Close this window, select vendors, and press Send mail.</p> : null}
             {importResult.createdVendorIds.length === 0 ? <p className="text-sm text-muted">No new vendors were transferred, so there is nobody to assign.</p> : null}
             {importResult.errorCount > 0 ? <Button type="button" onClick={() => void download(`/imports/${importResult.id}/errors.csv`, "import-errors.csv")}>Download error report</Button> : null}
           </form>
