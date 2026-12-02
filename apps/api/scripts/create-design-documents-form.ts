@@ -241,7 +241,7 @@ async function main() {
       id: templateId,
       organizationId: admin.organizationId,
       name: FORM_NAME,
-      description: "Space-only plot (40-120 m2) for Iktva Forum 2027. Three stages: compliance documents, technical drawings, and the contractor undertaking form.",
+      description: "Space-only plot (40-120 m2) for iktva 2027. Three stages: compliance documents, technical drawings, and the contractor undertaking form.",
       scope: "GLOBAL",
       status: "DRAFT",
       draftSchema: { sections: [{ id: randomUUID(), title: "General", description: "", order: 0 }], fields: [] } as Prisma.InputJsonValue,

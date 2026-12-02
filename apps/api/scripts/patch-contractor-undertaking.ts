@@ -139,7 +139,7 @@ async function main() {
       data: {
         draftSchema: schema,
         description:
-          "Space-only plot (40-120 m2) for Iktva Forum 2027. Three stages: compliance documents, technical drawings, and the contractor undertaking form.",
+          "Space-only plot (40-120 m2) for iktva 2027. Three stages: compliance documents, technical drawings, and the contractor undertaking form.",
       },
     });
     return {

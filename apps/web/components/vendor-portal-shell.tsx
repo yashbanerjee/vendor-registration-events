@@ -44,8 +44,8 @@ export function VendorPortalShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="dark brand-page font-form">
       <nav className="brand-nav" aria-label="Vendor portal">
-        <Link href="/vendor" aria-label="iktva Forum 2027" className="shrink-0">
-          <img src={BRAND_LOGO} alt="iktva Forum 2027" className="brand-nav-logo" />
+        <Link href="/vendor" aria-label="iktva 2027" className="shrink-0">
+          <img src={BRAND_LOGO} alt="iktva 2027" className="brand-nav-logo" />
         </Link>
         <div className="ml-2 flex min-w-0 items-center gap-0.5 sm:ml-4 sm:gap-1" role="navigation" aria-label="Primary">
           {items.map((item) => {

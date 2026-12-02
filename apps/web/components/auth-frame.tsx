@@ -25,8 +25,8 @@ export function AuthFrame({
       {/* Hero still from forum.iktva.sa — the same poster the homepage video uses. */}
       <div className="auth-hero" aria-hidden="true" />
       {overlay}
-      <nav className="brand-nav brand-nav--auth" aria-label="iktva Forum 2027">
-        <img src={BRAND_LOGO} alt="iktva Forum 2027" className="brand-nav-logo" />
+      <nav className="brand-nav brand-nav--auth" aria-label="iktva 2027">
+        <img src={BRAND_LOGO} alt="iktva 2027" className="brand-nav-logo" />
       </nav>
       <main className="auth-screen">
         <div className="brand-shell brand-shell--narrow">

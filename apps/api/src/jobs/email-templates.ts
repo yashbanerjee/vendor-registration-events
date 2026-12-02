@@ -78,7 +78,7 @@ export function renderEmail(input: {
   actionUrl?: string;
   actionLabel?: string;
   fromAddress?: string;
-  /** Absolute HTTPS URL for the header logo (aramco / iktva Forum 2027). */
+  /** Absolute HTTPS URL for the header logo (aramco / iktva 2027). */
   logoUrl?: string;
 }) {
   const brand = EMAIL_BRAND_NAME;

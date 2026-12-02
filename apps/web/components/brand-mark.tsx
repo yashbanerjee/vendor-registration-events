@@ -14,8 +14,8 @@ export function BrandMark({ className, compact }: { className?: string; compact?
   }
   return (
     <span className={cn("inline-flex items-center", className)}>
-      <img src="/logo.png" alt="iktva Forum 2027" className="h-full w-auto max-w-full object-contain object-left dark:hidden" />
-      <img src={BRAND_LOGO} alt="iktva Forum 2027" className="hidden h-full w-auto max-w-full object-contain object-left dark:block" />
+      <img src="/logo.png" alt="iktva 2027" className="h-full w-auto max-w-full object-contain object-left dark:hidden" />
+      <img src={BRAND_LOGO} alt="iktva 2027" className="hidden h-full w-auto max-w-full object-contain object-left dark:block" />
     </span>
   );
 }

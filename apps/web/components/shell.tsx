@@ -269,7 +269,7 @@ function ShellNav({
       >
         {/* Same height as the top bar, so the copper-to-blue hairline runs across the whole screen. */}
         <div className="brand-hairline mb-3 flex h-14 shrink-0 items-center justify-between px-3">
-          <Link href={home} aria-label="iktva Forum 2027" className="flex min-w-0 items-center text-brand">
+          <Link href={home} aria-label="iktva 2027" className="flex min-w-0 items-center text-brand">
             {collapsed ? <BrandMark compact className="h-9 w-9" /> : <BrandMark className="h-10" />}
           </Link>
           <button
@@ -305,7 +305,7 @@ function ShellNav({
         )}
       >
         <div className="brand-hairline flex h-16 shrink-0 items-center justify-between px-3">
-          <Link href={home} id={titleId} aria-label="iktva Forum 2027" className="flex min-w-0 items-center text-brand" onClick={onDrawerClose}>
+          <Link href={home} id={titleId} aria-label="iktva 2027" className="flex min-w-0 items-center text-brand" onClick={onDrawerClose}>
             <BrandMark className="h-11" />
           </Link>
           <button type="button" className="inline-flex h-10 w-10 items-center justify-center rounded-md text-[var(--nav-link)] hover:bg-[var(--hover)] hover:text-[var(--heading)]" aria-label="Close menu" onClick={onDrawerClose}>
@@ -377,7 +377,7 @@ function ShellMain({
         >
           <Menu size={20} />
         </button>
-        <Link href={home} aria-label="iktva Forum 2027" className="shrink-0 text-brand md:hidden">
+        <Link href={home} aria-label="iktva 2027" className="shrink-0 text-brand md:hidden">
           <BrandMark compact className="h-8 w-8" />
         </Link>
         <div ref={searchRef} className="relative min-w-0 flex-1">

@@ -418,7 +418,7 @@ async function main() {
       data: {
         draftSchema: parsed,
         description:
-          "Iktva Forum 2027 contractor pack: GENERAL documents, Order Forms, Additional Documents, and CONTRACTOR UNDERTAKING.",
+          "iktva 2027 contractor pack: GENERAL documents, Order Forms, Additional Documents, and CONTRACTOR UNDERTAKING.",
       },
     });
 

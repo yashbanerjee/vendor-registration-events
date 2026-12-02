@@ -37,8 +37,8 @@ export function VendorFormShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="dark brand-page font-form">
       <nav className="brand-nav" aria-label="Form">
-        <Link href="/vendor" aria-label="iktva Forum 2027, back to My form" className="shrink-0">
-          <img src={BRAND_LOGO} alt="iktva Forum 2027" className="brand-nav-logo" />
+        <Link href="/vendor" aria-label="iktva 2027, back to My form" className="shrink-0">
+          <img src={BRAND_LOGO} alt="iktva 2027" className="brand-nav-logo" />
         </Link>
         <div className="ml-auto flex min-w-0 items-center gap-1 sm:gap-2">
           <span className="hidden max-w-[16rem] truncate px-2 text-[0.78rem] font-medium uppercase tracking-[0.08em] text-muted md:inline">{session.name || "User"}</span>

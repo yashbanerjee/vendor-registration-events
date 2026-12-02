@@ -4,8 +4,8 @@ import "./globals.css";
 import { Providers } from "@/components/providers";
 
 export const metadata: Metadata = {
-  title: "iktva Forum 2027",
-  description: "Vendor registration for iktva Forum 2027",
+  title: "iktva 2027",
+  description: "Vendor registration for iktva 2027",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

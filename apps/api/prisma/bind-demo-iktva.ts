@@ -10,7 +10,7 @@ import { effectiveSettings, parseStored } from "../src/platform/org-settings";
 const prisma = new PrismaClient();
 
 const EVENT_CODE = "1KT";
-const EVENT_NAME = "IKTVA2027";
+const EVENT_NAME = "iktva 2027";
 const FORM_NAME = "Mandatory design documents";
 
 function demoPdf(title: string, companyName: string, extra: string[] = []) {
@@ -882,7 +882,7 @@ async function main() {
 main()
   .then(async () => prisma.$disconnect())
   .catch(async (error: unknown) => {
-    console.error(error instanceof Error ? error.message : "Could not bind companies to IKTVA event/form.");
+    console.error(error instanceof Error ? error.message : "Could not bind companies to iktva 2027 event/form.");
     await prisma.$disconnect();
     process.exit(1);
   });

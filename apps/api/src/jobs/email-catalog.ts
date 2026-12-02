@@ -44,7 +44,7 @@ export const EMAIL_TEMPLATES: EmailTemplateDefinition[] = [
     description: "Sent to a vendor when a form is assigned.",
     audience: "vendor",
     actionLabel: "Submission Link",
-    subject: "IKTVA 2027 | Mandatory Documents Submission – Action Required",
+    subject: "iktva 2027 | Mandatory Documents Submission – Action Required",
     title: "DOCUMENT SUBMISSION REQUEST",
     body: "Please proceed with uploading the required documents through the portal to complete your submission.",
     variables: [

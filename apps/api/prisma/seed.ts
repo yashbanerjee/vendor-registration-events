@@ -20,8 +20,8 @@ async function main() {
     await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
     const organization = await tx.organization.upsert({
       where: { slug: "vehda" },
-      update: { name: "iktva Forum 2027" },
-      create: { name: "iktva Forum 2027", slug: "vehda" },
+      update: { name: "iktva 2027" },
+      create: { name: "iktva 2027", slug: "vehda" },
     });
     const permissions = new Map<string, string>();
     for (const key of ALL_PERMISSIONS) {
@@ -83,7 +83,7 @@ async function main() {
       update: {},
       create: {
         organizationId: organization.id,
-        name: "iktva Forum 2027",
+        name: "iktva 2027",
         code: "VEHDA-2026",
         venue: "Main Venue",
         description: "Exhibition vendor registration.",

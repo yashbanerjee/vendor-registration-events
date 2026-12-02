@@ -2,7 +2,7 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ClipboardList, Store } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { FormValidationError, validateSubmission, type FormField, type FormSchemaDefinition } from "@vmp/shared";
 import { FormRenderer } from "@/components/form-renderer";
 import { ApiError, api } from "@/lib/api";
@@ -11,6 +11,8 @@ import { formatDate } from "@/lib/utils";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ErrorNote, LoadingState, Notice, StatusBadge } from "@/components/ui";
+
+const AUTOSAVE_DELAY_MS = 900;
 
 export type VendorAssignment = {
   id: string;
@@ -33,6 +35,16 @@ export type VendorAssignment = {
   correction: { fields: { fieldId: string; note: string }[] } | null;
 };
 
+type AutosaveState = "idle" | "saving" | "saved" | "error";
+
+function serializeValues(values: Record<string, unknown>) {
+  return JSON.stringify(values);
+}
+
+function isUploadFieldType(type: FormField["type"]) {
+  return type === "file" || type === "files" || type === "reupload" || type === "image";
+}
+
 export function VendorAssignmentForm({
   assignment,
   compact = false,
@@ -43,14 +55,151 @@ export function VendorAssignmentForm({
   onSubmitted?: () => void;
 }) {
   const client = useQueryClient();
-  const [values, setValues] = useState<Record<string, unknown>>({});
+  const [values, setValues] = useState<Record<string, unknown>>(() => assignment.values ?? {});
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<{ fieldId: string; message: string }[]>([]);
   const [message, setMessage] = useState("");
+  const [autosaveState, setAutosaveState] = useState<AutosaveState>("idle");
+
+  const valuesRef = useRef(values);
+  const lockVersionRef = useRef(assignment.lockVersion);
+  const lastSavedRef = useRef(serializeValues(assignment.values ?? {}));
+  const savingRef = useRef(false);
+  const pendingRef = useRef(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const canDraftRef = useRef(assignment.status !== "CORRECTION_REQUESTED");
+  const statusRef = useRef(assignment.status);
+
+  const editable = assignment.status === "INVITED" || assignment.status === "IN_PROGRESS" || assignment.status === "CORRECTION_REQUESTED";
+  // A form sent back for correction is not saved as a draft: the vendor fixes the marked fields and sends again.
+  const canDraft = assignment.status === "INVITED" || assignment.status === "IN_PROGRESS";
 
   useEffect(() => {
-    setValues(assignment.values ?? {});
-  }, [assignment]);
+    const next = assignment.values ?? {};
+    setValues(next);
+    valuesRef.current = next;
+    lockVersionRef.current = assignment.lockVersion;
+    lastSavedRef.current = serializeValues(next);
+    setAutosaveState("idle");
+  }, [assignment.id]);
+
+  useEffect(() => {
+    lockVersionRef.current = assignment.lockVersion;
+    canDraftRef.current = assignment.status === "INVITED" || assignment.status === "IN_PROGRESS";
+    statusRef.current = assignment.status;
+  }, [assignment.lockVersion, assignment.status]);
+
+  const cacheAssignment = useCallback((result: { data: VendorAssignment }) => {
+    client.setQueryData<{ data: VendorAssignment[] }>(["my-assignments"], (current) =>
+      current
+        ? { ...current, data: current.data.map((item) => (item.id === result.data.id ? result.data : item)) }
+        : current,
+    );
+    client.setQueryData(["assignment", assignment.id], result);
+  }, [assignment.id, client]);
+
+  const persistDraft = useCallback(async (options?: { manual?: boolean }) => {
+    if (!canDraftRef.current) return false;
+    if (statusRef.current !== "INVITED" && statusRef.current !== "IN_PROGRESS") return false;
+
+    const snapshot = valuesRef.current;
+    const serialized = serializeValues(snapshot);
+    if (serialized === lastSavedRef.current) {
+      if (options?.manual) setAutosaveState("saved");
+      return true;
+    }
+
+    if (savingRef.current) {
+      pendingRef.current = true;
+      return false;
+    }
+
+    savingRef.current = true;
+    setAutosaveState("saving");
+    if (options?.manual) {
+      setError("");
+      setMessage("");
+    }
+
+    try {
+      const result = await api<{ data: VendorAssignment }>(`/assignments/${assignment.id}/draft`, {
+        method: "PUT",
+        body: JSON.stringify({ lockVersion: lockVersionRef.current, values: snapshot }),
+      });
+      lockVersionRef.current = result.data.lockVersion;
+      lastSavedRef.current = serialized;
+      cacheAssignment(result);
+      setAutosaveState("saved");
+      if (options?.manual) setMessage("Saved. The status is now in progress.");
+      return true;
+    } catch (caught) {
+      setAutosaveState("error");
+      if (options?.manual) {
+        setError(vendorErrorMessage(caught, "The form could not be saved. Please try again."));
+      }
+      if (caught instanceof ApiError && caught.status === 409) {
+        try {
+          const fresh = await api<{ data: VendorAssignment }>(`/assignments/${assignment.id}`);
+          lockVersionRef.current = fresh.data.lockVersion;
+          cacheAssignment(fresh);
+          pendingRef.current = true;
+        } catch {
+          // Keep the local draft; the next change will retry.
+        }
+      }
+      return false;
+    } finally {
+      savingRef.current = false;
+      if (pendingRef.current) {
+        pendingRef.current = false;
+        void persistDraft();
+      }
+    }
+  }, [assignment.id, cacheAssignment]);
+
+  const scheduleAutosave = useCallback((immediate = false) => {
+    if (!canDraftRef.current) return;
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (immediate) {
+      void persistDraft();
+      return;
+    }
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      void persistDraft();
+    }, AUTOSAVE_DELAY_MS);
+  }, [persistDraft]);
+
+  useEffect(() => () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+  }, []);
+
+  // Flush a pending draft when the tab is hidden or closed so refresh/return keeps answers.
+  useEffect(() => {
+    const flush = () => {
+      if (!canDraftRef.current) return;
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      const snapshot = valuesRef.current;
+      if (serializeValues(snapshot) === lastSavedRef.current) return;
+      if (savingRef.current) return;
+      void persistDraft();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [persistDraft]);
 
   async function upload(field: FormField, file: File) {
     const body = new FormData();
@@ -62,32 +211,58 @@ export function VendorAssignmentForm({
     return { documentId: result.data.id, filename: result.data.versions[0]?.filename ?? file.name };
   }
 
+  function handleChange(fieldId: string, value: unknown) {
+    setValues((current) => {
+      const next = { ...current, [fieldId]: value };
+      valuesRef.current = next;
+      return next;
+    });
+    const field = assignment.form.schema.fields.find((item) => item.id === fieldId);
+    scheduleAutosave(field ? isUploadFieldType(field.type) : false);
+  }
+
   const save = useMutation({
-    mutationFn: (mode: "draft" | "submit") => {
-      if (mode === "submit") {
-        const correcting = assignment.status === "CORRECTION_REQUESTED";
-        validateSubmission({
-          schema: assignment.form.schema,
-          values,
-          editableFieldIds: correcting ? new Set(assignment.editableFieldIds) : undefined,
-        });
+    mutationFn: async (mode: "draft" | "submit") => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
       }
-      return api<{ data: VendorAssignment }>(`/assignments/${assignment.id}/${mode === "draft" ? "draft" : "submit"}`, {
-        method: mode === "draft" ? "PUT" : "POST",
-        body: JSON.stringify({ lockVersion: assignment.lockVersion, values }),
+      // Wait briefly for an in-flight autosave so submit uses the latest lockVersion.
+      for (let attempt = 0; attempt < 40 && savingRef.current; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+
+      if (mode === "draft") {
+        const ok = await persistDraft({ manual: true });
+        if (!ok && serializeValues(valuesRef.current) !== lastSavedRef.current) {
+          throw new Error("The form could not be saved. Please try again.");
+        }
+        return { data: { ...assignment, lockVersion: lockVersionRef.current, values: valuesRef.current, status: "IN_PROGRESS" } };
+      }
+
+      const correcting = statusRef.current === "CORRECTION_REQUESTED";
+      validateSubmission({
+        schema: assignment.form.schema,
+        values: valuesRef.current,
+        editableFieldIds: correcting ? new Set(assignment.editableFieldIds) : undefined,
+      });
+      return api<{ data: VendorAssignment }>(`/assignments/${assignment.id}/submit`, {
+        method: "POST",
+        body: JSON.stringify({ lockVersion: lockVersionRef.current, values: valuesRef.current }),
       });
     },
     onSuccess: async (result, mode) => {
       setError("");
       setFieldErrors([]);
-      client.setQueryData<{ data: VendorAssignment[] }>(["my-assignments"], (current) => current ? { ...current, data: current.data.map((item) => item.id === result.data.id ? result.data : item) } : current);
-      client.setQueryData(["assignment", assignment.id], result);
-      if (mode === "submit") {
-        setMessage("Sent. The organizer will look at it.");
-        onSubmitted?.();
+      if (mode === "draft") {
+        setAutosaveState("saved");
         return;
       }
-      setMessage("Saved. The status is now in progress.");
+      lockVersionRef.current = result.data.lockVersion;
+      lastSavedRef.current = serializeValues(valuesRef.current);
+      cacheAssignment(result);
+      setMessage("Sent. The organizer will look at it.");
+      onSubmitted?.();
     },
     onError: (caught) => {
       const showFieldErrors = (issues: { fieldId: string; message: string }[]) => {
@@ -127,17 +302,22 @@ export function VendorAssignmentForm({
   const sections = [...assignment.form.schema.sections]
     .sort((left, right) => left.order - right.order)
     .filter((section) => assignment.form.schema.fields.some((field) => field.sectionId === section.id));
-  const editable = assignment.status === "INVITED" || assignment.status === "IN_PROGRESS" || assignment.status === "CORRECTION_REQUESTED";
-  // A form sent back for correction is not saved as a draft: the vendor fixes the marked fields and sends again.
-  const canDraft = assignment.status !== "CORRECTION_REQUESTED";
   const cardId = `assignment-${assignment.id}`;
+  const autosaveLabel =
+    autosaveState === "saving"
+      ? "Saving…"
+      : autosaveState === "saved"
+        ? "All changes saved"
+        : autosaveState === "error"
+          ? "Could not autosave — try Save"
+          : "";
 
   return (
     <section id={cardId} className="brand-card min-w-0 scroll-mt-4">
-      {save.isPending ? (
+      {save.isPending && save.variables === "submit" ? (
         <LoadingState
           variant="overlay"
-          label={save.variables === "submit" ? "Sending your form…" : "Saving your draft…"}
+          label="Sending your form…"
           description="Please wait a moment."
         />
       ) : null}
@@ -187,15 +367,22 @@ export function VendorAssignmentForm({
         disabled={!editable}
         idPrefix={assignment.id}
         documentTable
-        onChange={(fieldId, value) => setValues((current) => ({ ...current, [fieldId]: value }))}
+        onChange={handleChange}
         onUpload={upload}
       />
       {editable ? (
         <div className="form-actions">
           {canDraft ? (
-            <Button size="xl" variant="secondary" onClick={() => save.mutate("draft")} disabled={save.isPending}>
-              {save.isPending && save.variables === "draft" ? "Saving…" : "Save"}
-            </Button>
+            <>
+              <Button size="xl" variant="secondary" onClick={() => save.mutate("draft")} disabled={save.isPending || autosaveState === "saving"}>
+                {autosaveState === "saving" || (save.isPending && save.variables === "draft") ? "Saving…" : "Save"}
+              </Button>
+              {autosaveLabel ? (
+                <span className="self-center text-sm text-[var(--muted)]" aria-live="polite">
+                  {autosaveLabel}
+                </span>
+              ) : null}
+            </>
           ) : null}
           <Button size="xl" variant="primary" className="is-primary" onClick={() => save.mutate("submit")} disabled={save.isPending}>
             {save.isPending && save.variables === "submit" ? "Submitting…" : assignment.status === "CORRECTION_REQUESTED" ? "Submit again" : "Submit"}
