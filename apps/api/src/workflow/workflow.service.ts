@@ -1,4 +1,6 @@
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { Algorithm, hash as argonHash } from "@node-rs/argon2";
+import { randomInt } from "node:crypto";
 import {
   assertLockedFieldsUnchanged,
   assertTransition,
@@ -23,6 +25,22 @@ import { catalogKeyFor, composeEmailTemplate, type EmailTemplateKey } from "../j
 import { OutboxProcessor, OutboxService } from "../jobs/jobs.service";
 import { effectiveSettings, parseStored } from "../platform/org-settings";
 import { TenantService, type Tx } from "../prisma/prisma.service";
+
+const argonOptions = { algorithm: Algorithm.Argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 };
+
+function temporaryPassword() {
+  const lower = "abcdefghijkmnopqrstuvwxyz";
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const digits = "23456789";
+  const alphabet = `${lower}${upper}${digits}`;
+  const chars = [lower[randomInt(lower.length)], upper[randomInt(upper.length)], digits[randomInt(digits.length)]];
+  while (chars.length < 16) chars.push(alphabet[randomInt(alphabet.length)]);
+  for (let index = chars.length - 1; index > 0; index -= 1) {
+    const swap = randomInt(index + 1);
+    [chars[index], chars[swap]] = [chars[swap], chars[index]];
+  }
+  return chars.join("");
+}
 
 const assignSchema = z.object({
   vendorId: z.string().uuid(),
@@ -314,6 +332,29 @@ export class WorkflowService {
     if (["APPROVED", "REVOKED", "REJECTED"].includes(assignment.status)) {
       throw new ConflictException("This assignment can no longer be invited.");
     }
+
+    // Regenerate a temporary password for first-time contractors so the email can include it
+    // for the change-password screen (current temporary password is required there).
+    let password: string | undefined;
+    const vendorUserId = assignment.vendor.users?.[0]?.id;
+    if (vendorUserId) {
+      const account = await tx.user.findUnique({
+        where: { id: vendorUserId },
+        select: { id: true, mustChangePassword: true },
+      });
+      if (account?.mustChangePassword) {
+        password = temporaryPassword();
+        await tx.user.update({
+          where: { id: account.id },
+          data: {
+            passwordHash: await argonHash(password, argonOptions),
+            mustChangePassword: true,
+            status: "ACTIVE",
+          },
+        });
+      }
+    }
+
     await this.issueInvitation(tx, user, {
       vendor: assignment.vendor,
       assignmentId: assignment.id,
@@ -322,6 +363,7 @@ export class WorkflowService {
       formName: assignment.formVersion.template.name,
       exhibitionName: assignment.exhibition.name,
       intro: `${user.name} assigned ${assignment.formVersion.template.name} for ${assignment.exhibition.name}.`,
+      password,
       notifyAdmins: false,
     });
     if (!assignment.invitationSentAt) {
@@ -1068,6 +1110,7 @@ export class WorkflowService {
       formName: string;
       exhibitionName: string;
       intro: string;
+      password?: string;
       fieldCount?: number;
       fieldList?: string;
       deadline?: string;
@@ -1081,11 +1124,17 @@ export class WorkflowService {
     });
     const idempotencyKey = `invitation:${invite.invitation.id}`;
     const fieldCount = input.fieldCount ?? 0;
+    const hasTempPassword = Boolean(input.password);
     const vars = {
       companyName: input.vendor.companyName,
       formName: input.formName,
       exhibitionName: input.exhibitionName,
       email: input.vendor.email,
+      password: input.password || "",
+      passwordLine: hasTempPassword ? `• Temporary Password: ${input.password}\n` : "",
+      loginInstructions: hasTempPassword
+        ? "Login Instructions:\n1. Click on the Contractor Login Link above (or open the portal link).\n2. Enter your Login Email and Temporary Password.\n3. Change your temporary password when prompted.\n4. Complete the required contractor information and registration process."
+        : "Login Instructions:\n1. Click on the Contractor Login Link above (or open the portal link).\n2. Sign in with your existing password.\n3. Use Forgot password on the login page if you need to reset it.",
       portal: invite.portal,
       vendorId: input.vendor.reference || input.vendor.id,
       intro: input.intro,
