@@ -90,16 +90,7 @@ async function main() {
       });
     });
 
-    ensureField(schema.fields, orderSection.id, {
-      key: "power_additional_notes",
-      type: "textarea",
-      label: "Additional requirements / remarks",
-      description: "Add any extra electrical notes after the power details. No price applies to this section.",
-      required: false,
-      placeholder: "Enter additional requirements or remarks",
-      order: insertAfter + 1 + POWER_ITEMS.length,
-      validation: { maxLength: 4000 },
-    });
+    schema.fields = schema.fields.filter((field) => field.key !== "power_additional_notes");
 
     schema.fields
       .filter((field) => field.sectionId === orderSection.id)
@@ -122,7 +113,8 @@ async function main() {
     return {
       formId: form.id,
       versionId: form.versions[0].id,
-      added: [...POWER_ITEMS.map((item) => item.key), "power_additional_notes"],
+      added: POWER_ITEMS.map((item) => item.key),
+      removed: ["power_additional_notes"],
     };
   });
 

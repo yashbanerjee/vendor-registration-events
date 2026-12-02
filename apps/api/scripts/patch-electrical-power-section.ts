@@ -122,24 +122,13 @@ async function main() {
       });
     });
 
-    ensureField(schema.fields, powerSectionId, {
-      key: "power_additional_notes",
-      type: "textarea",
-      label: "Additional requirements / remarks",
-      description: "Add any extra electrical notes. No price applies to this section.",
-      required: false,
-      placeholder: "Enter additional requirements or remarks",
-      order: POWER_ITEMS.length + 1,
-      validation: { maxLength: 4000 },
-    });
+    // Drop electrical remarks — qty table only.
+    schema.fields = schema.fields.filter((field) => field.key !== "power_additional_notes");
 
     // Drop any leftover cost descriptions on power qty fields.
     for (const field of schema.fields) {
       if (field.key.startsWith("power_qty_")) {
         field.description = undefined;
-        field.sectionId = powerSectionId;
-      }
-      if (field.key === "power_additional_notes") {
         field.sectionId = powerSectionId;
       }
     }

@@ -283,8 +283,11 @@ async function main() {
       if (field.sectionId !== generalId) continue;
       switch (field.key) {
         case "trade_license":
-          field.label = "Trade license";
-          field.description = "PDF or image";
+          field.type = "file";
+          field.label = "Trade License";
+          field.description = undefined;
+          field.template = undefined;
+          field.file = { accept: [".pdf"], maxSizeBytes: 500_000_000 };
           break;
         case "insurance":
           field.label = "Insurance";

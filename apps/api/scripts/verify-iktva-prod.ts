@@ -33,7 +33,6 @@ const requiredPower = [
   "power_qty_100a_380",
   "power_qty_200a_380",
   "power_qty_connection",
-  "power_additional_notes",
 ];
 const requiredAdditional = [
   "contractor_vehicle_access_pass",
