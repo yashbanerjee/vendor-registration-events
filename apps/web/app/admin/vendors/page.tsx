@@ -8,6 +8,7 @@ import { useRef, useState } from "react";
 import { ApiError, api, download } from "@/lib/api";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, FilterBar, LoadingState, Modal, ModalActions, Notice, PageHeader, Spinner, StatusBadge, inputClass } from "@/components/ui";
+import { formatBrandName } from "@/lib/utils";
 
 function fieldError(caught: unknown, fallback: string) {
   if (!(caught instanceof ApiError)) return fallback;
@@ -564,7 +565,7 @@ export default function VendorsPage() {
           <Field label="Exhibition">
             <select className={inputClass} required value={form.exhibitionId} onChange={(event) => setForm({ ...form, exhibitionId: event.target.value })}>
               <option value="">Select</option>
-              {(exhibitions.data?.data ?? []).map((exhibition) => <option key={exhibition.id} value={exhibition.id}>{exhibition.name}</option>)}
+              {(exhibitions.data?.data ?? []).map((exhibition) => <option key={exhibition.id} value={exhibition.id}>{formatBrandName(exhibition.name)}</option>)}
             </select>
           </Field>
           <Field label="Form" hint="Assigns the form now. Use Send mail when you are ready to email the invitation.">
@@ -584,7 +585,7 @@ export default function VendorsPage() {
             <Field label="Exhibition">
               <select className={inputClass} required value={nextExhibitionId} onChange={(event) => setNextExhibitionId(event.target.value)}>
                 <option value="">Select</option>
-                {(exhibitions.data?.data ?? []).map((exhibition) => <option key={exhibition.id} value={exhibition.id}>{exhibition.name}</option>)}
+                {(exhibitions.data?.data ?? []).map((exhibition) => <option key={exhibition.id} value={exhibition.id}>{formatBrandName(exhibition.name)}</option>)}
               </select>
             </Field>
           ) : null}
@@ -689,7 +690,7 @@ export default function VendorsPage() {
                 <Field label="Exhibition">
                   <select className={inputClass} required value={bulkExhibitionId} onChange={(event) => setBulkExhibitionId(event.target.value)}>
                     <option value="">Select</option>
-                    {(exhibitions.data?.data ?? []).map((exhibition) => <option key={exhibition.id} value={exhibition.id}>{exhibition.name}</option>)}
+                    {(exhibitions.data?.data ?? []).map((exhibition) => <option key={exhibition.id} value={exhibition.id}>{formatBrandName(exhibition.name)}</option>)}
                   </select>
                 </Field>
                 <Field label="Form">

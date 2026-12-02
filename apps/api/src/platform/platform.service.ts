@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
-import { exportableFields, formatAnswerForExport, formSchemaDefinition, toCsv } from "@vmp/shared";
+import { exportableFields, formatAnswerForExport, formatBrandName, formSchemaDefinition, toCsv } from "@vmp/shared";
 import nodemailer from "nodemailer";
 import { z } from "zod";
 import type { AuthContext } from "../common/auth";
@@ -496,7 +496,7 @@ export class PlatformService {
       const settings = nextStored(parseStored(existing.settings), input);
       const updated = await tx.organization.update({
         where: { id: user.organizationId },
-        data: { name: input.name, settings },
+        data: { name: formatBrandName(input.name) || input.name, settings },
       });
       await this.audit.record(tx, {
         organizationId: user.organizationId,

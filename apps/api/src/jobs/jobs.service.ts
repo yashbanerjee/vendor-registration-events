@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
+import { formatBrandName } from "@vmp/shared";
 import { Queue, Worker } from "bullmq";
 import IORedis from "ioredis";
 import nodemailer from "nodemailer";
@@ -453,9 +454,9 @@ export class OutboxProcessor implements OnModuleInit, OnModuleDestroy {
     const renderedFor = (fromAddress: string) => renderEmail({
       template,
       audience,
-      organizationName: organization?.name ?? "iktva",
-      title: resolvedTitle,
-      body: resolvedText,
+      organizationName: formatBrandName(organization?.name) || organization?.name || "iktva",
+      title: formatBrandName(resolvedTitle) || resolvedTitle,
+      body: formatBrandName(resolvedText) || resolvedText,
       actionUrl,
       actionLabel,
       fromAddress,

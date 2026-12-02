@@ -1,3 +1,5 @@
+import { formatBrandName } from "@vmp/shared";
+
 export type EmailTemplateKey =
   | "invitation"
   | "invitation-changed"
@@ -366,11 +368,21 @@ export function catalogKeyFor(template: string, audience: EmailTemplateAudience 
   return null;
 }
 
+function withBrandCasing(vars: Record<string, string | number | undefined | null>) {
+  const next: Record<string, string | number | undefined | null> = {};
+  for (const [key, value] of Object.entries(vars)) {
+    next[key] = typeof value === "string" ? formatBrandName(value) || value : value;
+  }
+  return next;
+}
+
 export function fillTemplate(template: string, vars: Record<string, string | number | undefined | null>) {
-  return template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key: string) => {
-    const value = vars[key];
+  const branded = withBrandCasing(vars);
+  const filled = template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key: string) => {
+    const value = branded[key];
     return value === undefined || value === null ? "" : String(value);
   });
+  return formatBrandName(filled) || filled;
 }
 
 export function composeEmailTemplate(

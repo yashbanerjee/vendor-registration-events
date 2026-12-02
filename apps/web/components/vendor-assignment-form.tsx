@@ -7,7 +7,7 @@ import { FormValidationError, validateSubmission, type FormField, type FormSchem
 import { FormRenderer } from "@/components/form-renderer";
 import { ApiError, api } from "@/lib/api";
 import { vendorErrorMessage, vendorFieldMessage } from "@/lib/errors";
-import { formatDate } from "@/lib/utils";
+import { formatBrandName, formatDate } from "@/lib/utils";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ErrorNote, LoadingState, Notice, StatusBadge } from "@/components/ui";
@@ -324,7 +324,7 @@ export function VendorAssignmentForm({
       <div className="brand-card-head">
         <span className="brand-kicker">
           <Store size={15} aria-hidden />
-          <span className="min-w-0 break-words">{assignment.exhibition.name}</span>
+          <span className="brand-name min-w-0 break-words">{formatBrandName(assignment.exhibition.name)}</span>
         </span>
       </div>
       {compact ? null : (

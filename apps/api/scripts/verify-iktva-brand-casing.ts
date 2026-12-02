@@ -1,7 +1,8 @@
 import { PrismaClient } from "@prisma/client";
 
 const prisma = new PrismaClient();
-const pattern = /IKTVA\s*2027|Iktva Forum 2027|iktva Forum 2027|IKTVA2027/;
+/** Anything that is not already lowercase "iktva 2027". */
+const pattern = /IKTVA\s*2027|IKTVA2027|Iktva Forum 2027|iktva Forum 2027|Iktva 2027/;
 
 function scan(value: unknown, path: string, hits: string[]) {
   if (typeof value === "string") {

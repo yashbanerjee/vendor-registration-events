@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { api } from "@/lib/api";
-import { formatDate } from "@/lib/utils";
+import { formatBrandName, formatDate } from "@/lib/utils";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Badge, ErrorNote, FilterBar, LoadingState, PageHeader, StatusBadge, inputClass } from "@/components/ui";
 
@@ -33,7 +33,7 @@ export default function SubmissionsPage() {
   const rows = query.data?.data ?? [];
   const exhibitions = useMemo(() => {
     const seen = new Map<string, string>();
-    for (const row of rows) if (row.exhibition) seen.set(row.exhibition.id, row.exhibition.name);
+    for (const row of rows) if (row.exhibition) seen.set(row.exhibition.id, formatBrandName(row.exhibition.name));
     return [...seen].sort((left, right) => left[1].localeCompare(right[1]));
   }, [rows]);
   const forms = useMemo(() => {
@@ -137,7 +137,7 @@ export default function SubmissionsPage() {
                     <p className="truncate text-xs font-normal text-muted sm:max-w-xs" title={`${row.vendor.contactName} · ${row.vendor.email}`}>{row.vendor.contactName} · {row.vendor.email}</p>
                   </td>
                   <td data-label="Form">{row.form ? `${row.form.name} v${row.form.versionNumber}` : "No form"}</td>
-                  <td data-label="Exhibition">{row.exhibition?.name ?? "—"}</td>
+                  <td data-label="Exhibition">{row.exhibition ? formatBrandName(row.exhibition.name) : "—"}</td>
                   <td data-label="Status"><StatusBadge status={row.status} /></td>
                   <td data-label="Submitted">{row.submittedAt ? formatDate(row.submittedAt) : "—"}</td>
                   <td data-label="Fields" data-stack>

@@ -6,6 +6,7 @@ import { useState } from "react";
 import { ApiError, api } from "@/lib/api";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, LoadingState, Modal, PageHeader, StatusBadge, inputClass } from "@/components/ui";
+import { formatBrandName } from "@/lib/utils";
 
 type QueueItem = { id: string; status: string; vendor: { companyName: string }; exhibition: { name: string }; form: { name: string }; submittedAt: string | null };
 type Option = { id: string; name?: string; companyName?: string; code?: string; versions?: { id: string; versionNumber: number }[] };
@@ -35,7 +36,7 @@ export default function ReviewsPage() {
             {reviews.rows.map((row) => (
               <tr key={row.id}>
                 <td><Link className="font-medium underline" href={`/admin/reviews/${row.id}`}>{row.vendor.companyName}</Link></td>
-                <td data-label="Event">{row.exhibition.name}</td>
+                <td data-label="Event">{formatBrandName(row.exhibition.name)}</td>
                 <td data-label="Form">{row.form.name}</td>
                 <td data-label="Status"><StatusBadge status={row.status} /></td>
               </tr>
@@ -58,7 +59,7 @@ export default function ReviewsPage() {
           <Field label="Event">
             <select className={inputClass} required value={form.exhibitionId} onChange={(event) => setForm({ ...form, exhibitionId: event.target.value })}>
               <option value="">Select</option>
-              {(exhibitions.data?.data ?? []).map((exhibition) => <option key={exhibition.id} value={exhibition.id}>{exhibition.name}</option>)}
+              {(exhibitions.data?.data ?? []).map((exhibition) => <option key={exhibition.id} value={exhibition.id}>{formatBrandName(exhibition.name)}</option>)}
             </select>
           </Field>
           <Field label="Published version">

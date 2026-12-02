@@ -6,7 +6,7 @@ import { usePublishFlag } from "@/components/flags";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge as ShadcnBadge } from "@/components/ui/badge";
 import { LoadingState } from "@/components/ui/loader";
-import { cn, formatLabel } from "@/lib/utils";
+import { cn, formatBrandName, formatLabel, isBrandName } from "@/lib/utils";
 
 export { Button } from "@/components/ui/button";
 export { Badge as ShadcnBadge, badgeVariants } from "@/components/ui/badge";
@@ -130,13 +130,15 @@ export function Notice({ message, appearance = "success" }: { message?: string; 
 }
 
 export function PageHeader({ title, description, eyebrow, actions }: { title: string; description?: string; eyebrow?: string; actions?: React.ReactNode }) {
+  const displayTitle = formatBrandName(title) || title;
+  const keepCase = isBrandName(title);
   return (
     <div className="mb-4 flex flex-wrap items-start justify-between gap-x-4 gap-y-3 sm:mb-5">
       <div className="min-w-0 max-w-2xl">
         {eyebrow ? <p className="eyebrow mb-1">{eyebrow}</p> : null}
-        <h1 className="break-words text-xl font-bold uppercase leading-7 tracking-[0.02em] text-[var(--heading)]">{title}</h1>
+        <h1 className={cn("break-words text-xl font-bold leading-7 text-[var(--heading)]", keepCase ? "brand-name tracking-[0.04em]" : "uppercase tracking-[0.02em]")}>{displayTitle}</h1>
         <span className="brand-rule mt-2" aria-hidden />
-        {description ? <p className="mt-2.5 break-words text-sm leading-5 text-muted">{description}</p> : null}
+        {description ? <p className="mt-2.5 break-words text-sm leading-5 text-muted">{formatBrandName(description) || description}</p> : null}
       </div>
       {/* Phones give actions their own full-width row under the title so every page lines up the same way. */}
       {actions ? <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:max-w-full">{actions}</div> : null}

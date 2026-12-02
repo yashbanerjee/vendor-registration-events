@@ -270,7 +270,7 @@ function EmailPreview({
         <div className="overflow-hidden rounded-lg border border-[rgba(255,255,255,0.12)] bg-[#111519] shadow-[0_30px_70px_rgba(0,0,0,0.55)]">
           <div className="h-1 bg-[linear-gradient(90deg,#dda36c,#ad642d_28%,#4a7cb9_68%,#009ef0)]" aria-hidden />
           <div className="bg-[linear-gradient(180deg,rgba(255,255,255,0.04),transparent_42%)] p-5 font-form sm:p-6">
-            <h3 className="text-[1.25rem] font-bold uppercase leading-snug tracking-[0.03em] text-white">{title}</h3>
+            <h3 className="text-[1.25rem] font-bold leading-snug tracking-[0.03em] text-white">{title}</h3>
             <span className="mt-4 block h-[3px] w-[52px] bg-[linear-gradient(90deg,#dda36c,#009ef0)]" aria-hidden />
 
             <div className="mt-5 rounded-md border border-[rgba(255,255,255,0.08)] bg-[#1a2027] px-4 py-4">

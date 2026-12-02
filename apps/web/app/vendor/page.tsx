@@ -9,7 +9,7 @@ import { api } from "@/lib/api";
 import { vendorErrorMessage } from "@/lib/errors";
 import type { VendorAssignment } from "@/components/vendor-assignment-form";
 import { Button, EmptyState, ErrorNote, LoadingState, Notice, StatusBadge } from "@/components/ui";
-import { formatDate } from "@/lib/utils";
+import { formatBrandName, formatDate } from "@/lib/utils";
 
 export default function VendorHomePage() {
   return (
@@ -100,7 +100,7 @@ function FormCard({ assignment }: { assignment: VendorAssignment }) {
             {assignment.form.versionNumber ? ` v${assignment.form.versionNumber}` : ""}
           </h2>
           <p className="mt-2 text-sm text-muted">
-            {assignment.exhibition.name}
+            {formatBrandName(assignment.exhibition.name)}
             {assignment.deadline ? ` · Due ${formatDate(assignment.deadline)}` : ""}
             {overdue ? " · Overdue" : ""}
           </p>

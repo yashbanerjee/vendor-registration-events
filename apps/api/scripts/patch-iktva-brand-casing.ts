@@ -2,12 +2,15 @@ import { PrismaClient } from "@prisma/client";
 
 const prisma = new PrismaClient();
 
+const BRAND = "iktva 2027";
+
 function rewriteBrand(value: string) {
   return value
-    .replace(/IKTVA\s*2027/g, "iktva 2027")
-    .replace(/Iktva Forum 2027/g, "iktva 2027")
-    .replace(/iktva Forum 2027/g, "iktva 2027")
-    .replace(/IKTVA2027/g, "iktva 2027");
+    .replace(/IKTVA\s*2027/gi, BRAND)
+    .replace(/IKTVA2027/gi, BRAND)
+    .replace(/Iktva Forum 2027/gi, BRAND)
+    .replace(/iktva Forum 2027/g, BRAND)
+    .replace(/Iktva 2027/g, BRAND);
 }
 
 function rewriteJson(value: unknown): { next: unknown; changed: boolean } {

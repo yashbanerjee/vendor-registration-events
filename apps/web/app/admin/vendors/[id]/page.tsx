@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { ApiError, api } from "@/lib/api";
-import { formatDate, formatLabel } from "@/lib/utils";
+import { formatBrandName, formatDate, formatLabel } from "@/lib/utils";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, LoadingState, Modal, ModalActions, Notice, PageHeader, StatusBadge, inputClass } from "@/components/ui";
 
@@ -97,7 +97,7 @@ export default function VendorProfilePage() {
               <tbody>
                 {assignments.rows.map((assignment) => (
                   <tr key={assignment.id}>
-                    <td>{assignment.exhibition.name}</td>
+                    <td>{formatBrandName(assignment.exhibition.name)}</td>
                     <td data-label="Form"><Link className="underline" href={`/admin/reviews/${assignment.id}`}>{assignment.formVersion.template.name} v{assignment.formVersion.versionNumber}</Link></td>
                     <td data-label="Status"><StatusBadge status={assignment.status} /></td>
                   </tr>
@@ -156,7 +156,7 @@ export default function VendorProfilePage() {
             <Field label="Exhibition">
               <select className={inputClass} required value={nextExhibitionId} onChange={(event) => setNextExhibitionId(event.target.value)}>
                 <option value="">Select</option>
-                {(exhibitions.data?.data ?? []).map((exhibition) => <option key={exhibition.id} value={exhibition.id}>{exhibition.name}</option>)}
+                {(exhibitions.data?.data ?? []).map((exhibition) => <option key={exhibition.id} value={exhibition.id}>{formatBrandName(exhibition.name)}</option>)}
               </select>
             </Field>
           ) : null}

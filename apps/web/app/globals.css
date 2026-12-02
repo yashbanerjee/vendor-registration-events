@@ -535,8 +535,12 @@ input[type="file"]:disabled {
     color: var(--muted);
     font-size: 0.74rem;
     font-weight: 500;
-    letter-spacing: 0.26em;
-    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    /* Keep brand casing as stored (e.g. "iktva 2027"), never force all-caps. */
+    text-transform: none;
+  }
+  .brand-name {
+    text-transform: none;
   }
   .brand-kicker svg { flex: 0 0 auto; color: var(--accent); }
   .brand-counter {

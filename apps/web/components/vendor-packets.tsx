@@ -9,6 +9,7 @@ import { RemoteFileLink } from "@/components/file-preview";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ErrorNote, Field, Spinner, StatusBadge, UploadStatus, UploadTick, inputClass } from "@/components/ui";
+import { formatBrandName } from "@/lib/utils";
 
 type PacketFile = { id: string; name: string; filename: string; status: string; adminNote: string };
 export type Packet = {
@@ -69,7 +70,7 @@ export function PacketCard({ form, onChange }: { form: Packet; onChange: () => P
             <CardTitle className="brand-list-title min-w-0 break-words" title={form.name}>{form.name}</CardTitle>
             <StatusBadge status={form.status === "AWAITING" && form.filledName ? "READY" : form.status} />
           </div>
-          {form.exhibition.name ? <CardDescription>{form.exhibition.name}</CardDescription> : null}
+          {form.exhibition.name ? <CardDescription>{formatBrandName(form.exhibition.name)}</CardDescription> : null}
           <ol className="mt-3 flex flex-wrap gap-2 text-xs font-medium">
             {["Get the form", "Upload it", "Add papers", "Send"].map((label, index) => (
               <li key={label} className={`rounded-full px-2.5 py-1 ${index < step ? "bg-[var(--badge-success-bg)] text-[var(--badge-success-fg)]" : "bg-secondary text-muted ring-1 ring-border"}`}>{index + 1} {label}</li>

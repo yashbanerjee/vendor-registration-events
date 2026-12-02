@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/api";
 import { EventProgressBoard, type VendorProgress } from "@/components/event-progress-board";
 import { Button, EmptyState, ErrorNote, Field, LoadingState, Modal, ModalActions, Notice, PageHeader, inputClass } from "@/components/ui";
+import { formatBrandName } from "@/lib/utils";
 
 type Exhibition = {
   id: string;
@@ -185,7 +186,7 @@ export default function ExhibitionsPage() {
             >
               {exhibitions.map((row) => (
                 <option key={row.id} value={row.id}>
-                  {row.name} ({row.code})
+                  {formatBrandName(row.name)} ({row.code})
                 </option>
               ))}
             </select>

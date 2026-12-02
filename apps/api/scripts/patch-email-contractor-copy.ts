@@ -8,8 +8,9 @@ function rewrite(value: string) {
     .replace(/\{\{\s*password\s*\}\}/gi, "")
     .replace(/\bSponsor\b/g, "Contractor")
     .replace(/\bsponsor\b/g, "contractor")
-    .replace(/IKTVA\s*2027/g, "iktva 2027")
-    .replace(/IKTVA2027/g, "iktva 2027");
+    .replace(/IKTVA\s*2027/gi, "iktva 2027")
+    .replace(/IKTVA2027/gi, "iktva 2027")
+    .replace(/Iktva 2027/g, "iktva 2027");
 }
 
 function rewriteJson(value: unknown): { next: unknown; changed: boolean } {

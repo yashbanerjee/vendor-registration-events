@@ -55,6 +55,8 @@ export function formatLabel(value: string): string {
   return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 }
 
+export { formatBrandName, isBrandName } from "@vmp/shared";
+
 export function formatDate(value?: string | Date | null) {
   if (!value) return "—";
   const date = typeof value === "string" ? new Date(value) : value;

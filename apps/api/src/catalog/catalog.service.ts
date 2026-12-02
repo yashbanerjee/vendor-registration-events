@@ -2,7 +2,7 @@ import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundExce
 import { Prisma } from "@prisma/client";
 import { createHash, randomInt, randomUUID } from "node:crypto";
 import { Algorithm, hash as argonHash } from "@node-rs/argon2";
-import { assertTransition, fieldAnswers, formSchemaDefinition, PERMISSIONS, type FormField, type FormSchemaDefinition } from "@vmp/shared";
+import { assertTransition, fieldAnswers, formatBrandName, formSchemaDefinition, PERMISSIONS, type FormField, type FormSchemaDefinition } from "@vmp/shared";
 import { z } from "zod";
 import type { AuthContext } from "../common/auth";
 import { randomReference } from "../common/crypto";
@@ -595,10 +595,10 @@ export class CatalogService {
     if (new Date(input.endsAt) < new Date(input.startsAt)) throw new ConflictException("The exhibition end is before the start.");
     const saved = await this.tenant.transaction(user.organizationId, async (tx) => {
       const data = {
-        name: input.name,
+        name: formatBrandName(input.name) || input.name,
         code: input.code,
         venue: input.venue ?? "",
-        description: input.description ?? "",
+        description: formatBrandName(input.description) || input.description || "",
         startsAt: new Date(input.startsAt),
         endsAt: new Date(input.endsAt),
         status: input.status ?? "DRAFT",
