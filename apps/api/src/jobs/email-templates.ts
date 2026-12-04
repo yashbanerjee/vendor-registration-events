@@ -7,7 +7,7 @@ const actions: Record<string, string> = {
   approved: "View the approved form",
   rejected: "View the submission",
   "password-reset": "Reset password",
-  credentials: "Sponsor login",
+  credentials: "Contractor login",
   reminder: "Complete submission",
   packet: "Open your forms",
 };

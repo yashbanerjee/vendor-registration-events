@@ -459,7 +459,7 @@ export class WorkflowService {
       kind: "reminder",
       formName: assignment.formVersion.template.name,
       exhibitionName: assignment.exhibition.name,
-      intro: "This is a friendly reminder that your sponsor submission is still pending.",
+      intro: "This is a friendly reminder that your contractor submission is still pending.",
       deadline: assignment.deadline
         ? assignment.deadline.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })
         : "the submission deadline",

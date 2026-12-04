@@ -111,7 +111,7 @@ const vendors: DemoVendor[] = [
     status: "SUBMITTED_PENDING_REVIEW",
     daysAgo: 2,
     deadlineInDays: 6,
-    blurb: "Track, pendant, and facade lighting packages for sponsor stands across halls A and B.",
+    blurb: "Track, pendant, and facade lighting packages for Contractor stands across halls A and B.",
     booth: "B-04",
   },
   {
@@ -129,7 +129,7 @@ const vendors: DemoVendor[] = [
     status: "SUBMITTED_PENDING_REVIEW",
     daysAgo: 1,
     deadlineInDays: 4,
-    blurb: "Hot and cold hospitality for sponsor lounges, including halal and vegetarian menus.",
+    blurb: "Hot and cold hospitality for Contractor lounges, including halal and vegetarian menus.",
     booth: "H-18",
   },
   {
@@ -237,7 +237,7 @@ const vendors: DemoVendor[] = [
     status: "APPROVED",
     daysAgo: 11,
     deadlineInDays: null,
-    blurb: "Licensed event security, night guarding, and access control for sponsor stands.",
+    blurb: "Licensed event security, night guarding, and access control for Contractor stands.",
     booth: "S-08",
   },
   {
@@ -255,7 +255,7 @@ const vendors: DemoVendor[] = [
     status: "CORRECTION_REQUESTED",
     daysAgo: 6,
     deadlineInDays: 2,
-    blurb: "Door-to-stand freight, customs clearance, and empty-case storage for sponsors.",
+    blurb: "Door-to-stand freight, customs clearance, and empty-case storage for Contractors.",
     booth: "D-09",
     correctionNote: "Please re-upload your customs brokerage authorization on company letterhead.",
   },
@@ -312,7 +312,7 @@ const vendors: DemoVendor[] = [
     status: "CORRECTION_REQUESTED",
     daysAgo: 4,
     deadlineInDays: 3,
-    blurb: "Host teams and furnished meeting rooms fitted inside the sponsor stand.",
+    blurb: "Host teams and furnished meeting rooms fitted inside the Contractor stand.",
     booth: "A-19",
     correctionNote: "Please upload an updated public liability insurance certificate covering the show dates.",
   },
@@ -331,7 +331,7 @@ const vendors: DemoVendor[] = [
     status: "CORRECTION_REQUESTED",
     daysAgo: 2,
     deadlineInDays: 4,
-    blurb: "Coffee-service counters and tasting menus for sponsor meeting lounges.",
+    blurb: "Coffee-service counters and tasting menus for Contractor meeting lounges.",
     booth: "H-06",
     correctionNote: "Re-upload your municipality food-handler certificates for the named kitchen team.",
   },
@@ -387,7 +387,7 @@ const vendors: DemoVendor[] = [
     status: "IN_PROGRESS",
     daysAgo: 2,
     deadlineInDays: 9,
-    blurb: "Shell-scheme upgrades and custom modular stands for mid-size sponsors.",
+    blurb: "Shell-scheme upgrades and custom modular stands for mid-size Contractors.",
     booth: "A-28",
   },
   {
@@ -423,7 +423,7 @@ const vendors: DemoVendor[] = [
     status: "INVITED",
     daysAgo: 1,
     deadlineInDays: 11,
-    blurb: "Live cooking counters and plated hospitality for VIP sponsor lounges.",
+    blurb: "Live cooking counters and plated hospitality for VIP Contractor lounges.",
     booth: "H-12",
   },
   {
@@ -441,7 +441,7 @@ const vendors: DemoVendor[] = [
     status: "INVITED",
     daysAgo: 3,
     deadlineInDays: 10,
-    blurb: "Architectural lighting kits and DMX control for branded sponsor environments.",
+    blurb: "Architectural lighting kits and DMX control for branded Contractor environments.",
     booth: "B-09",
   },
   {
@@ -490,7 +490,7 @@ function textAnswerFor(field: FormField, vendor: DemoVendor, index: number): unk
     return option ? [option.value] : [];
   }
   if (field.type === "textarea") return vendor.blurb;
-  if (key === "client_name" || label.includes("client") || label.includes("sponsor")) return "Saudi Aramco";
+  if (key === "client_name" || label.includes("client") || label.includes("Contractor")) return "Saudi Aramco";
   if (key === "plot_number" || label.includes("plot") || label.includes("booth")) return vendor.booth;
   if (key === "contractor_name" || key === "company_organization_name" || (label.includes("company") && !label.includes("stamp"))) return vendor.companyName;
   if (key === "contact_name") return vendor.contactName;

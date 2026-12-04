@@ -13,7 +13,7 @@ async function main() {
   }
   // Document Submission form
   const templates = await prisma.formTemplate.findMany({
-    where: { OR: [{ name: { contains: "Document" } }, { name: { contains: "Sponsor" } }, { name: { contains: "registration" } }] },
+    where: { OR: [{ name: { contains: "Document" } }, { name: { contains: "Contractor" } }, { name: { contains: "registration" } }] },
     include: { versions: { orderBy: { versionNumber: "desc" }, take: 1 } },
   });
   for (const t of templates) {

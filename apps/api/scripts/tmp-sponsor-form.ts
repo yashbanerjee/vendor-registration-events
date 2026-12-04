@@ -2,7 +2,7 @@ import { PrismaClient } from "@prisma/client";
 const prisma = new PrismaClient();
 async function main() {
   const template = await prisma.formTemplate.findFirst({
-    where: { name: "Sponsor registration" },
+    where: { name: "Contractor registration" },
     include: { versions: { orderBy: { versionNumber: "desc" }, take: 1 } },
   });
   const schema = template?.versions[0]?.schema as any;

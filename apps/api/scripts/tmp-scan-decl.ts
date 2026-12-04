@@ -11,7 +11,7 @@ async function main() {
     console.log("\n===", template.name, "v"+v.versionNumber, "===");
     for (const f of schema.fields || []) {
       const blob = [f.label, f.description, f.placeholder].filter(Boolean).join(" | ");
-      if (/declar|undertak|exhibit|sponsor|client/i.test(blob) || f.type === "info") {
+      if (/declar|undertak|exhibit|contractor|client/i.test(blob) || f.type === "info") {
         console.log("FIELD", f.key, f.type);
         console.log(" label:", f.label);
         if (f.description) console.log(" desc:", String(f.description).slice(0, 500));
