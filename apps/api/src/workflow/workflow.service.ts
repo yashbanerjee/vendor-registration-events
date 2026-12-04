@@ -27,6 +27,8 @@ import { effectiveSettings, parseStored } from "../platform/org-settings";
 import { TenantService, type Tx } from "../prisma/prisma.service";
 
 const argonOptions = { algorithm: Algorithm.Argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 };
+/** Minimum wait between invitation send and Send again. */
+const INVITE_RESEND_COOLDOWN_MS = 30 * 60 * 1000;
 
 function temporaryPassword() {
   const lower = "abcdefghijkmnopqrstuvwxyz";
@@ -329,6 +331,15 @@ export class WorkflowService {
     if (assignment.invitationSentAt && !options.force) {
       throw new ConflictException("The invitation email was already sent for this form. Use Send again to resend it.");
     }
+    if (assignment.invitationSentAt) {
+      const elapsedMs = Date.now() - new Date(assignment.invitationSentAt).getTime();
+      if (elapsedMs < INVITE_RESEND_COOLDOWN_MS) {
+        const minutesLeft = Math.max(1, Math.ceil((INVITE_RESEND_COOLDOWN_MS - elapsedMs) / 60_000));
+        throw new ConflictException(
+          `Please wait ${minutesLeft} more minute${minutesLeft === 1 ? "" : "s"} before sending this invitation again.`,
+        );
+      }
+    }
     if (["APPROVED", "REVOKED", "REJECTED"].includes(assignment.status)) {
       throw new ConflictException("This assignment can no longer be invited.");
     }
@@ -366,12 +377,11 @@ export class WorkflowService {
       password,
       notifyAdmins: false,
     });
-    if (!assignment.invitationSentAt) {
-      await tx.formAssignment.update({
-        where: { id: assignment.id },
-        data: { invitationSentAt: new Date() },
-      });
-    }
+    // Stamp every send/resend so the 30-minute cooldown applies from the latest mail.
+    await tx.formAssignment.update({
+      where: { id: assignment.id },
+      data: { invitationSentAt: new Date() },
+    });
     await this.audit.record(tx, {
       organizationId: user.organizationId,
       actorId: user.id,

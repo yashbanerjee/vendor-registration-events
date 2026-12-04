@@ -50,6 +50,8 @@ function formLabel(vendor: Vendor) {
 }
 
 const CLOSED_ASSIGNMENT = new Set(["APPROVED", "REVOKED", "REJECTED"]);
+/** Must match API INVITE_RESEND_COOLDOWN_MS — no Send again within 30 minutes of the last send. */
+const INVITE_RESEND_COOLDOWN_MS = 30 * 60 * 1000;
 
 function canRemind(assignment: Assignment | undefined) {
   return Boolean(assignment && !CLOSED_ASSIGNMENT.has(assignment.status));
@@ -57,6 +59,22 @@ function canRemind(assignment: Assignment | undefined) {
 
 function canMail(assignment: Assignment | undefined) {
   return Boolean(assignment && !CLOSED_ASSIGNMENT.has(assignment.status));
+}
+
+function inviteResendRemainingMs(invitationSentAt: string | null | undefined) {
+  if (!invitationSentAt) return 0;
+  return Math.max(0, new Date(invitationSentAt).getTime() + INVITE_RESEND_COOLDOWN_MS - Date.now());
+}
+
+function canSendInviteAgain(assignment: Assignment | undefined) {
+  return canMail(assignment) && Boolean(assignment?.invitationSentAt) && inviteResendRemainingMs(assignment?.invitationSentAt) === 0;
+}
+
+function inviteCooldownLabel(invitationSentAt: string | null | undefined) {
+  const remaining = inviteResendRemainingMs(invitationSentAt);
+  if (remaining <= 0) return "";
+  const minutes = Math.max(1, Math.ceil(remaining / 60_000));
+  return `Wait ${minutes}m`;
 }
 
 function VendorActions({
@@ -85,7 +103,9 @@ function VendorActions({
   const assignment = vendor.assignments[0];
   const mailReady = canMail(assignment);
   const canSendFirst = mailReady && !assignment?.invitationSentAt;
-  const canSendAgain = mailReady && Boolean(assignment?.invitationSentAt);
+  const canSendAgain = canSendInviteAgain(assignment);
+  const cooldownLabel = inviteCooldownLabel(assignment?.invitationSentAt);
+  const inCooldown = mailReady && Boolean(assignment?.invitationSentAt) && !canSendAgain;
   const remindReady = canRemind(assignment);
 
   function toggle() {
@@ -108,10 +128,11 @@ function VendorActions({
         <Button
           size="sm"
           variant={canSendFirst || canSendAgain ? "primary" : "secondary"}
-          disabled={!mailReady || sending || reminding || copying}
+          disabled={!mailReady || inCooldown || sending || reminding || copying}
+          title={inCooldown ? "You can send again 30 minutes after the last invitation email." : undefined}
           onClick={() => onSendMail(vendor, canSendAgain)}
         >
-          {sending ? "Sending…" : canSendAgain ? "Send again" : canSendFirst ? "Send mail" : "Closed"}
+          {sending ? "Sending…" : inCooldown ? cooldownLabel : canSendAgain ? "Send again" : canSendFirst ? "Send mail" : "Closed"}
         </Button>
       ) : null}
       <span ref={anchorRef} className="inline-flex">
@@ -326,6 +347,7 @@ export default function VendorsPage() {
   const selectedMailable = allVendors.filter((vendor) => selectedIds.has(vendor.id) && canMail(vendor.assignments[0]));
   const selectedUnsent = selectedMailable.filter((vendor) => !vendor.assignments[0]?.invitationSentAt);
   const selectedSent = selectedMailable.filter((vendor) => Boolean(vendor.assignments[0]?.invitationSentAt));
+  const selectedResendable = selectedSent.filter((vendor) => canSendInviteAgain(vendor.assignments[0]));
   const pageSelectedMailable = mailableOnPage.filter((vendor) => selectedIds.has(vendor.id));
   const allMailableSelected = mailableOnPage.length > 0 && pageSelectedMailable.length === mailableOnPage.length;
 
@@ -413,9 +435,11 @@ export default function VendorsPage() {
         const assignment = info.row.original.assignments[0];
         if (!assignment) return <span className="text-xs text-muted">No form</span>;
         if (CLOSED_ASSIGNMENT.has(assignment.status)) return <span className="text-xs text-muted">Closed</span>;
-        return assignment.invitationSentAt
-          ? <span className="text-xs text-[var(--success)]">Sent</span>
-          : <span className="text-xs text-muted">Not sent</span>;
+        if (!assignment.invitationSentAt) return <span className="text-xs text-muted">Not sent</span>;
+        const wait = inviteCooldownLabel(assignment.invitationSentAt);
+        return wait
+          ? <span className="text-xs text-muted" title="Send again unlocks 30 minutes after the last email">Sent · {wait}</span>
+          : <span className="text-xs text-[var(--success)]">Sent</span>;
       },
     }),
     helper.accessor("status", { header: "Status", cell: (info) => <StatusBadge status={info.getValue()} /> }),
@@ -495,10 +519,11 @@ export default function VendorsPage() {
           </Button>
           <Button
             variant="secondary"
-            disabled={selectedSent.length === 0 || sendBulkMail.isPending || sendReminders.isPending}
+            disabled={selectedResendable.length === 0 || sendBulkMail.isPending || sendReminders.isPending}
+            title={selectedSent.length && !selectedResendable.length ? "Wait 30 minutes after the last send before sending again." : undefined}
             onClick={() => { setError(""); setBulkMailForce(true); setConfirmBulkMail(true); }}
           >
-            {sendBulkMail.isPending && bulkMailForce ? "Sending…" : `Send again${selectedSent.length ? ` (${selectedSent.length})` : ""}`}
+            {sendBulkMail.isPending && bulkMailForce ? "Sending…" : `Send again${selectedResendable.length ? ` (${selectedResendable.length})` : ""}`}
           </Button>
           <Button
             variant="secondary"
@@ -613,10 +638,12 @@ export default function VendorsPage() {
           className="grid gap-3"
           onSubmit={(event) => {
             event.preventDefault();
-            const vendorList = bulkMailForce ? selectedSent : selectedUnsent;
+            const vendorList = bulkMailForce ? selectedResendable : selectedUnsent;
             const assignmentIds = mailAssignmentIds(vendorList);
             if (!assignmentIds.length) {
-              setError(bulkMailForce ? "Select at least one vendor that already received mail." : "Select at least one vendor that has not been emailed yet.");
+              setError(bulkMailForce
+                ? "Select vendors that can be emailed again (wait 30 minutes after the last send)."
+                : "Select at least one vendor that has not been emailed yet.");
               setConfirmBulkMail(false);
               return;
             }
@@ -627,12 +654,12 @@ export default function VendorsPage() {
           <ErrorNote message={error} />
           <p className="text-sm">
             {bulkMailForce
-              ? <>Queue the contractor account and submission email again for <strong>{selectedSent.length}</strong> vendor{selectedSent.length === 1 ? "" : "s"}?</>
+              ? <>Queue the contractor account and submission email again for <strong>{selectedResendable.length}</strong> vendor{selectedResendable.length === 1 ? "" : "s"}? Vendors emailed in the last 30 minutes are skipped.</>
               : <>Queue the contractor account and submission email for <strong>{selectedUnsent.length}</strong> vendor{selectedUnsent.length === 1 ? "" : "s"}?</>}
           </p>
           <ModalActions>
             <Button type="button" disabled={sendBulkMail.isPending} onClick={() => { setConfirmBulkMail(false); setBulkMailForce(false); }}>Cancel</Button>
-            <Button type="submit" variant="primary" disabled={sendBulkMail.isPending || (bulkMailForce ? selectedSent.length === 0 : selectedUnsent.length === 0)}>
+            <Button type="submit" variant="primary" disabled={sendBulkMail.isPending || (bulkMailForce ? selectedResendable.length === 0 : selectedUnsent.length === 0)}>
               {sendBulkMail.isPending ? "Sending…" : bulkMailForce ? "Send again" : "Send mail"}
             </Button>
           </ModalActions>
