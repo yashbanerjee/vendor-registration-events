@@ -19,11 +19,14 @@ const requiredGeneral = [
   "fire_retardant_certificates",
 ];
 const requiredOrder = [
-  "handling_order_form",
+  "handling_order_form_stand_builders",
+  "handling_order_form_freight_forwarders",
+  "handling_order_form_local_exhibitors",
   "internet_order_form",
+  "water_connection_order_form",
   "security_order_form",
-  "five_star_cleaning_order_form",
   "waste_skips_order_form",
+  "storage_order_form",
 ];
 const requiredPower = [
   "power_qty_32a_single",

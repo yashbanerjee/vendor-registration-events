@@ -46,11 +46,14 @@ const importantNotice =
 type ReuploadSpec = { key: string; label: string; required: boolean; filename: string };
 
 const orderForms: ReuploadSpec[] = [
-  { key: "handling_order_form", label: "Handling Order Form", required: false, filename: "Handling_Order_Form.pdf" },
+  { key: "handling_order_form_stand_builders", label: "Handling Order Form - Stand Builders", required: false, filename: "Handling_Order_Form_Stand_Builders.pdf" },
+  { key: "handling_order_form_freight_forwarders", label: "Handling Order Form - Freight Forwarders", required: false, filename: "Handling_Order_Form_Freight_Forwarders.pdf" },
+  { key: "handling_order_form_local_exhibitors", label: "Handling Order Form - Local Exhibitors / Exhibits", required: false, filename: "Handling_Order_Form_Local_Exhibitors.pdf" },
   { key: "internet_order_form", label: "Internet Connection Order Form", required: false, filename: "Internet_Connection_Order_Form.pdf" },
+  { key: "water_connection_order_form", label: "Water Connection Order Form", required: false, filename: "Water_Connection_Order_Form.pdf" },
   { key: "security_order_form", label: "Security Order Form", required: false, filename: "Security_Order_Form.pdf" },
-  { key: "five_star_cleaning_order_form", label: "5 Star Cleaning Order Form", required: false, filename: "5_Star_Cleaning_Order_Form.pdf" },
   { key: "waste_skips_order_form", label: "Waste Skips Order Form", required: false, filename: "Waste_Skips_Order_Form.pdf" },
+  { key: "storage_order_form", label: "Storage Order Form", required: false, filename: "Storage_Order_Form.pdf" },
 ];
 
 const additionalDocs: ReuploadSpec[] = [
@@ -290,16 +293,24 @@ async function main() {
           field.file = { accept: [".pdf"], maxSizeBytes: 500_000_000 };
           break;
         case "insurance":
+          field.type = "file";
           field.label = "Insurance";
-          field.description = "PDF or image";
+          field.required = true;
+          field.description = undefined;
+          field.template = undefined;
+          field.file = { accept: [".pdf"], maxSizeBytes: 500_000_000 };
           break;
         case "rams":
           field.label = "Risk assessment (template will be provided)";
           field.description = "PDF or image";
           break;
         case "construction_phase_plan":
-          field.label = "Construction plan phase";
-          field.description = "PDF or image";
+          field.type = "file";
+          field.label = "Construction Schedule & Contractor Scope of Work";
+          field.required = true;
+          field.description = undefined;
+          field.template = undefined;
+          field.file = { accept: [".pdf"], maxSizeBytes: 500_000_000 };
           break;
         case "renders_3d":
           field.label = "3D Renders";
@@ -313,14 +324,16 @@ async function main() {
           field.file = { ...(field.file ?? {}), accept: [".pdf", ".dwg", ".dxf"], maxSizeBytes: 300_000_000, maxFiles: 20 };
           break;
         case "electrical_layout":
-          field.label = "Electrical grid plan";
-          field.description = "Add one or more files";
-          field.file = { ...(field.file ?? {}), accept: field.file?.accept ?? [".pdf"], maxSizeBytes: 300_000_000 };
+          field.type = "file";
+          field.label = "Electrical Grid Plan";
+          field.description = undefined;
+          field.file = { accept: [".pdf"], maxSizeBytes: 300_000_000, maxFiles: 1 };
           break;
         case "structural_calculations":
-          field.label = "Structural calculations for complex structures (only for double decker)";
-          field.description = "Add one or more files";
-          field.file = { ...(field.file ?? {}), accept: field.file?.accept ?? [".pdf"], maxSizeBytes: 300_000_000 };
+          field.type = "file";
+          field.label = "Structural Calculations For Complex Structures (Only For Double Decker)";
+          field.description = undefined;
+          field.file = { accept: [".pdf"], maxSizeBytes: 300_000_000, maxFiles: 1 };
           break;
         default:
           break;
@@ -347,6 +360,13 @@ async function main() {
       "av_order_form",
       "furniture_order_form",
       "electrical_order_form",
+      "letter_of_undertaking",
+      "contractor_details_checklist",
+      "power_additional_notes",
+      "handling_order_form",
+      "five_star_cleaning_order_form",
+      "id_iqama",
+      "plot_number",
     ]);
     schema.fields = schema.fields.filter((field) => !retiredKeys.has(field.key));
 
@@ -370,6 +390,19 @@ async function main() {
       }
       if (field.key === "designation") {
         field.placeholder = "Enter designation";
+      }
+      if (field.key === "client_name") {
+        field.label = "Client (contractor) name";
+        field.required = true;
+      }
+      if (field.key === "plot_number" || field.key === "stand_number") {
+        field.key = "stand_number";
+        field.type = "select";
+        field.label = "Stand Number";
+        field.required = true;
+        field.placeholder = "Select stand number";
+        field.description = undefined;
+        field.options = field.options ?? [];
       }
       if (field.key === "signature") {
         field.placeholder = "Sign here";
