@@ -570,6 +570,8 @@ export class OutboxProcessor implements OnModuleInit, OnModuleDestroy {
           host: route.host,
           port: route.port,
           secure: route.secure,
+          // Port 587 (Office 365 etc.): require STARTTLS instead of sending credentials in clear text.
+          requireTLS: !route.secure && route.port === 587,
           name: senderIdentity({ fromName: "", fromAddress: route.from, smtpUser: route.user }).domain,
           auth: route.user ? { user: route.user, pass: route.password } : undefined,
           maxConnections: 1,

@@ -640,6 +640,7 @@ export class PlatformService {
           host: mail.smtpHost,
           port: mail.smtpPort,
           secure: mail.smtpSecure,
+          requireTLS: !mail.smtpSecure && mail.smtpPort === 587,
           name: identity.domain,
           auth: mail.smtpUser ? { user: mail.smtpUser, pass: mail.smtpPassword } : undefined,
         });
