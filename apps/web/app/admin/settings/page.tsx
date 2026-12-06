@@ -70,6 +70,12 @@ const empty: Settings & { name: string } = {
 export default function SettingsPage() {
   const client = useQueryClient();
   const organization = useQuery({ queryKey: ["organization"], queryFn: () => api<Organization>("/organization") });
+  const credentials = useQuery({
+    queryKey: ["organization", "smtp-credentials"],
+    queryFn: () => api<{ data: { smtpUser: string; smtpPassword: string; passwordSaved: boolean; unreadable: boolean } }>("/organization/smtp-credentials"),
+    gcTime: 0,
+    staleTime: 0,
+  });
   const [form, setForm] = useState(empty);
   const [smtpPassword, setSmtpPassword] = useState("");
   const [clearSmtpPassword, setClearSmtpPassword] = useState(false);
@@ -91,6 +97,13 @@ export default function SettingsPage() {
       emailSendEnabled: true,
     });
   }, [organization.data]);
+
+  // Show the SMTP login that is saved in the database (the password is decrypted on the server for admins only).
+  useEffect(() => {
+    if (!credentials.data) return;
+    setForm((current) => ({ ...current, smtpUser: credentials.data.data.smtpUser || current.smtpUser }));
+    setSmtpPassword(credentials.data.data.smtpPassword);
+  }, [credentials.data]);
 
   useEffect(() => setTheme(readTheme()), []);
 
@@ -124,7 +137,6 @@ export default function SettingsPage() {
     onSuccess: async () => {
       setMessage("Settings saved for this organization.");
       setError("");
-      setSmtpPassword("");
       setClearSmtpPassword(false);
       setStorageSecret("");
       setClearStorageSecret(false);
@@ -220,7 +232,16 @@ export default function SettingsPage() {
               <Field label="SMTP username">
                 <input className={inputClass} value={form.smtpUser} onChange={(event) => set("smtpUser", event.target.value)} autoComplete="off" />
               </Field>
-              <Field label="SMTP password" hint={form.smtpPasswordSet ? "A password is saved. Leave blank to keep it." : "Leave blank to use the server password."}>
+              <Field
+                label="SMTP password"
+                hint={
+                  credentials.data?.data.unreadable
+                    ? "The saved password could not be read. Enter it again and save."
+                    : form.smtpPasswordSet
+                      ? "This is the saved password. Use the eye icon to show it. Leave it unchanged to keep it."
+                      : "Leave blank to use the server password."
+                }
+              >
                 <PasswordInput className={inputClass} value={smtpPassword} onChange={(event) => setSmtpPassword(event.target.value)} autoComplete="new-password" />
               </Field>
             </div>

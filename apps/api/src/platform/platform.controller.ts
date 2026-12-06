@@ -102,6 +102,13 @@ export class PlatformController {
     return this.platform.organization(request.user!);
   }
 
+  @Get("organization/smtp-credentials")
+  @RequirePermissions(PERMISSIONS.settingsManage)
+  async smtpCredentials(@Req() request: AuthedRequest, @Res({ passthrough: true }) response: Response) {
+    response.setHeader("Cache-Control", "no-store");
+    return this.platform.smtpCredentials(request.user!);
+  }
+
   @Patch("organization")
   @RequirePermissions(PERMISSIONS.settingsManage)
   updateOrganization(@Req() request: AuthedRequest, @Body() body: unknown) {

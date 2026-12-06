@@ -5,7 +5,7 @@ import { exportableFields, formatAnswerForExport, formatBrandName, formSchemaDef
 import nodemailer from "nodemailer";
 import { z } from "zod";
 import type { AuthContext } from "../common/auth";
-import { safeEqualText } from "../common/crypto";
+import { decryptString, safeEqualText } from "../common/crypto";
 import { env } from "../config/env";
 import { AuditService } from "../audit/audit.service";
 import { listEmailTemplates } from "../jobs/email-catalog";
@@ -480,6 +480,35 @@ export class PlatformService {
     );
     if (!organization) throw new NotFoundException();
     return { data: await this.presentOrganization(organization) };
+  }
+
+  /** The SMTP login saved in the database, for administrators who manage settings. Never includes env defaults. */
+  async smtpCredentials(user: AuthContext) {
+    const result = await this.tenant.transaction(user.organizationId, async (tx) => {
+      const organization = await tx.organization.findUnique({ where: { id: user.organizationId } });
+      if (!organization) throw new NotFoundException();
+      const stored = parseStored(organization.settings);
+      let password = "";
+      let unreadable = false;
+      if (stored.smtpPasswordEnc) {
+        try {
+          password = decryptString(stored.smtpPasswordEnc);
+        } catch {
+          unreadable = true;
+        }
+      }
+      await this.audit.record(tx, {
+        organizationId: user.organizationId,
+        actorId: user.id,
+        actorRole: user.roles.join(","),
+        action: "organization.smtp_credentials_viewed",
+        resourceType: "organization",
+        resourceId: user.organizationId,
+        newValue: { smtpUser: stored.smtpUser ?? "", passwordSaved: Boolean(stored.smtpPasswordEnc) },
+      });
+      return { smtpUser: stored.smtpUser ?? "", smtpPassword: password, passwordSaved: Boolean(stored.smtpPasswordEnc), unreadable };
+    });
+    return { data: result };
   }
 
   async updateOrganization(user: AuthContext, body: unknown) {
