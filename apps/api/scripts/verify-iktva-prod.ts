@@ -38,7 +38,8 @@ const requiredPower = [
   "power_qty_connection",
 ];
 const requiredAdditional = [
-  "contractor_vehicle_access_pass",
+  "contractor_access_form",
+  "vehicle_access_pass_form",
   "performance_bond_form",
   "on_stand_activity_form",
 ];

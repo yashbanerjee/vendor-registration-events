@@ -57,7 +57,8 @@ const orderForms: ReuploadSpec[] = [
 ];
 
 const additionalDocs: ReuploadSpec[] = [
-  { key: "contractor_vehicle_access_pass", label: "Contractor & Vehicle Access Pass", required: true, filename: "Contractor_Vehicle_Access_Pass.pdf" },
+  { key: "contractor_access_form", label: "Contractor Access Form", required: true, filename: "Contractor_Access_Form.pdf" },
+  { key: "vehicle_access_pass_form", label: "Vehicle Access Pass Form", required: true, filename: "Vehicle_Access_Pass_Form.pdf" },
   { key: "performance_bond_form", label: "Performance Bond Form", required: true, filename: "Performance_Bond_Form.pdf" },
   { key: "on_stand_activity_form", label: "On stand activity Form", required: false, filename: "On_stand_activity_Form.pdf" },
 ];
@@ -367,6 +368,7 @@ async function main() {
       "five_star_cleaning_order_form",
       "id_iqama",
       "plot_number",
+      "contractor_vehicle_access_pass",
     ]);
     schema.fields = schema.fields.filter((field) => !retiredKeys.has(field.key));
 
