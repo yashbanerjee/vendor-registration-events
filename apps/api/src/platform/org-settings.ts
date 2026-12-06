@@ -3,6 +3,7 @@ import { z } from "zod";
 import { decryptString, encryptString } from "../common/crypto";
 import { env } from "../config/env";
 import { EMAIL_TEMPLATES, type EmailTemplateKey, type EmailTemplateOverrides } from "../jobs/email-catalog";
+import { normalizeSmtpEndpoint } from "../jobs/smtp-options";
 
 const emailTemplateCopySchema = z.object({
   subject: z.string().max(300).optional(),
@@ -108,7 +109,12 @@ export function effectiveSettings(stored: StoredSettings) {
       storageSecret = railway.secret || config.S3_SECRET_KEY || "";
     }
   }
-  const smtpPort = stored.smtpPort ?? config.SMTP_PORT;
+  const smtpHost = stored.smtpHost || config.SMTP_HOST;
+  const smtpEndpoint = normalizeSmtpEndpoint({
+    host: smtpHost,
+    port: stored.smtpPort ?? config.SMTP_PORT,
+    secure: stored.smtpSecure ?? config.SMTP_SECURE,
+  });
   return {
     sessionTtlHours: stored.sessionTtlHours ?? config.SESSION_TTL_HOURS,
     invitationTtlHours: stored.invitationTtlHours ?? config.INVITATION_TTL_HOURS,
@@ -118,11 +124,10 @@ export function effectiveSettings(stored: StoredSettings) {
     emailFromName,
     emailFromAddress,
     emailFrom: `${emailFromName} <${emailFromAddress}>`,
-    smtpHost: stored.smtpHost || config.SMTP_HOST,
-    smtpPort,
-    // Port 587 = STARTTLS (secure must be false), port 465 = implicit SSL (secure must be true).
-    smtpSecure:
-      smtpPort === 587 ? false : smtpPort === 465 ? true : (stored.smtpSecure ?? config.SMTP_SECURE),
+    smtpHost,
+    smtpPort: smtpEndpoint.port,
+    // 587 = STARTTLS, 465 = implicit SSL, Office 365 = always STARTTLS on 587.
+    smtpSecure: smtpEndpoint.secure,
     smtpUser: stored.smtpUser || config.SMTP_USER,
     smtpPassword,
     smtpPasswordSet: Boolean(stored.smtpPasswordEnc),

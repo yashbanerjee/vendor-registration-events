@@ -12,6 +12,7 @@ import { listEmailTemplates } from "../jobs/email-catalog";
 import { EMAIL_LOGO_PATH, publicAssetUrl, renderEmail } from "../jobs/email-templates";
 import { lookupMailAuth } from "../jobs/mail-auth";
 import { senderIdentity, transactionalHeaders } from "../jobs/mail-route";
+import { smtpSettingsProblem, smtpTransportOptions } from "../jobs/smtp-options";
 import { OutboxProcessor } from "../jobs/jobs.service";
 import { PrismaService, TenantService } from "../prisma/prisma.service";
 import { clientErrorBody, ErrorReportsService } from "./error-reports.service";
@@ -490,6 +491,8 @@ export class PlatformService {
     if (input.importMaxRows > env().IMPORT_MAX_ROWS) {
       throw new ConflictException(`Import rows cannot exceed the server limit of ${env().IMPORT_MAX_ROWS}.`);
     }
+    const smtpProblem = smtpSettingsProblem({ host: input.smtpHost, port: input.smtpPort });
+    if (smtpProblem) throw new ConflictException(smtpProblem);
     const organization = await this.tenant.transaction(user.organizationId, async (tx) => {
       const existing = await tx.organization.findUnique({ where: { id: user.organizationId } });
       if (!existing) throw new NotFoundException();
@@ -636,14 +639,16 @@ export class PlatformService {
     );
     const transport = mail.smtpHost === "json"
       ? nodemailer.createTransport({ jsonTransport: true })
-      : nodemailer.createTransport({
-          host: mail.smtpHost,
-          port: mail.smtpPort,
-          secure: mail.smtpSecure,
-          requireTLS: !mail.smtpSecure && mail.smtpPort === 587,
-          name: identity.domain,
-          auth: mail.smtpUser ? { user: mail.smtpUser, pass: mail.smtpPassword } : undefined,
-        });
+      : nodemailer.createTransport(
+          smtpTransportOptions({
+            host: mail.smtpHost,
+            port: mail.smtpPort,
+            secure: mail.smtpSecure,
+            user: mail.smtpUser,
+            password: mail.smtpPassword,
+            name: identity.domain,
+          }),
+        );
     try {
       await this.processor.reserveMailSlot(mail.smtpHost);
       const info = await transport.sendMail({

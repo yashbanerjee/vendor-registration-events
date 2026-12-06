@@ -13,6 +13,7 @@ import { catalogKeyFor, composeEmailTemplate } from "./email-catalog";
 import { EMAIL_LOGO_PATH, publicActionUrl, publicAssetUrl, renderEmail, type EmailAudience } from "./email-templates";
 import { beginMailSend, mailSendIntervalMs } from "./mail-pace";
 import { MailDeliveryError, addressIn, batchFailureKind, deliveryRoutes, senderIdentity, transactionalHeaders, type SmtpEndpoint } from "./mail-route";
+import { smtpTransportOptions } from "./smtp-options";
 import { StorageService } from "../storage/storage.service";
 
 export type OutboxPayload = Record<string, unknown>;
@@ -567,13 +568,15 @@ export class OutboxProcessor implements OnModuleInit, OnModuleDestroy {
       ? nodemailer.createTransport({ jsonTransport: true })
       : nodemailer.createTransport({
           pool: true,
-          host: route.host,
-          port: route.port,
-          secure: route.secure,
-          // Port 587 (Office 365 etc.): require STARTTLS instead of sending credentials in clear text.
-          requireTLS: !route.secure && route.port === 587,
-          name: senderIdentity({ fromName: "", fromAddress: route.from, smtpUser: route.user }).domain,
-          auth: route.user ? { user: route.user, pass: route.password } : undefined,
+          // Office 365 / remote hosts: STARTTLS is required before credentials, TLS 1.2 or newer.
+          ...smtpTransportOptions({
+            host: route.host,
+            port: route.port,
+            secure: route.secure,
+            user: route.user,
+            password: route.password,
+            name: senderIdentity({ fromName: "", fromAddress: route.from, smtpUser: route.user }).domain,
+          }),
           maxConnections: 1,
           maxMessages: 100,
         });

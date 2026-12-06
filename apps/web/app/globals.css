@@ -887,6 +887,49 @@ input[type="file"]:disabled {
   }
   .ff--select .ff-lock { right: 2.1rem; }
 
+  /* Searchable dropdown: a text input with a chevron and a scrollable option list. */
+  .ff--select > input.ff-control { padding-right: 2.25rem; text-overflow: ellipsis; cursor: pointer; }
+  .ff--select > input.ff-control:focus { cursor: text; }
+  .ff--select > input.ff-control:disabled { cursor: not-allowed; }
+  .ff-chevron {
+    position: absolute;
+    top: 21px;
+    right: 0.85rem;
+    z-index: 3;
+    color: var(--dim);
+    pointer-events: none;
+    transition: transform 0.15s ease-in-out;
+  }
+  .ff-chevron.is-open { transform: rotate(180deg); }
+  .ff-listbox {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    z-index: 30;
+    max-height: 17rem;
+    margin: 0;
+    padding: 0.25rem;
+    overflow-y: auto;
+    list-style: none;
+    border: 1px solid var(--field-border);
+    border-radius: 6px;
+    background: var(--surface);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.32);
+  }
+  .ff-option {
+    padding: 0.55rem 0.75rem;
+    border-radius: 4px;
+    color: var(--foreground);
+    font-size: 0.95rem;
+    line-height: 1.3;
+    cursor: pointer;
+  }
+  .ff-option.is-active { background: color-mix(in srgb, #009ef0 18%, transparent); }
+  .ff-option.is-selected { color: var(--link); font-weight: 600; }
+  .ff-option--clear { color: var(--muted); font-style: italic; }
+  .ff-option--empty { color: var(--muted); cursor: default; }
+
   .req { color: var(--accent); }
   .field-label {
     display: block;

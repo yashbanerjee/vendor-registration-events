@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
@@ -35,8 +36,10 @@ const RETIRED_ORDER_KEYS = new Set([
   "electrical_order_form",
 ]);
 
-/** Stand numbers TBD — dropdown is ready; options filled when the list is shared. */
-const STAND_NUMBER_OPTIONS: { value: string; label: string }[] = [];
+/** Stand numbers from "Portal - Stand Numbers.xlsx" (see stand-numbers.json). */
+const STAND_NUMBER_OPTIONS: { value: string; label: string }[] = (
+  JSON.parse(readFileSync(path.resolve(__dirname, "stand-numbers.json"), "utf8")) as string[]
+).map((value) => ({ value, label: value }));
 
 function pdfForSpec(spec: ReuploadSpec) {
   const escape = (value: string) => value.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");

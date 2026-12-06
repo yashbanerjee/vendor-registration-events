@@ -4,6 +4,7 @@ import { Lock } from "lucide-react";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { COUNTRIES, isFieldVisible, type FormField, type FormSchemaDefinition } from "@vmp/shared";
 import { FileLink, RemoteFileLink } from "./file-preview";
+import { SEARCHABLE_SELECT_MIN_OPTIONS, SearchableSelect } from "./searchable-select";
 import { isEditable } from "@/lib/locking";
 import { vendorErrorMessage } from "@/lib/errors";
 import { UploadStatus, UploadTick, inputClass } from "@/components/ui";
@@ -521,7 +522,20 @@ function BoxControl({
     control = <textarea {...shared} placeholder={placeholder} value={text} onChange={(event) => onChange(event.target.value)} />;
   } else if (isSelect) {
     const options = field.type === "country" ? COUNTRIES.map((country) => ({ value: country.code, label: country.name })) : field.options ?? [];
-    control = (
+    control = options.length >= SEARCHABLE_SELECT_MIN_OPTIONS ? (
+      <SearchableSelect
+        id={id}
+        className={className}
+        disabled={!editable}
+        describedBy={describedBy}
+        invalid={invalid}
+        placeholder={field.placeholder || (floating ? " " : "Select")}
+        allowClear={!field.required}
+        value={text}
+        options={options}
+        onChange={onChange}
+      />
+    ) : (
       <select {...shared} value={text} onChange={(event) => onChange(event.target.value)}>
         <option value="">{floating ? "" : "Select"}</option>
         {options.map((option) => (
@@ -533,7 +547,7 @@ function BoxControl({
     control = <input {...shared} type={type} placeholder={placeholder} value={text} onChange={(event) => onChange(event.target.value)} />;
   }
 
-  if (!floating) return <div className="ff">{control}</div>;
+  if (!floating) return <div className={cn("ff", isSelect ? "ff--select" : "")}>{control}</div>;
   return (
     <div className={cn("ff", isSelect ? "ff--select" : "", editable ? "" : "ff--locked")} data-filled={text !== "" || alwaysRaised ? "true" : undefined}>
       {control}

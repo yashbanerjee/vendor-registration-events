@@ -9,19 +9,46 @@ import { effectiveSettings, parseStored } from "../src/platform/org-settings";
 
 const prisma = new PrismaClient();
 const FORM_NAME = "Mandatory design documents";
-const SOURCE_DIR = process.argv[2] || "C:\\Users\\DELL\\Downloads\\Order Forms";
 
-/** Order Forms field key -> real PDF supplied by the client (matched by the PDF name). */
-const TEMPLATES: { key: string; source: string }[] = [
-  { key: "handling_order_form_stand_builders", source: "1. Handling Order Form - Stand Builders.pdf" },
-  { key: "handling_order_form_freight_forwarders", source: "2. Handling Order Form - Freight Forwarders.pdf" },
-  { key: "handling_order_form_local_exhibitors", source: "3. Handling Order Form - Local Exhibitors - Exhibits.pdf" },
-  { key: "internet_order_form", source: "4. Internet Connection Order Form.pdf" },
-  { key: "water_connection_order_form", source: "5. Water Connection Order Form.pdf" },
-  { key: "security_order_form", source: "6. Security Order Form.pdf" },
-  { key: "waste_skips_order_form", source: "7. Water Skips Order Form.pdf" },
-  { key: "storage_order_form", source: "8. Storage Order Form.pdf" },
-];
+/** Usage: tsx patch-order-form-templates.ts [order|additional|general] [folder] */
+const PRESETS: Record<string, { dir: string; templates: { key: string; source: string }[] }> = {
+  // Order Forms section: field key -> real PDF supplied by the client (matched by the PDF name).
+  order: {
+    dir: "C:\\Users\\DELL\\Downloads\\Order Forms",
+    templates: [
+      { key: "handling_order_form_stand_builders", source: "1. Handling Order Form - Stand Builders.pdf" },
+      { key: "handling_order_form_freight_forwarders", source: "2. Handling Order Form - Freight Forwarders.pdf" },
+      { key: "handling_order_form_local_exhibitors", source: "3. Handling Order Form - Local Exhibitors - Exhibits.pdf" },
+      { key: "internet_order_form", source: "4. Internet Connection Order Form.pdf" },
+      { key: "water_connection_order_form", source: "5. Water Connection Order Form.pdf" },
+      { key: "security_order_form", source: "6. Security Order Form.pdf" },
+      { key: "waste_skips_order_form", source: "7. Water Skips Order Form.pdf" },
+      { key: "storage_order_form", source: "8. Storage Order Form.pdf" },
+    ],
+  },
+  // GENERAL section (Method Statement becomes a template + upload field).
+  general: {
+    dir: "C:\\Users\\DELL\\Downloads\\General Forms\\General Forms",
+    templates: [
+      { key: "rams", source: "1. Risk Assessment Form.pdf" },
+      { key: "method_statement", source: "2. Method Statement Form.pdf" },
+    ],
+  },
+  // Additional Documents section.
+  additional: {
+    dir: "C:\\Users\\DELL\\Downloads\\Additional Forms\\Additional Forms",
+    templates: [
+      { key: "contractor_access_form", source: "1. Contractor Access Form.pdf" },
+      { key: "vehicle_access_pass_form", source: "2. Vehicle Access Pass Form.pdf" },
+      { key: "performance_bond_form", source: "3. Performance Bond Form.pdf" },
+      { key: "on_stand_activity_form", source: "4. On Stand Activity Form.pdf" },
+    ],
+  },
+};
+const preset = PRESETS[process.argv[2] || "order"];
+if (!preset) throw new Error(`Unknown preset. Use one of: ${Object.keys(PRESETS).join(", ")}`);
+const SOURCE_DIR = process.argv[3] || preset.dir;
+const TEMPLATES = preset.templates;
 
 const displayName = (source: string) => source.replace(/^\d+\.\s*/, "");
 
@@ -83,6 +110,12 @@ async function main() {
     const checksum = createHash("sha256").update(bytes).digest("hex");
     created.push({ id: assetId, storageKey, filename, sizeBytes: bytes.length, checksum });
     field.template = { assetId, filename };
+    if (field.type !== "reupload") {
+      // A template needs the "download template + upload completed copy" field type.
+      field.type = "reupload";
+      field.description = field.description || "PDF or image";
+      field.file = { ...(field.file ?? {}), accept: field.file?.accept?.length ? field.file.accept : [".pdf"], maxSizeBytes: field.file?.maxSizeBytes ?? 500_000_000 };
+    }
   }
 
   const next = formSchemaDefinition.parse(schema);

@@ -58,7 +58,7 @@ export const fieldSchema: z.ZodType<FormField> = z.lazy(() =>
           label: z.string().min(1).max(200),
         }),
       )
-      .max(200)
+      .max(500)
       .optional(),
     validation: z
       .object({
