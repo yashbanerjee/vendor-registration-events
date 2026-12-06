@@ -108,6 +108,7 @@ export function effectiveSettings(stored: StoredSettings) {
       storageSecret = railway.secret || config.S3_SECRET_KEY || "";
     }
   }
+  const smtpPort = stored.smtpPort ?? config.SMTP_PORT;
   return {
     sessionTtlHours: stored.sessionTtlHours ?? config.SESSION_TTL_HOURS,
     invitationTtlHours: stored.invitationTtlHours ?? config.INVITATION_TTL_HOURS,
@@ -118,8 +119,10 @@ export function effectiveSettings(stored: StoredSettings) {
     emailFromAddress,
     emailFrom: `${emailFromName} <${emailFromAddress}>`,
     smtpHost: stored.smtpHost || config.SMTP_HOST,
-    smtpPort: stored.smtpPort ?? config.SMTP_PORT,
-    smtpSecure: stored.smtpSecure ?? config.SMTP_SECURE,
+    smtpPort,
+    // Port 587 = STARTTLS (secure must be false), port 465 = implicit SSL (secure must be true).
+    smtpSecure:
+      smtpPort === 587 ? false : smtpPort === 465 ? true : (stored.smtpSecure ?? config.SMTP_SECURE),
     smtpUser: stored.smtpUser || config.SMTP_USER,
     smtpPassword,
     smtpPasswordSet: Boolean(stored.smtpPasswordEnc),
