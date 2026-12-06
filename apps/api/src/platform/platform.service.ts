@@ -680,7 +680,7 @@ export class PlatformService {
           data: { status: "FAILED", attemptCount: { increment: 1 }, lastError: message },
         }),
       );
-      throw new BadRequestException(`The test email was not accepted. ${message}`);
+      throw new BadRequestException(smtpFailureMessage(error));
     }
     return { data: { to: input.to, status: "SENT" as const } };
   }
@@ -742,6 +742,28 @@ export class PlatformService {
       },
     };
   }
+}
+
+/** Short, admin-readable SMTP failure text (the web client hides long or technical messages). */
+function smtpFailureMessage(error: unknown) {
+  const e = (error ?? {}) as { message?: string; code?: string; responseCode?: number };
+  const raw = e.message ?? "";
+  if (/5\.7\.139|SmtpClientAuthentication is disabled|basic authentication is disabled/i.test(raw)) {
+    return "The mail server refused the login. SMTP AUTH (basic authentication) is blocked for this mailbox in Microsoft 365. Ask your Microsoft 365 admin to allow it.";
+  }
+  if (e.code === "EAUTH" || e.responseCode === 535) {
+    return "The mail server refused the SMTP username or password. Check both and save again.";
+  }
+  if (/wrong version number|ssl3_get_record|tls_validate_record_header/i.test(raw)) {
+    return "TLS setting does not match the port. Use port 587 with TLS unticked, or port 465 with TLS ticked.";
+  }
+  if (e.code === "ETIMEDOUT" || e.code === "ESOCKET" || e.code === "ECONNECTION" || e.code === "EDNS") {
+    return "Could not connect to the SMTP host. Check the host name and port.";
+  }
+  if (e.responseCode && e.responseCode >= 500) {
+    return `The mail server rejected the message (code ${e.responseCode}). Check the From address is allowed for this mailbox.`;
+  }
+  return "The test email was not accepted by the mail server. Check the SMTP settings and try again.";
 }
 
 function collectDocumentIdsFromAnswer(value: unknown, into: Set<string>) {
