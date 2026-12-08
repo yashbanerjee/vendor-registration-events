@@ -12,6 +12,7 @@ import { TenantService, type Tx } from "../prisma/prisma.service";
 import { catalogKeyFor, composeEmailTemplate } from "./email-catalog";
 import { EMAIL_LOGO_PATH, publicActionUrl, publicAssetUrl, renderEmail, type EmailAudience } from "./email-templates";
 import { beginMailSend, mailSendIntervalMs } from "./mail-pace";
+import { GraphMailError, graphFailureMessage, graphMailFromSettings, sendGraphMail } from "./graph-mail";
 import { MailDeliveryError, addressIn, batchFailureKind, deliveryRoutes, senderIdentity, transactionalHeaders, type SmtpEndpoint } from "./mail-route";
 import { smtpTransportOptions } from "./smtp-options";
 import { StorageService } from "../storage/storage.service";
@@ -463,6 +464,88 @@ export class OutboxProcessor implements OnModuleInit, OnModuleDestroy {
       fromAddress,
       logoUrl,
     });
+    const failures: unknown[] = [];
+    // mailMethod in org settings: microsoft_graph → Graph only; smtp → normal SMTP.
+    const graph = graphMailFromSettings(mail);
+    if (mail.mailMethod === "microsoft_graph" && !graph) {
+      const message = "Microsoft 365 (Graph) is selected but tenant ID, client ID, or client secret is missing.";
+      await this.tenant.transaction(organizationId, async (tx) => {
+        await tx.emailMessage.update({
+          where: { id: existing.id },
+          data: { status: "FAILED", attemptCount: { increment: 1 }, lastError: message },
+        });
+        await tx.emailDeliveryEvent.create({
+          data: {
+            organizationId,
+            emailMessageId: existing.id,
+            status: "FAILED",
+            source: "graph_error",
+            payload: { message, route: "graph" },
+          },
+        });
+      });
+      throw new MailDeliveryError(message, [new Error(message)], "permanent");
+    }
+    if (graph) {
+      try {
+        const rendered = renderedFor(graph.sender);
+        const info = await sendGraphMail(graph, {
+          to,
+          subject: resolvedSubject,
+          text: rendered.text,
+          html: rendered.html,
+          fromName: mail.emailFromName,
+          replyTo: mail.emailFromAddress,
+        });
+        await this.tenant.transaction(organizationId, async (tx) => {
+          await tx.emailMessage.update({
+            where: { id: existing.id },
+            data: {
+              subject: resolvedSubject,
+              status: "SENT",
+              providerMessageId: info.providerMessageId,
+              attemptCount: { increment: 1 },
+              lastError: "",
+            },
+          });
+          await tx.emailDeliveryEvent.create({
+            data: {
+              organizationId,
+              emailMessageId: existing.id,
+              status: "SENT",
+              source: "graph_accepted",
+              payload: { accepted: true, route: "graph" },
+            },
+          });
+        });
+        return;
+      } catch (error) {
+        failures.push(error);
+        const message = graphFailureMessage(error).slice(0, 500);
+        await this.tenant.transaction(organizationId, async (tx) => {
+          await tx.emailDeliveryEvent.create({
+            data: {
+              organizationId,
+              emailMessageId: existing.id,
+              status: "FAILED",
+              source: "graph_error",
+              payload: { message, route: "graph" },
+            },
+          });
+        });
+        // Selected method is Graph only — never fall through to SMTP.
+        const permanent = !(error instanceof GraphMailError && error.kind === "transient");
+        const exhausted = permanent || attempt >= 8;
+        await this.tenant.transaction(organizationId, async (tx) => {
+          await tx.emailMessage.update({
+            where: { id: existing.id },
+            data: { status: exhausted ? "FAILED" : "QUEUED", attemptCount: { increment: 1 }, lastError: message },
+          });
+        });
+        throw new MailDeliveryError(message, failures, permanent ? "permanent" : "retryable");
+      }
+    }
+
     const primary: SmtpEndpoint = {
       host: mail.smtpHost,
       port: mail.smtpPort,
@@ -489,7 +572,6 @@ export class OutboxProcessor implements OnModuleInit, OnModuleDestroy {
         from: config.SMTP_FROM,
       },
     ]);
-    const failures: unknown[] = [];
     for (const route of routes) {
       try {
         const identity = senderIdentity({

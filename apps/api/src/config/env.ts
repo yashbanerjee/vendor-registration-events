@@ -97,11 +97,26 @@ export function env(): AppEnv {
   return cached;
 }
 
+function addOrigin(into: Set<string>, value: string | undefined | null) {
+  const raw = (value || "").trim().replace(/\/$/, "");
+  if (!raw) return;
+  try {
+    into.add(new URL(raw.includes("://") ? raw : `https://${raw}`).origin);
+  } catch {
+    // Ignore malformed values from the environment.
+  }
+}
+
+/** Browser origins allowed for CORS and CSRF. WEB_ORIGIN stays the primary public URL for email links. */
 export function allowedOrigins(): string[] {
   const config = env();
-  const origins = new Set<string>([config.WEB_ORIGIN]);
-  const railwayDomain = process.env.RAILWAY_PUBLIC_DOMAIN?.trim();
-  if (railwayDomain) origins.add(`https://${railwayDomain}`);
+  const origins = new Set<string>();
+  addOrigin(origins, config.WEB_ORIGIN);
+  addOrigin(origins, process.env.RAILWAY_PUBLIC_DOMAIN);
+  addOrigin(origins, process.env.RAILWAY_STATIC_URL);
+  addOrigin(origins, process.env.RAILWAY_SERVICE_VENDOR_REGISTRATION_EVENTS_URL);
+  // Extra hosts (custom + Railway), comma-separated — never used as the email link base.
+  for (const part of (process.env.ALLOWED_ORIGINS || "").split(",")) addOrigin(origins, part);
   origins.add(`http://127.0.0.1:${config.API_PORT}`);
   origins.add(`http://localhost:${config.API_PORT}`);
   return [...origins];

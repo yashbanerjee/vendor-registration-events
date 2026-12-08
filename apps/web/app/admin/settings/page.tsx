@@ -13,11 +13,16 @@ type Settings = {
   importMaxRows: number;
   emailFromName: string;
   emailFromAddress: string;
+  mailMethod: "smtp" | "microsoft_graph";
   smtpHost: string;
   smtpPort: number;
   smtpSecure: boolean;
   smtpUser: string;
   smtpPasswordSet: boolean;
+  graphTenantId: string;
+  graphClientId: string;
+  graphClientSecretSet: boolean;
+  graphSender: string;
   storageEndpoint: string;
   storageRegion: string;
   storageBucket: string;
@@ -53,11 +58,16 @@ const empty: Settings & { name: string } = {
   importMaxRows: 5000,
   emailFromName: "",
   emailFromAddress: "",
+  mailMethod: "smtp",
   smtpHost: "",
   smtpPort: 1025,
   smtpSecure: false,
   smtpUser: "",
   smtpPasswordSet: false,
+  graphTenantId: "",
+  graphClientId: "",
+  graphClientSecretSet: false,
+  graphSender: "",
   storageEndpoint: "",
   storageRegion: "",
   storageBucket: "",
@@ -79,6 +89,8 @@ export default function SettingsPage() {
   const [form, setForm] = useState(empty);
   const [smtpPassword, setSmtpPassword] = useState("");
   const [clearSmtpPassword, setClearSmtpPassword] = useState(false);
+  const [graphClientSecret, setGraphClientSecret] = useState("");
+  const [clearGraphClientSecret, setClearGraphClientSecret] = useState(false);
   const [storageSecret, setStorageSecret] = useState("");
   const [clearStorageSecret, setClearStorageSecret] = useState(false);
   const [secret, setSecret] = useState("");
@@ -91,9 +103,16 @@ export default function SettingsPage() {
   const [testError, setTestError] = useState("");
   useEffect(() => {
     if (!organization.data) return;
+    const settings = organization.data.data.settings;
     setForm({
+      ...empty,
+      ...settings,
       name: organization.data.data.name,
-      ...organization.data.data.settings,
+      mailMethod: settings.mailMethod === "microsoft_graph" ? "microsoft_graph" : "smtp",
+      graphTenantId: settings.graphTenantId ?? "",
+      graphClientId: settings.graphClientId ?? "",
+      graphClientSecretSet: settings.graphClientSecretSet ?? false,
+      graphSender: settings.graphSender ?? "",
       emailSendEnabled: true,
     });
   }, [organization.data]);
@@ -119,12 +138,18 @@ export default function SettingsPage() {
           importMaxRows: Number(form.importMaxRows),
           emailFromName: form.emailFromName,
           emailFromAddress: form.emailFromAddress,
+          mailMethod: form.mailMethod,
           smtpHost: form.smtpHost,
           smtpPort: Number(form.smtpPort),
           smtpSecure: form.smtpSecure,
           smtpUser: form.smtpUser,
           smtpPassword,
           clearSmtpPassword,
+          graphTenantId: form.graphTenantId,
+          graphClientId: form.graphClientId,
+          graphClientSecret,
+          clearGraphClientSecret,
+          graphSender: form.graphSender,
           storageEndpoint: form.storageEndpoint,
           storageRegion: form.storageRegion,
           storageBucket: form.storageBucket,
@@ -138,6 +163,8 @@ export default function SettingsPage() {
       setMessage("Settings saved for this organization.");
       setError("");
       setClearSmtpPassword(false);
+      setGraphClientSecret("");
+      setClearGraphClientSecret(false);
       setStorageSecret("");
       setClearStorageSecret(false);
       await client.invalidateQueries({ queryKey: ["organization"] });
@@ -211,10 +238,14 @@ export default function SettingsPage() {
           </Card>
           <Card
             title="Email"
-            description="Messages to vendors and administrators use these sender and SMTP details."
-            extra={form.smtpPasswordSet ? <Badge tone="success">Password saved</Badge> : <Badge tone="neutral">No password saved</Badge>}
+            description="Choose Normal SMTP or Microsoft 365. Both settings stay saved; only the selected method is used to send."
+            extra={
+              form.mailMethod === "microsoft_graph"
+                ? (form.graphClientSecretSet ? <Badge tone="success">Microsoft 365 selected</Badge> : <Badge tone="warning">Microsoft 365 needs secret</Badge>)
+                : (form.smtpPasswordSet ? <Badge tone="success">SMTP selected</Badge> : <Badge tone="neutral">SMTP selected</Badge>)
+            }
           >
-            <p className="text-sm text-muted">Invitation emails are sent one vendor at a time from the Vendors list. SMTP settings below are used for those messages and for test emails.</p>
+            <p className="text-sm text-muted">Invitation emails are sent one vendor at a time from the Vendors list.</p>
             <MailAuthNote auth={organization.data?.data.mailAuth ?? null} />
             <div className="grid items-start gap-3 sm:grid-cols-2">
               <Field label="From name">
@@ -223,42 +254,96 @@ export default function SettingsPage() {
               <Field label="From address">
                 <input className={inputClass} type="email" value={form.emailFromAddress} onChange={(event) => set("emailFromAddress", event.target.value)} required />
               </Field>
-              <Field label="SMTP host" hint="Leave blank to use the server mail host.">
-                <input className={inputClass} value={form.smtpHost} onChange={(event) => set("smtpHost", event.target.value)} />
-              </Field>
-              <Field label="SMTP port">
-                <input className={inputClass} type="number" min={1} max={65535} value={form.smtpPort} onChange={(event) => set("smtpPort", Number(event.target.value))} required />
-              </Field>
-              <Field label="SMTP username">
-                <input className={inputClass} value={form.smtpUser} onChange={(event) => set("smtpUser", event.target.value)} autoComplete="off" />
-              </Field>
-              <Field
-                label="SMTP password"
-                hint={
-                  credentials.data?.data.unreadable
-                    ? "The saved password could not be read. Enter it again and save."
-                    : form.smtpPasswordSet
-                      ? "This is the saved password. Use the eye icon to show it. Leave it unchanged to keep it."
-                      : "Leave blank to use the server password."
-                }
-              >
-                <PasswordInput className={inputClass} value={smtpPassword} onChange={(event) => setSmtpPassword(event.target.value)} autoComplete="new-password" />
-              </Field>
+              <div className="sm:col-span-2">
+                <Field label="Mail method" hint="Normal SMTP for Hostinger and similar. Microsoft 365 for Office Graph with Mail.Send.">
+                  <select
+                    className={inputClass}
+                    value={form.mailMethod}
+                    onChange={(event) => set("mailMethod", event.target.value === "microsoft_graph" ? "microsoft_graph" : "smtp")}
+                  >
+                    <option value="smtp">Normal SMTP</option>
+                    <option value="microsoft_graph">Microsoft 365 (Office / Graph)</option>
+                  </select>
+                </Field>
+              </div>
             </div>
-            <label className="flex items-start gap-2.5 text-sm leading-5">
-              <input className="mt-0.5" type="checkbox" checked={form.smtpSecure} onChange={(event) => set("smtpSecure", event.target.checked)} />
-              Use TLS for SMTP
-            </label>
-            {form.smtpPasswordSet ? (
-              <label className="flex items-start gap-2.5 text-sm leading-5">
-                <input className="mt-0.5" type="checkbox" checked={clearSmtpPassword} onChange={(event) => setClearSmtpPassword(event.target.checked)} />
-                Remove the saved SMTP password and use the server password
-              </label>
-            ) : null}
+            {form.mailMethod === "microsoft_graph" ? (
+              <div className="grid gap-3 rounded-lg border border-border bg-secondary p-3 sm:p-4">
+                <div>
+                  <h3 className="text-sm font-semibold">Microsoft 365 (Graph)</h3>
+                  <p className="mt-1 text-xs text-muted">App registration with application permission Mail.Send and admin consent. Values are saved in the database only.</p>
+                </div>
+                <div className="grid items-start gap-3 sm:grid-cols-2">
+                  <Field label="Tenant ID">
+                    <input className={inputClass} value={form.graphTenantId} onChange={(event) => set("graphTenantId", event.target.value)} autoComplete="off" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
+                  </Field>
+                  <Field label="Client ID">
+                    <input className={inputClass} value={form.graphClientId} onChange={(event) => set("graphClientId", event.target.value)} autoComplete="off" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
+                  </Field>
+                  <Field
+                    label="Client secret"
+                    hint={form.graphClientSecretSet ? "A secret is saved. Leave blank to keep it." : "Paste the secret value from Entra ID."}
+                  >
+                    <PasswordInput className={inputClass} value={graphClientSecret} onChange={(event) => setGraphClientSecret(event.target.value)} autoComplete="new-password" />
+                  </Field>
+                  <Field label="Send as mailbox" hint="Defaults to the From address. Usually order@iktva.sa.">
+                    <input className={inputClass} type="email" value={form.graphSender} onChange={(event) => set("graphSender", event.target.value)} autoComplete="off" placeholder={form.emailFromAddress || "order@iktva.sa"} />
+                  </Field>
+                </div>
+                {form.graphClientSecretSet ? (
+                  <label className="flex items-start gap-2.5 text-sm leading-5">
+                    <input className="mt-0.5" type="checkbox" checked={clearGraphClientSecret} onChange={(event) => setClearGraphClientSecret(event.target.checked)} />
+                    Remove the saved Graph client secret
+                  </label>
+                ) : null}
+              </div>
+            ) : (
+              <div className="grid gap-3 rounded-lg border border-border bg-secondary p-3 sm:p-4">
+                <div>
+                  <h3 className="text-sm font-semibold">Normal SMTP</h3>
+                  <p className="mt-1 text-xs text-muted">Host, port, username, and password for a standard SMTP server (for example Hostinger).</p>
+                </div>
+                <div className="grid items-start gap-3 sm:grid-cols-2">
+                  <Field label="SMTP host" hint="Leave blank to use the server mail host.">
+                    <input className={inputClass} value={form.smtpHost} onChange={(event) => set("smtpHost", event.target.value)} />
+                  </Field>
+                  <Field label="SMTP port">
+                    <input className={inputClass} type="number" min={1} max={65535} value={form.smtpPort} onChange={(event) => set("smtpPort", Number(event.target.value))} required />
+                  </Field>
+                  <Field label="SMTP username">
+                    <input className={inputClass} value={form.smtpUser} onChange={(event) => set("smtpUser", event.target.value)} autoComplete="off" />
+                  </Field>
+                  <Field
+                    label="SMTP password"
+                    hint={
+                      credentials.data?.data.unreadable
+                        ? "The saved password could not be read. Enter it again and save."
+                        : form.smtpPasswordSet
+                          ? "This is the saved password. Use the eye icon to show it. Leave it unchanged to keep it."
+                          : "Leave blank to use the server password."
+                    }
+                  >
+                    <PasswordInput className={inputClass} value={smtpPassword} onChange={(event) => setSmtpPassword(event.target.value)} autoComplete="new-password" />
+                  </Field>
+                </div>
+                <label className="flex items-start gap-2.5 text-sm leading-5">
+                  <input className="mt-0.5" type="checkbox" checked={form.smtpSecure} onChange={(event) => set("smtpSecure", event.target.checked)} />
+                  Use TLS for SMTP
+                </label>
+                {form.smtpPasswordSet ? (
+                  <label className="flex items-start gap-2.5 text-sm leading-5">
+                    <input className="mt-0.5" type="checkbox" checked={clearSmtpPassword} onChange={(event) => setClearSmtpPassword(event.target.checked)} />
+                    Remove the saved SMTP password and use the server password
+                  </label>
+                ) : null}
+              </div>
+            )}
             <div className="grid gap-3 rounded-lg border border-border bg-secondary p-3 sm:p-4">
               <div>
                 <h3 className="text-sm font-semibold">Send a test email</h3>
-                <p className="mt-1 text-xs text-muted">Uses the saved settings. Save first if you changed the host, port, or password.</p>
+                <p className="mt-1 text-xs text-muted">
+                  Uses the selected method ({form.mailMethod === "microsoft_graph" ? "Microsoft 365" : "Normal SMTP"}). Save settings first if you changed them.
+                </p>
               </div>
               <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
                 <div className="min-w-0 flex-1">

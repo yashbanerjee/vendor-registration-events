@@ -10,6 +10,7 @@ import { env } from "../config/env";
 import { AuditService } from "../audit/audit.service";
 import { listEmailTemplates } from "../jobs/email-catalog";
 import { EMAIL_LOGO_PATH, publicAssetUrl, renderEmail } from "../jobs/email-templates";
+import { graphFailureMessage, graphMailFromSettings, sendGraphMail } from "../jobs/graph-mail";
 import { lookupMailAuth } from "../jobs/mail-auth";
 import { senderIdentity, transactionalHeaders } from "../jobs/mail-route";
 import { smtpSettingsProblem, smtpTransportOptions } from "../jobs/smtp-options";
@@ -520,8 +521,23 @@ export class PlatformService {
     if (input.importMaxRows > env().IMPORT_MAX_ROWS) {
       throw new ConflictException(`Import rows cannot exceed the server limit of ${env().IMPORT_MAX_ROWS}.`);
     }
-    const smtpProblem = smtpSettingsProblem({ host: input.smtpHost, port: input.smtpPort });
-    if (smtpProblem) throw new ConflictException(smtpProblem);
+    if (input.mailMethod === "smtp") {
+      const smtpProblem = smtpSettingsProblem({ host: input.smtpHost, port: input.smtpPort });
+      if (smtpProblem) throw new ConflictException(smtpProblem);
+    }
+    if (input.mailMethod === "microsoft_graph") {
+      if (!input.graphTenantId.trim() || !input.graphClientId.trim()) {
+        throw new ConflictException("Tenant ID and Client ID are required for Microsoft 365 (Graph).");
+      }
+      const existing = await this.tenant.transaction(user.organizationId, (tx) =>
+        tx.organization.findUnique({ where: { id: user.organizationId }, select: { settings: true } }),
+      );
+      const stored = parseStored(existing?.settings);
+      const secretReady = Boolean(input.graphClientSecret) || Boolean(stored.graphClientSecretEnc && !input.clearGraphClientSecret);
+      if (!secretReady) {
+        throw new ConflictException("Client secret is required for Microsoft 365 (Graph).");
+      }
+    }
     const organization = await this.tenant.transaction(user.organizationId, async (tx) => {
       const existing = await tx.organization.findUnique({ where: { id: user.organizationId } });
       if (!existing) throw new NotFoundException();
@@ -634,13 +650,19 @@ export class PlatformService {
     );
     if (!organization) throw new NotFoundException();
     const mail = effectiveSettings(parseStored(organization.settings));
-    if (!mail.smtpHost) throw new BadRequestException("Save an SMTP host before sending a test email.");
+    const graph = graphMailFromSettings(mail);
+    if (mail.mailMethod === "microsoft_graph" && !graph) {
+      throw new BadRequestException("Microsoft 365 (Graph) is selected. Save tenant ID, client ID, and client secret first.");
+    }
+    if (mail.mailMethod === "smtp" && !mail.smtpHost) {
+      throw new BadRequestException("Normal SMTP is selected. Save an SMTP host before sending a test email.");
+    }
     const subject = `Test email from ${organization.name}`;
     const bodyText = "This is a test message from iktva. The saved email settings accepted this message.";
     const identity = senderIdentity({
       fromName: mail.emailFromName,
       fromAddress: mail.emailFromAddress,
-      smtpUser: mail.smtpUser,
+      smtpUser: graph?.sender || mail.smtpUser,
     });
     const webOrigin = env().WEB_ORIGIN;
     const rendered = renderEmail({
@@ -666,35 +688,49 @@ export class PlatformService {
         },
       }),
     );
-    const transport = mail.smtpHost === "json"
-      ? nodemailer.createTransport({ jsonTransport: true })
-      : nodemailer.createTransport(
-          smtpTransportOptions({
-            host: mail.smtpHost,
-            port: mail.smtpPort,
-            secure: mail.smtpSecure,
-            user: mail.smtpUser,
-            password: mail.smtpPassword,
-            name: identity.domain,
-          }),
-        );
     try {
-      await this.processor.reserveMailSlot(mail.smtpHost);
-      const info = await transport.sendMail({
-        from: identity.from,
-        replyTo: identity.replyTo,
-        envelope: { from: identity.envelopeFrom, to: input.to },
-        messageId: identity.messageId,
-        to: input.to,
-        subject,
-        text: rendered.text,
-        html: rendered.html,
-        headers: transactionalHeaders(),
-      });
+      let providerMessageId: string | null = null;
+      if (graph) {
+        const info = await sendGraphMail(graph, {
+          to: input.to,
+          subject,
+          text: rendered.text,
+          html: rendered.html,
+          fromName: mail.emailFromName,
+          replyTo: mail.emailFromAddress,
+        });
+        providerMessageId = info.providerMessageId;
+      } else {
+        const transport = mail.smtpHost === "json"
+          ? nodemailer.createTransport({ jsonTransport: true })
+          : nodemailer.createTransport(
+              smtpTransportOptions({
+                host: mail.smtpHost,
+                port: mail.smtpPort,
+                secure: mail.smtpSecure,
+                user: mail.smtpUser,
+                password: mail.smtpPassword,
+                name: identity.domain,
+              }),
+            );
+        await this.processor.reserveMailSlot(mail.smtpHost);
+        const info = await transport.sendMail({
+          from: identity.from,
+          replyTo: identity.replyTo,
+          envelope: { from: identity.envelopeFrom, to: input.to },
+          messageId: identity.messageId,
+          to: input.to,
+          subject,
+          text: rendered.text,
+          html: rendered.html,
+          headers: transactionalHeaders(),
+        });
+        providerMessageId = info.messageId ?? null;
+      }
       await this.tenant.transaction(user.organizationId, async (tx) => {
         await tx.emailMessage.update({
           where: { id: record.id },
-          data: { status: "SENT", providerMessageId: info.messageId ?? null, attemptCount: { increment: 1 }, lastError: "" },
+          data: { status: "SENT", providerMessageId, attemptCount: { increment: 1 }, lastError: "" },
         });
         await this.audit.record(tx, {
           organizationId: user.organizationId,
@@ -703,18 +739,18 @@ export class PlatformService {
           action: "organization.test_email_sent",
           resourceType: "email_message",
           resourceId: record.id,
-          newValue: { to: input.to },
+          newValue: { to: input.to, via: graph ? "graph" : "smtp" },
         });
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message.slice(0, 300) : "SMTP send failed.";
+      const message = error instanceof Error ? error.message.slice(0, 300) : "Mail send failed.";
       await this.tenant.transaction(user.organizationId, (tx) =>
         tx.emailMessage.update({
           where: { id: record.id },
           data: { status: "FAILED", attemptCount: { increment: 1 }, lastError: message },
         }),
       );
-      throw new BadRequestException(smtpFailureMessage(error));
+      throw new BadRequestException(graph ? graphFailureMessage(error) : smtpFailureMessage(error));
     }
     return { data: { to: input.to, status: "SENT" as const } };
   }
@@ -783,7 +819,7 @@ function smtpFailureMessage(error: unknown) {
   const e = (error ?? {}) as { message?: string; code?: string; responseCode?: number };
   const raw = e.message ?? "";
   if (/5\.7\.139|SmtpClientAuthentication is disabled|basic authentication is disabled/i.test(raw)) {
-    return "The mail server refused the login. SMTP AUTH (basic authentication) is blocked for this mailbox in Microsoft 365. Ask your Microsoft 365 admin to allow it.";
+    return "Microsoft 365 blocked SMTP Basic Auth. Configure Microsoft Graph (tenant ID, client ID, client secret) with Mail.Send instead.";
   }
   if (e.code === "EAUTH" || e.responseCode === 535) {
     return "The mail server refused the SMTP username or password. Check both and save again.";

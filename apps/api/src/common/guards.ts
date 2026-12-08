@@ -1,6 +1,6 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Inject, Injectable, UnauthorizedException } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
-import type { Request, Response } from "express";
+import type { Request } from "express";
 import { IS_PUBLIC, PERMISSIONS_KEY, type AuthContext } from "./auth";
 import { allowedOrigins } from "../config/env";
 import { hashesEqual, safeEqualText, sha256 } from "./crypto";
@@ -58,12 +58,10 @@ export class PermissionGuard implements CanActivate {
 export class CsrfGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest<AuthedRequest>();
-    const response = context.switchToHttp().getResponse<Response>();
     if (!request.method || ["GET", "HEAD", "OPTIONS"].includes(request.method)) return true;
     const origin = request.header("origin")?.trim().replace(/\/$/, "");
     if (origin && !allowedOrigins().includes(origin)) {
-      response.status(403);
-      throw new ForbiddenException("The request origin is not allowed.");
+      throw new ForbiddenException("The request origin is not allowed. Open the site from the configured domain and try again.");
     }
     const publicMutations = new Set([
       "/api/v1/auth/login",

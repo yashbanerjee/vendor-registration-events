@@ -77,7 +77,7 @@ export function deliveryRoutes(primary: SmtpEndpoint, candidates: SmtpEndpoint[]
 
 export function mailFailureKind(error: unknown): "permanent" | "retryable" {
   const message = error instanceof Error ? error.message : String(error);
-  if (/invalid login|authentication failed|\b535\b/i.test(message)) return "permanent";
+  if (/invalid login|authentication failed|\b535\b|Microsoft login failed|Microsoft Graph refused|Graph send failed/i.test(message)) return "permanent";
   if (/\b(550|551|553|501)\b/.test(message) && !/rate|temporar|too many|try again|4\d\d/i.test(message)) return "permanent";
   return "retryable";
 }

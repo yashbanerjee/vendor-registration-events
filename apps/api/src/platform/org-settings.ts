@@ -21,11 +21,17 @@ const storedSchema = z.object({
   importMaxRows: z.number().optional(),
   emailFromName: z.string().optional(),
   emailFromAddress: z.string().optional(),
+  /** smtp = normal SMTP; microsoft_graph = Office 365 via Graph Mail.Send. */
+  mailMethod: z.enum(["smtp", "microsoft_graph"]).optional(),
   smtpHost: z.string().optional(),
   smtpPort: z.number().optional(),
   smtpSecure: z.boolean().optional(),
   smtpUser: z.string().optional(),
   smtpPasswordEnc: z.string().optional(),
+  graphTenantId: z.string().optional(),
+  graphClientId: z.string().optional(),
+  graphClientSecretEnc: z.string().optional(),
+  graphSender: z.string().optional(),
   storageEndpoint: z.string().optional(),
   storageRegion: z.string().optional(),
   storageBucket: z.string().optional(),
@@ -46,12 +52,18 @@ export const settingsBody = z.object({
   importMaxRows: z.coerce.number().int().min(1).max(50_000),
   emailFromName: z.string().trim().min(1).max(120),
   emailFromAddress: z.string().trim().email(),
+  mailMethod: z.enum(["smtp", "microsoft_graph"]).default("smtp"),
   smtpHost: z.string().trim().max(255).default(""),
   smtpPort: z.coerce.number().int().min(1).max(65535),
   smtpSecure: z.boolean(),
   smtpUser: z.string().trim().max(255).default(""),
   smtpPassword: z.string().max(200).optional().default(""),
   clearSmtpPassword: z.boolean().optional().default(false),
+  graphTenantId: z.string().trim().max(120).default(""),
+  graphClientId: z.string().trim().max(120).default(""),
+  graphClientSecret: z.string().max(500).optional().default(""),
+  clearGraphClientSecret: z.boolean().optional().default(false),
+  graphSender: z.string().trim().max(320).default(""),
   storageEndpoint: z.string().trim().max(300).default(""),
   storageRegion: z.string().trim().max(64).default(""),
   storageBucket: z.string().trim().max(200).default(""),
@@ -115,6 +127,19 @@ export function effectiveSettings(stored: StoredSettings) {
     port: stored.smtpPort ?? config.SMTP_PORT,
     secure: stored.smtpSecure ?? config.SMTP_SECURE,
   });
+  // Graph credentials live only in organization settings (admin panel → DB), never in env.
+  let graphClientSecret = "";
+  if (stored.graphClientSecretEnc) {
+    try {
+      graphClientSecret = decryptString(stored.graphClientSecretEnc);
+    } catch {
+      graphClientSecret = "";
+    }
+  }
+  const graphTenantId = stored.graphTenantId || "";
+  const graphClientId = stored.graphClientId || "";
+  const graphSender = stored.graphSender || emailFromAddress;
+  const mailMethod = stored.mailMethod === "microsoft_graph" ? "microsoft_graph" : "smtp";
   return {
     sessionTtlHours: stored.sessionTtlHours ?? config.SESSION_TTL_HOURS,
     invitationTtlHours: stored.invitationTtlHours ?? config.INVITATION_TTL_HOURS,
@@ -124,6 +149,7 @@ export function effectiveSettings(stored: StoredSettings) {
     emailFromName,
     emailFromAddress,
     emailFrom: `${emailFromName} <${emailFromAddress}>`,
+    mailMethod,
     smtpHost,
     smtpPort: smtpEndpoint.port,
     // 587 = STARTTLS, 465 = implicit SSL, Office 365 = always STARTTLS on 587.
@@ -131,6 +157,11 @@ export function effectiveSettings(stored: StoredSettings) {
     smtpUser: stored.smtpUser || config.SMTP_USER,
     smtpPassword,
     smtpPasswordSet: Boolean(stored.smtpPasswordEnc),
+    graphTenantId,
+    graphClientId,
+    graphClientSecret,
+    graphClientSecretSet: Boolean(stored.graphClientSecretEnc),
+    graphSender,
     storageEndpoint: stored.storageEndpoint || railway.endpoint || "",
     storageRegion: stored.storageRegion || railway.region || "",
     storageBucket: stored.storageBucket || railway.bucket || "",
@@ -153,11 +184,16 @@ export function publicSettings(stored: StoredSettings) {
     importMaxRows: settings.importMaxRows,
     emailFromName: settings.emailFromName,
     emailFromAddress: settings.emailFromAddress,
+    mailMethod: settings.mailMethod,
     smtpHost: stored.smtpHost ?? "",
     smtpPort: settings.smtpPort,
     smtpSecure: settings.smtpSecure,
     smtpUser: stored.smtpUser ?? "",
     smtpPasswordSet: settings.smtpPasswordSet,
+    graphTenantId: stored.graphTenantId ?? "",
+    graphClientId: stored.graphClientId ?? "",
+    graphClientSecretSet: settings.graphClientSecretSet,
+    graphSender: stored.graphSender ?? "",
     storageEndpoint: settings.storageEndpoint,
     storageRegion: settings.storageRegion,
     storageBucket: settings.storageBucket,
@@ -197,6 +233,9 @@ export function nextStored(current: StoredSettings, input: z.infer<typeof settin
   let smtpPasswordEnc = current.smtpPasswordEnc ?? "";
   if (input.clearSmtpPassword) smtpPasswordEnc = "";
   else if (input.smtpPassword) smtpPasswordEnc = encryptString(input.smtpPassword);
+  let graphClientSecretEnc = current.graphClientSecretEnc ?? "";
+  if (input.clearGraphClientSecret) graphClientSecretEnc = "";
+  else if (input.graphClientSecret) graphClientSecretEnc = encryptString(input.graphClientSecret);
   const railway = railwayStorageEnv();
   let storageSecretEnc = current.storageSecretEnc ?? "";
   if (input.clearStorageSecret) storageSecretEnc = "";
@@ -209,11 +248,16 @@ export function nextStored(current: StoredSettings, input: z.infer<typeof settin
     importMaxRows: input.importMaxRows,
     emailFromName: input.emailFromName,
     emailFromAddress: input.emailFromAddress,
+    mailMethod: input.mailMethod,
     smtpHost: input.smtpHost,
     smtpPort: input.smtpPort,
     smtpSecure: input.smtpSecure,
     smtpUser: input.smtpUser,
     smtpPasswordEnc,
+    graphTenantId: input.graphTenantId,
+    graphClientId: input.graphClientId,
+    graphClientSecretEnc,
+    graphSender: input.graphSender,
     storageEndpoint: input.storageEndpoint || railway.endpoint,
     storageRegion: input.storageRegion || railway.region || (input.storageEndpoint || railway.endpoint ? "auto" : ""),
     storageBucket: input.storageBucket || railway.bucket,

@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/lib/api";
-import { vendorErrorMessage } from "@/lib/errors";
+import { friendlyErrorMessage } from "@/lib/errors";
 import { AuthFrame, FloatingInput } from "@/components/auth-frame";
 import { Button, ErrorNote, LoadingState, Notice } from "@/components/ui";
 import { useSession } from "@/components/providers";
@@ -59,7 +59,7 @@ export default function LoginPage() {
       else router.push(me.data.vendorId ? "/vendor" : "/admin");
     } catch (caught) {
       setError(
-        vendorErrorMessage(
+        friendlyErrorMessage(
           caught,
           mode === "reset"
             ? "The reset email could not be requested. Please try again."
