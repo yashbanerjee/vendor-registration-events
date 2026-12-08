@@ -279,8 +279,10 @@ export class OutboxProcessor implements OnModuleInit, OnModuleDestroy {
 
   private logMailQueue(waiting: number) {
     if (waiting <= 0) return;
-    const seconds = Math.max(1, Math.round(this.configuredInterval() / 1000));
-    this.logger.log(`Queued ${waiting} email(s). One message is sent every ${seconds} seconds (max 15 per minute).`);
+    const intervalMs = this.configuredInterval();
+    const seconds = Math.max(0.1, Math.round((intervalMs / 1000) * 10) / 10);
+    const perMinute = Math.max(1, Math.floor(60_000 / Math.max(intervalMs, 1)));
+    this.logger.log(`Queued ${waiting} email(s). One message is sent every ${seconds} seconds (max ${perMinute} per minute).`);
   }
 
   private async emailSendingAllowed(organizationId: string, type: string) {
@@ -299,7 +301,11 @@ export class OutboxProcessor implements OnModuleInit, OnModuleDestroy {
       tx.organization.findUnique({ where: { id: organizationId }, select: { settings: true } }),
     );
     const mail = effectiveSettings(parseStored(organization?.settings));
-    const interval = mailSendIntervalMs(mail.smtpHost, this.configuredInterval());
+    const base = this.configuredInterval();
+    // Microsoft Graph and real SMTP both wait 6.2s between messages; only local/json skip pacing.
+    const interval = mail.mailMethod === "microsoft_graph"
+      ? base
+      : mailSendIntervalMs(mail.smtpHost, base);
     this.mailIntervals.set(organizationId, { interval, expires: Date.now() + 60_000 });
     return interval;
   }

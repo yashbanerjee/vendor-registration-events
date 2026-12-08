@@ -31,12 +31,12 @@ test("json mail never consumes the real mailbox slot", () => {
   assert.equal(decision.pace.nextAt, 50_000);
 });
 
-test("200 queued messages leave one every five seconds and stay under 15 per minute", () => {
-  const interval = 5_000;
+test("200 queued messages leave one every 6.2 seconds and stay under 10 per minute", () => {
+  const interval = 6_200;
   let pace: MailPace = { nextAt: 0 };
   let waiting = Array.from({ length: 200 }, () => 0);
   const sent: number[] = [];
-  for (let now = 0; now <= 200 * interval; now += 1_000) {
+  for (let now = 0; now <= 200 * interval; now += 200) {
     const due = waiting.filter((availableAt) => availableAt <= now);
     const later = waiting.filter((availableAt) => availableAt > now);
     if (!due.length) continue;
@@ -54,5 +54,5 @@ test("200 queued messages leave one every five seconds and stay under 15 per min
   for (let index = 1; index < sent.length; index += 1) {
     assert.equal(sent[index] - sent[index - 1], interval);
   }
-  assert.equal(sent.filter((at) => at < 60_000).length, 12);
+  assert.equal(sent.filter((at) => at < 60_000).length, 10);
 });

@@ -274,8 +274,9 @@ export const emailSendingBody = z.object({
 });
 
 export const EMAIL_HOLD_UNTIL = new Date("2099-01-01T00:00:00.000Z");
-export const EMAIL_PER_MINUTE = 15;
-export const EMAIL_SEND_INTERVAL_MS = Math.ceil(60_000 / EMAIL_PER_MINUTE);
+/** Gap between each bulk/invitation email (6.2 seconds). */
+export const EMAIL_SEND_INTERVAL_MS = 6_200;
+export const EMAIL_PER_MINUTE = Math.floor(60_000 / EMAIL_SEND_INTERVAL_MS);
 
 export function nextEmailSending(current: StoredSettings, enabled: boolean): Prisma.InputJsonValue {
   return {
