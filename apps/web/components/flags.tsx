@@ -54,16 +54,18 @@ const appearanceIcon = {
   error: { Icon: CircleAlert, color: "#E34935" },
 };
 
+const FLAG_AUTO_HIDE_MS = 2_000;
+
 function FlagCard({ flag, onDismiss }: { flag: FlagItem; onDismiss: () => void }) {
   const [paused, setPaused] = useState(false);
-  const autoDismiss = flag.appearance === "success" || flag.appearance === "information";
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
+  // Every toast (success, info, warning, error) hides after 2 seconds unless hovered/focused.
   useEffect(() => {
-    if (!autoDismiss || paused) return;
-    const timer = window.setTimeout(() => onDismissRef.current(), 8000);
+    if (paused) return;
+    const timer = window.setTimeout(() => onDismissRef.current(), FLAG_AUTO_HIDE_MS);
     return () => window.clearTimeout(timer);
-  }, [autoDismiss, paused]);
+  }, [paused]);
   const { Icon, color } = appearanceIcon[flag.appearance];
   return (
     <article
