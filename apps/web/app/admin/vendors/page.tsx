@@ -224,7 +224,6 @@ export default function VendorsPage() {
   const registrationLinks = useQuery({
     queryKey: ["registration-links"],
     queryFn: () => api<{ data: RegistrationLink[] }>("/registration-links"),
-    enabled: linkOpen,
   });
   const publishedForms = (forms.data?.data ?? []).flatMap((item) =>
     item.status === "PUBLISHED" ? (item.versions ?? []).map((version) => ({ id: version.id, label: `${item.name} v${version.versionNumber}` })) : [],
@@ -236,10 +235,10 @@ export default function VendorsPage() {
       setOpen(false);
       setForm(emptyVendor);
       setError("");
-      setNotice("Vendor created. Use Send mail when you are ready to email the contractor account and submission link.");
+      setNotice("Contractor created. Use Send mail when you are ready to email the contractor account and submission link.");
       await refresh();
     },
-    onError: (caught) => setError(fieldError(caught, "Could not create the vendor.")),
+    onError: (caught) => setError(fieldError(caught, "Could not create the contractor.")),
   });
   const changeForm = useMutation({
     mutationFn: () => {
@@ -333,10 +332,10 @@ export default function VendorsPage() {
     mutationFn: (id: string) => api("/vendors/archive", { method: "POST", body: JSON.stringify({ ids: [id] }) }),
     onSuccess: async () => {
       setRemoving(null);
-      setNotice("Vendor deleted.");
+      setNotice("Contractor deleted.");
       await refresh();
     },
-    onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not delete the vendor."),
+    onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not delete the contractor."),
   });
   const createRegistrationLink = useMutation({
     mutationFn: () =>
@@ -347,7 +346,7 @@ export default function VendorsPage() {
     onSuccess: async (result) => {
       setCreatedLink(result.data.link);
       setError("");
-      setNotice("Universal registration link ready. Copy and share it with vendors.");
+      setNotice("Universal registration link ready. Copy and share it with contractors.");
       await client.invalidateQueries({ queryKey: ["registration-links"] });
     },
     onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not create the registration link."),
@@ -380,7 +379,7 @@ export default function VendorsPage() {
     mutationFn: () => api<{ data: { assigned: number; failed: number; failedVendorIds: string[] } }>("/assignments/bulk", { method: "POST", body: JSON.stringify({ vendorIds: importResult?.createdVendorIds ?? [], exhibitionId: bulkExhibitionId, formVersionId: bulkFormId }) }),
     onSuccess: async (result) => {
       setFormAssigned(true);
-      setNotice(`${result.data.assigned} vendors were assigned the form. Select them and use Send mail to email invitations.${result.data.failed ? ` ${result.data.failed} could not be assigned.` : ""}`);
+      setNotice(`${result.data.assigned} contractors were assigned the form. Select them and use Send mail to email invitations.${result.data.failed ? ` ${result.data.failed} could not be assigned.` : ""}`);
       await refresh();
     },
     onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not assign the form."),
@@ -458,7 +457,7 @@ export default function VendorsPage() {
       },
     }),
     helper.accessor("companyName", {
-      header: "Vendor",
+      header: "Contractor",
       cell: (info) => {
         const vendor = info.row.original;
         const detail = [vendor.reference, vendor.contactName].filter(Boolean).join(" · ");
@@ -479,8 +478,14 @@ export default function VendorsPage() {
         const assignment = info.row.original.assignments[0];
         if (!assignment) return <span className="text-xs text-muted">No form</span>;
         if (CLOSED_ASSIGNMENT.has(assignment.status)) return <span className="text-xs text-muted">Closed</span>;
-        if (!assignment.invitationSentAt) return <span className="text-xs text-muted">Not sent</span>;
+        const selfRegistered = info.row.original.source === "SELF_REGISTERED";
+        if (!assignment.invitationSentAt) {
+          return <span className="text-xs text-muted">{selfRegistered ? "Welcome pending" : "Not sent"}</span>;
+        }
         const wait = inviteCooldownLabel(assignment.invitationSentAt);
+        if (selfRegistered && !wait) {
+          return <span className="text-xs text-[var(--success)]" title="Welcome email sent at registration">Welcome sent</span>;
+        }
         return wait
           ? <span className="text-xs text-muted" title="Send again unlocks 30 minutes after the last email">Sent · {wait}</span>
           : <span className="text-xs text-[var(--success)]">Sent</span>;
@@ -535,8 +540,8 @@ export default function VendorsPage() {
   return (
     <div>
       <PageHeader
-        title="Vendors"
-        description="Add or import vendors, or share one universal registration link for an event form. Self-registered vendors appear with a Self-registered source badge."
+        title="Contractors"
+        description="Add or import contractors, or share one universal registration link for an event form. Self-registered contractors appear with a Self-registered source badge."
         actions={
           <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
             <Button onClick={() => void download("/imports/template", "vendor-demo.csv").catch(() => setError("Could not download the demo CSV."))}>Demo CSV</Button>
@@ -551,15 +556,59 @@ export default function VendorsPage() {
               Registration link
             </Button>
             {upload.isSuccess && !upload.isPending ? <span className="col-span-2 inline-flex items-center gap-1 self-center text-sm text-[var(--success)]"><Check size={16} aria-hidden /> Uploaded</span> : null}
-            <Button className="col-span-2" variant="primary" onClick={() => { setError(""); setOpen(true); }}>Add vendor</Button>
+            <Button className="col-span-2" variant="primary" onClick={() => { setError(""); setOpen(true); }}>Add contractor</Button>
             <input ref={fileRef} className="hidden" type="file" accept=".csv,.xlsx" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) upload.mutate(file); }} />
           </div>
         }
       />
       <Notice message={notice} />
       <ErrorNote className="mb-3" message={error} />
+      {(registrationLinks.data?.data ?? []).length ? (
+        <section className="mb-4 rounded-md border border-border bg-surface p-3 sm:p-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold uppercase tracking-[0.06em]">Created registration links</h2>
+              <p className="text-xs text-muted">Share these with contractors. Each link is tied to one event and form.</p>
+            </div>
+            <Button size="sm" onClick={() => { setError(""); setCreatedLink(""); setLinkExhibitionId(""); setLinkFormVersionId(""); setLinkOpen(true); }}>
+              Manage links
+            </Button>
+          </div>
+          <ul className="grid gap-2">
+            {(registrationLinks.data?.data ?? []).map((row) => (
+              <li key={row.id} className="flex flex-col gap-2 rounded-md border border-border bg-secondary/40 p-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium">{row.exhibition.name} · {row.formVersion.template.name} v{row.formVersion.versionNumber}</p>
+                  <p className="truncate text-xs text-muted" title={row.link}>{row.link}</p>
+                  <p className="text-xs text-muted">{row.active ? "Active" : "Inactive"}</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(row.link).then(() => setNotice("Registration link copied."));
+                    }}
+                  >
+                    Copy
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={toggleRegistrationLink.isPending}
+                    onClick={() => toggleRegistrationLink.mutate({ id: row.id, active: !row.active })}
+                  >
+                    {row.active ? "Disable" : "Enable"}
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       <FilterBar>
-        <input className={`${inputClass} col-span-2 sm:max-w-sm`} placeholder="Search vendor, email, or reference" value={q} onChange={(event) => setQ(event.target.value)} aria-label="Filter vendors" />
+        <input className={`${inputClass} col-span-2 sm:max-w-sm`} placeholder="Search contractor, email, or reference" value={q} onChange={(event) => setQ(event.target.value)} aria-label="Filter contractors" />
         <select className={inputClass} value={sourceFilter} onChange={(event) => setSourceFilter(event.target.value)} aria-label="Filter by source">
           <option value="">All sources</option>
           <option value="MANUAL">Added by admin</option>
@@ -621,9 +670,9 @@ export default function VendorsPage() {
         </table>
       </div>
       <Pager page={vendors.page} pageCount={vendors.pageCount} total={vendors.total} rangeStart={vendors.rangeStart} rangeEnd={vendors.rangeEnd} onPage={vendors.setPage} />
-      {query.isLoading ? <LoadingState label="Loading vendors…" description="Fetching the vendor list." /> : null}
-      {!query.isLoading && vendors.total === 0 ? <p className="text-sm text-muted sm:mt-3">No vendors match this filter.</p> : null}
-      <Modal open={open} title="Add a vendor" onClose={() => setOpen(false)}>
+      {query.isLoading ? <LoadingState label="Loading contractors…" description="Fetching the contractor list." /> : null}
+      {!query.isLoading && vendors.total === 0 ? <p className="text-sm text-muted sm:mt-3">No contractors match this filter.</p> : null}
+      <Modal open={open} title="Add a contractor" onClose={() => setOpen(false)}>
         <form className="grid gap-3" onSubmit={(event) => {
           event.preventDefault();
           const name = form.contactName.trim();
@@ -639,7 +688,7 @@ export default function VendorsPage() {
           create.mutate();
         }}>
           <ErrorNote message={error} />
-          <Field label="Vendor name"><input className={inputClass} required value={form.companyName} onChange={(event) => setForm({ ...form, companyName: event.target.value })} /></Field>
+          <Field label="Contractor name"><input className={inputClass} required value={form.companyName} onChange={(event) => setForm({ ...form, companyName: event.target.value })} /></Field>
           <Field label="Contact" hint="Letters, spaces, hyphens, and apostrophes only."><input className={inputClass} required value={form.contactName} autoComplete="name" onChange={(event) => setForm({ ...form, contactName: event.target.value.replace(/[^\p{L}\s.'’-]/gu, "") })} /></Field>
           <Field label="Email"><input className={inputClass} type="email" required value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></Field>
           <Field label="Phone" hint="10 digits."><input className={inputClass} inputMode="numeric" autoComplete="tel" maxLength={10} pattern="\d{10}" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value.replace(/\D/g, "").slice(0, 10) })} /></Field>
@@ -655,8 +704,8 @@ export default function VendorsPage() {
               {publishedForms.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
             </select>
           </Field>
-          {open && !forms.isLoading && publishedForms.length === 0 ? <p className="text-sm text-muted">Publish a form before adding a vendor.</p> : null}
-          <Button type="submit" variant="primary" disabled={create.isPending || publishedForms.length === 0}>Create vendor</Button>
+          {open && !forms.isLoading && publishedForms.length === 0 ? <p className="text-sm text-muted">Publish a form before adding a contractor.</p> : null}
+          <Button type="submit" variant="primary" disabled={create.isPending || publishedForms.length === 0}>Create contractor</Button>
         </form>
       </Modal>
       <Modal open={Boolean(changing)} title={changing ? `Change form for ${changing.companyName}` : "Change form"} onClose={() => setChanging(null)}>
@@ -679,10 +728,10 @@ export default function VendorsPage() {
           <Button type="submit" variant="primary" disabled={changeForm.isPending || !nextFormId}>Save form</Button>
         </form>
       </Modal>
-      <Modal open={Boolean(removing)} title="Delete vendor" onClose={() => setRemoving(null)}>
+      <Modal open={Boolean(removing)} title="Delete contractor" onClose={() => setRemoving(null)}>
         <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); if (removing) remove.mutate(removing.id); }}>
           <ErrorNote message={error} />
-          <p className="text-sm">Delete {removing?.companyName}? Open invitation links stop working, and the vendor leaves the directory.</p>
+          <p className="text-sm">Delete {removing?.companyName}? Open invitation links stop working, and the contractor leaves the directory.</p>
           <ModalActions>
             <Button type="button" onClick={() => setRemoving(null)}>Cancel</Button>
             <Button type="submit" variant="danger" disabled={remove.isPending}>Delete</Button>
@@ -809,7 +858,7 @@ export default function VendorsPage() {
         >
           <ErrorNote message={error} />
           <p className="text-sm text-muted">
-            Create one link for an event and form. Any vendor who opens it can register with email, name, mobile, and password, then lands in the portal with that form assigned.
+            Create one link for an event and form. Any contractor who opens it can register with email, name, mobile, and password, then lands in the portal with that form assigned.
           </p>
           <Field label="Exhibition">
             <select className={inputClass} required value={linkExhibitionId} onChange={(event) => setLinkExhibitionId(event.target.value)}>

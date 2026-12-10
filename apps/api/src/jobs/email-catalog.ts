@@ -9,6 +9,7 @@ export type EmailTemplateKey =
   | "correction-admin"
   | "credentials"
   | "password-reset"
+  | "self-registration"
   | "approved"
   | "approved-admin"
   | "rejected"
@@ -185,6 +186,25 @@ export const EMAIL_TEMPLATES: EmailTemplateDefinition[] = [
       { key: "userName", label: "User name" },
       { key: "expiryText", label: "Link expiry text" },
       { key: "exhibitionName", label: "Exhibition / organization name" },
+    ],
+  },
+  {
+    key: "self-registration",
+    label: "Self-registration welcome",
+    description: "Sent automatically when a vendor creates an account through a universal registration link.",
+    audience: "vendor",
+    actionLabel: "Start filling your form",
+    subject: "Your account was created successfully – {{exhibitionName}}",
+    title: "Your account was created successfully",
+    body: "Dear {{contactName}},\n\nYour account has been created successfully.\n\nYou can now start filling the form assigned to you for {{exhibitionName}}.\n\n• Form: {{formName}}\n• Login email: {{email}}\n• Portal: {{portal}}\n\nUse the button below to open your assigned form and complete your submission.\n\nBest regards,\nExhibition Support Team\n{{exhibitionName}}",
+    variables: [
+      { key: "contactName", label: "Vendor contact name" },
+      { key: "companyName", label: "Company name" },
+      { key: "email", label: "Login email" },
+      { key: "formName", label: "Assigned form name" },
+      { key: "exhibitionName", label: "Event name" },
+      { key: "link", label: "Assigned form URL" },
+      { key: "portal", label: "Vendor portal URL" },
     ],
   },
   {

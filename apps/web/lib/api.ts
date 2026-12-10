@@ -60,7 +60,7 @@ function shouldReportClientError(input: {
   const code = (input.code || "").toUpperCase();
   const message = input.message || "";
   if (code === "UPLOAD_ABORTED" || /aborted|AbortError/i.test(message)) return false;
-  if (code === "CONFLICT" || code === "VALIDATION" || code === "FORM_INVALID" || code === "FIELD_LOCKED" || code === "WORKFLOW") return false;
+  if (code === "CONFLICT" || code === "ACCOUNT_EXISTS" || code === "VALIDATION" || code === "FORM_INVALID" || code === "FIELD_LOCKED" || code === "WORKFLOW") return false;
   if (input.statusCode > 0 && input.statusCode < 500 && code !== "UPLOAD_LIMIT" && code !== "STORAGE") return false;
   if (code === "NETWORK" && /aborted|Failed to fetch/i.test(message)) return false;
   return true;

@@ -25,6 +25,9 @@ export function vendorErrorMessage(error: unknown, fallback = "Something went wr
     if (status === 413 || code === "UPLOAD_LIMIT") return "That file is too large. Choose a smaller file and try again.";
     if (status === 429 || code === "RATE_LIMITED") return "Too many requests were sent. Please wait a moment and try again.";
     if (code === "STORAGE") return "The file could not be saved. Please try again.";
+    if (code === "ACCOUNT_EXISTS") {
+      return raw && isHumanMessage(raw) ? raw : "Your account already exists. Please login.";
+    }
     if (status === 409 || code === "CONFLICT" || code === "FORM_INVALID" || code === "FIELD_LOCKED" || code === "WORKFLOW") {
       return raw && isHumanMessage(raw) ? raw : "This action could not be completed. Please check the file and try again.";
     }

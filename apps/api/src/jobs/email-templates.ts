@@ -8,6 +8,7 @@ const actions: Record<string, string> = {
   rejected: "View the submission",
   "password-reset": "Reset password",
   credentials: "Contractor login",
+  "self-registration": "Start filling your form",
   reminder: "Complete submission",
   packet: "Open your forms",
 };

@@ -1,9 +1,10 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { vendorErrorMessage } from "@/lib/errors";
 import { AuthFrame, FloatingInput } from "@/components/auth-frame";
 import { Button, ErrorNote, LoadingState } from "@/components/ui";
@@ -16,6 +17,8 @@ type Preview = {
   organizationName: string;
 };
 
+const MIN_PASSWORD_LENGTH = 7;
+
 export default function RegisterPage() {
   const params = useParams<{ token: string }>();
   const router = useRouter();
@@ -27,7 +30,9 @@ export default function RegisterPage() {
   const [companyName, setCompanyName] = useState("");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
+  const [accountExists, setAccountExists] = useState(false);
   const [pending, setPending] = useState(false);
   const [loadingPreview, setLoadingPreview] = useState(true);
 
@@ -45,6 +50,17 @@ export default function RegisterPage() {
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setError("");
+    setAccountExists(false);
+
+    if (password.length <= 6) {
+      setError("Password must be more than 6 characters.");
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError("Password and confirm password must be the same.");
+      return;
+    }
+
     setPending(true);
     try {
       const result = await api<{ data: { assignmentId: string | null } }>("/auth/register", {
@@ -56,14 +72,20 @@ export default function RegisterPage() {
           companyName: companyName.trim() || undefined,
           phone,
           password,
+          confirmPassword,
         }),
       });
-      await refresh();
       await client.invalidateQueries();
-      router.push(result.data.assignmentId ? `/vendor/assignments/${result.data.assignmentId}` : "/vendor");
+      await refresh();
+      const next = result.data.assignmentId ? `/vendor/assignments/${result.data.assignmentId}` : "/vendor";
+      router.replace(next);
     } catch (caught) {
-      setError(vendorErrorMessage(caught, "Registration failed. Please try again."));
-    } finally {
+      if (caught instanceof ApiError && (caught.code === "ACCOUNT_EXISTS" || /already exists/i.test(caught.message))) {
+        setAccountExists(true);
+        setError("Your account already exists. Please login.");
+      } else {
+        setError(vendorErrorMessage(caught, "Registration failed. Please try again."));
+      }
       setPending(false);
     }
   }
@@ -74,7 +96,7 @@ export default function RegisterPage() {
 
   return (
     <AuthFrame
-      title="Vendor registration"
+      title="Contractor Registration"
       description={description}
       onSubmit={(event) => void submit(event)}
       overlay={
@@ -87,17 +109,51 @@ export default function RegisterPage() {
       }
     >
       <ErrorNote message={error} />
-      {preview ? (
+      {accountExists ? (
+        <Button asChild variant="primary" size="xl" className="max-sm:px-4">
+          <Link href="/login">Go to login</Link>
+        </Button>
+      ) : null}
+      {preview && !accountExists ? (
         <>
           <FloatingInput label="Email" type="email" required value={email} onChange={(event) => setEmail(event.target.value)} disabled={pending} autoComplete="email" />
           <FloatingInput label="Your name" required value={name} onChange={(event) => setName(event.target.value)} disabled={pending} autoComplete="name" />
           <FloatingInput label="Company name (optional)" value={companyName} onChange={(event) => setCompanyName(event.target.value)} disabled={pending} autoComplete="organization" />
           <FloatingInput label="Mobile number" type="tel" required value={phone} onChange={(event) => setPhone(event.target.value)} disabled={pending} autoComplete="tel" />
-          <FloatingInput label="Password" type="password" required value={password} onChange={(event) => setPassword(event.target.value)} disabled={pending} autoComplete="new-password" />
+          <FloatingInput
+            label="Password"
+            type="password"
+            required
+            minLength={MIN_PASSWORD_LENGTH}
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            disabled={pending}
+            autoComplete="new-password"
+          />
+          <FloatingInput
+            label="Confirm password"
+            type="password"
+            required
+            minLength={MIN_PASSWORD_LENGTH}
+            value={confirmPassword}
+            onChange={(event) => setConfirmPassword(event.target.value)}
+            disabled={pending}
+            autoComplete="new-password"
+          />
+          <p className="text-center text-xs text-muted">Password must be more than 6 characters and match confirm password.</p>
           <Button type="submit" variant="primary" size="xl" className="max-sm:px-4" disabled={pending}>
             Create account
           </Button>
+          <p className="text-center text-sm text-muted">
+            Already registered?{" "}
+            <Link className="font-medium underline" href="/login">Login</Link>
+          </p>
         </>
+      ) : null}
+      {preview && accountExists ? (
+        <p className="text-center text-sm text-muted">
+          Use the same email you registered with.
+        </p>
       ) : null}
     </AuthFrame>
   );

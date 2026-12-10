@@ -33,19 +33,35 @@ const resetSchema = z.object({
   password: passwordSchema,
 });
 
-const registerSchema = z.object({
-  token: z.string().min(20),
-  email: z.string().trim().email().max(320),
-  name: z.string().trim().min(2, "Enter your name.").max(200),
-  companyName: z.string().trim().min(2).max(200).optional(),
-  phone: z
-    .string()
-    .trim()
-    .min(7, "Enter a mobile number.")
-    .max(40)
-    .refine((value) => value.replace(/\D/g, "").length >= 7, "Enter a valid mobile number."),
-  password: passwordSchema,
-});
+const registerPasswordSchema = z
+  .string()
+  .min(7, "Password must be more than 6 characters.")
+  .max(200);
+
+const registerSchema = z
+  .object({
+    token: z.string().min(20),
+    email: z.string().trim().email().max(320),
+    name: z.string().trim().min(2, "Enter your name.").max(200),
+    companyName: z.string().trim().min(2).max(200).optional(),
+    phone: z
+      .string()
+      .trim()
+      .min(7, "Enter a mobile number.")
+      .max(40)
+      .refine((value) => value.replace(/\D/g, "").length >= 7, "Enter a valid mobile number."),
+    password: registerPasswordSchema,
+    confirmPassword: z.string().min(1, "Confirm your password."),
+  })
+  .superRefine((value, ctx) => {
+    if (value.password !== value.confirmPassword) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["confirmPassword"],
+        message: "Password and confirm password must be the same.",
+      });
+    }
+  });
 
 @Injectable()
 export class AuthService {
@@ -354,41 +370,55 @@ export class AuthService {
     const email = input.email.toLowerCase();
     const contactName = input.name;
     const companyName = input.companyName?.trim() || contactName;
+    const accountExists = () =>
+      new ConflictException({
+        message: "Your account already exists. Please login.",
+        code: "ACCOUNT_EXISTS",
+      });
     const result = await this.tenant.unscoped(async (tx) => {
       const link = await this.findOpenRegistrationLink(tx, input.token);
-      const existingUser = await tx.user.findUnique({ where: { email } });
-      if (existingUser) throw new ConflictException("This email already has a portal account. Sign in instead.");
+      const existingUser = await tx.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } } });
+      if (existingUser) throw accountExists();
       const existingVendor = await tx.vendor.findFirst({
-        where: { organizationId: link.organizationId, email, archivedAt: null },
+        where: { organizationId: link.organizationId, archivedAt: null, email: { equals: email, mode: "insensitive" } },
       });
-      if (existingVendor) throw new ConflictException("This email is already registered for this organization.");
+      if (existingVendor) throw accountExists();
       const vendorRole = await tx.role.findUnique({ where: { name: "VENDOR" } });
       if (!vendorRole) throw new ConflictException("Vendor access is not configured.");
       const passwordHash = await argonHash(input.password, argonOptions);
-      const vendor = await tx.vendor.create({
-        data: {
-          organizationId: link.organizationId,
-          reference: randomReference(),
-          companyName,
-          contactName,
-          email,
-          phone: input.phone,
-          status: "ACTIVE",
-          source: "SELF_REGISTERED",
-        },
-      });
-      const user = await tx.user.create({
-        data: {
-          organizationId: link.organizationId,
-          email,
-          name: contactName,
-          passwordHash,
-          status: "ACTIVE",
-          mustChangePassword: false,
-          vendorId: vendor.id,
-          roles: { create: { roleId: vendorRole.id } },
-        },
-      });
+      let vendor;
+      let user;
+      try {
+        vendor = await tx.vendor.create({
+          data: {
+            organizationId: link.organizationId,
+            reference: randomReference(),
+            companyName,
+            contactName,
+            email,
+            phone: input.phone,
+            status: "ACTIVE",
+            source: "SELF_REGISTERED",
+          },
+        });
+        user = await tx.user.create({
+          data: {
+            organizationId: link.organizationId,
+            email,
+            name: contactName,
+            passwordHash,
+            status: "ACTIVE",
+            mustChangePassword: false,
+            vendorId: vendor.id,
+            roles: { create: { roleId: vendorRole.id } },
+          },
+        });
+      } catch (error) {
+        if (error && typeof error === "object" && "code" in error && (error as { code?: string }).code === "P2002") {
+          throw accountExists();
+        }
+        throw error;
+      }
       await tx.vendorExhibition.upsert({
         where: { vendorId_exhibitionId: { vendorId: vendor.id, exhibitionId: link.exhibitionId } },
         update: {},
@@ -406,6 +436,42 @@ export class AuthService {
           formVersionId: link.formVersionId,
           createdById: user.id,
           status: "IN_PROGRESS",
+          // Welcome email is queued below — treat as already notified so admin Mail shows Sent.
+          invitationSentAt: new Date(),
+        },
+      });
+      const origin = env().WEB_ORIGIN.replace(/\/$/, "");
+      const formLink = `${origin}/vendor/assignments/${assignment.id}`;
+      const portal = `${origin}/vendor`;
+      const organization = await tx.organization.findUnique({ where: { id: link.organizationId }, select: { settings: true } });
+      const vars = {
+        contactName,
+        companyName,
+        email,
+        formName: link.formVersion.template.name,
+        exhibitionName: link.exhibition.name,
+        link: formLink,
+        portal,
+      };
+      const copy = composeEmailTemplate("self-registration", vars, parseStored(organization?.settings).emailTemplates);
+      const idempotencyKey = `self-registration:${vendor.id}:${assignment.id}`;
+      await this.outbox.enqueue(tx, {
+        organizationId: link.organizationId,
+        type: "email.self-registration",
+        idempotencyKey,
+        payload: {
+          to: email,
+          userId: user.id,
+          template: "self-registration",
+          subject: copy.subject,
+          title: copy.title,
+          text: copy.body,
+          actionLabel: copy.actionLabel,
+          vars,
+          link: `/vendor/assignments/${assignment.id}`,
+          actionUrl: formLink,
+          audience: "vendor",
+          idempotencyKey,
         },
       });
       await this.audit.record(tx, {
@@ -426,6 +492,7 @@ export class AuthService {
       return { user, assignmentId: assignment.id };
     });
     await this.createSession(result.user.id, request, response);
+    if (env().JOBS_MODE === "inline") await this.processor.flush(5);
     return { data: { registered: true, assignmentId: result.assignmentId } };
   }
 

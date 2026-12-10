@@ -37,7 +37,7 @@ const LABELS: Record<string, string> = {
   SKIPPED: "Skipped",
   ERROR: "Error",
   ORG_ADMIN: "Organization admin",
-  VENDOR: "Vendor",
+  VENDOR: "Contractor",
   REVIEWER: "Reviewer",
   MANUAL: "Added by admin",
   SELF_REGISTERED: "Self-registered",

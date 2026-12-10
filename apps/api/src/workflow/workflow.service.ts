@@ -261,6 +261,7 @@ export class WorkflowService {
     await this.tenant.transaction(user.organizationId, async (tx) => {
       await this.queueInviteEmail(tx, user, id, { force: Boolean(input.force) });
     });
+    await this.kickMailQueue();
     return this.get(user, id);
   }
 
@@ -286,6 +287,7 @@ export class WorkflowService {
         skipped.push({ assignmentId, reason });
       }
     }
+    if (sent > 0) await this.kickMailQueue(Math.min(20, sent + 2));
     return { data: { sent, skipped, requested: uniqueIds.length } };
   }
 
@@ -430,6 +432,7 @@ export class WorkflowService {
     await this.tenant.transaction(user.organizationId, async (tx) => {
       await this.queueDeadlineReminder(tx, user, id);
     });
+    await this.kickMailQueue();
     return this.get(user, id);
   }
 
@@ -454,6 +457,7 @@ export class WorkflowService {
         skipped.push({ assignmentId, reason });
       }
     }
+    if (sent > 0) await this.kickMailQueue(Math.min(20, sent + 2));
     return { data: { sent, skipped, requested: uniqueIds.length } };
   }
 
@@ -688,6 +692,7 @@ export class WorkflowService {
         newValue: { assignmentId: id, revisionNumber: revision.revisionNumber },
       });
     });
+    await this.kickMailQueue(10);
     return this.get(user, id);
   }
 
@@ -763,6 +768,7 @@ export class WorkflowService {
         });
       }
     });
+    await this.kickMailQueue(5);
     return this.get(user, id);
   }
 
@@ -807,6 +813,7 @@ export class WorkflowService {
           actionLabel: approvedCopy.actionLabel,
           vars: approvalVars,
           link: `/vendor/assignments/${assignment.id}`,
+          actionUrl: `${env().WEB_ORIGIN.replace(/\/$/, "")}/vendor/assignments/${assignment.id}`,
           audience: "vendor",
           idempotencyKey,
         },
@@ -828,6 +835,7 @@ export class WorkflowService {
         newValue: { assignmentId: id },
       });
     });
+    await this.kickMailQueue(5);
     return this.get(user, id);
   }
 
@@ -865,6 +873,7 @@ export class WorkflowService {
           actionLabel: rejectedCopy.actionLabel,
           vars: rejectionVars,
           link: `/vendor/assignments/${assignment.id}`,
+          actionUrl: `${env().WEB_ORIGIN.replace(/\/$/, "")}/vendor/assignments/${assignment.id}`,
           idempotencyKey: rejectionKey,
         },
       });
@@ -885,6 +894,7 @@ export class WorkflowService {
         newValue: { reason: input.reason },
       });
     });
+    await this.kickMailQueue(5);
     return this.get(user, id);
   }
 
@@ -1065,6 +1075,11 @@ export class WorkflowService {
   ) {
     const organization = await tx.organization.findUnique({ where: { id: organizationId }, select: { settings: true } });
     return composeEmailTemplate(key, vars, parseStored(organization?.settings).emailTemplates);
+  }
+
+  /** Push queued emails out promptly when the API runs jobs inline. */
+  private async kickMailQueue(limit = 5) {
+    if (env().JOBS_MODE === "inline") await this.processor.flush(limit);
   }
 
   private async createInviteToken(
@@ -1255,6 +1270,8 @@ export class WorkflowService {
       bodyText: input.vars.bodyText,
     }, overrides);
     const vendorKey = `${input.idempotencyKey}:vendor`;
+    const vendorFormPath = `/vendor/assignments/${input.assignmentId}`;
+    const vendorFormUrl = `${env().WEB_ORIGIN.replace(/\/$/, "")}${vendorFormPath}`;
     await this.outbox.enqueue(tx, {
       organizationId,
       type: "email.submission",
@@ -1268,7 +1285,8 @@ export class WorkflowService {
         text: vendorCopy.body,
         actionLabel: vendorCopy.actionLabel,
         vars: vendorVars,
-        link: `/vendor/assignments/${input.assignmentId}`,
+        link: vendorFormPath,
+        actionUrl: vendorFormUrl,
         audience: "vendor",
         idempotencyKey: vendorKey,
       },
