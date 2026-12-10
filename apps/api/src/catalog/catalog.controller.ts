@@ -62,6 +62,12 @@ export class CatalogController {
     return this.catalog.setRegistrationLinkActive(request.user!, id, body);
   }
 
+  @Delete("registration-links/:id")
+  @RequirePermissions(PERMISSIONS.vendorsWrite)
+  deleteRegistrationLink(@Req() request: AuthedRequest, @Param("id") id: string) {
+    return this.catalog.deleteRegistrationLink(request.user!, id);
+  }
+
   @Post("vendors")
   @RequirePermissions(PERMISSIONS.vendorsWrite)
   createVendor(@Req() request: AuthedRequest, @Body() body: unknown) {

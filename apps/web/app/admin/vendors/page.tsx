@@ -359,6 +359,16 @@ export default function VendorsPage() {
     },
     onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not update the registration link."),
   });
+  const deleteRegistrationLink = useMutation({
+    mutationFn: (id: string) => api(`/registration-links/${id}`, { method: "DELETE" }),
+    onSuccess: async () => {
+      setNotice("Registration link deleted.");
+      setError("");
+      if (createdLink) setCreatedLink("");
+      await client.invalidateQueries({ queryKey: ["registration-links"] });
+    },
+    onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not delete the registration link."),
+  });
   const upload = useMutation({
     mutationFn: async (file: File) => {
       const body = new FormData();
@@ -596,10 +606,23 @@ export default function VendorsPage() {
                     type="button"
                     size="sm"
                     variant="secondary"
-                    disabled={toggleRegistrationLink.isPending}
+                    disabled={toggleRegistrationLink.isPending || deleteRegistrationLink.isPending}
                     onClick={() => toggleRegistrationLink.mutate({ id: row.id, active: !row.active })}
                   >
                     {row.active ? "Disable" : "Enable"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="danger"
+                    disabled={deleteRegistrationLink.isPending}
+                    onClick={() => {
+                      if (window.confirm(`Delete the registration link for ${row.exhibition.name}? Contractors will no longer be able to use it.`)) {
+                        deleteRegistrationLink.mutate(row.id);
+                      }
+                    }}
+                  >
+                    Delete
                   </Button>
                 </div>
               </li>
@@ -922,10 +945,23 @@ export default function VendorsPage() {
                       type="button"
                       size="sm"
                       variant="secondary"
-                      disabled={toggleRegistrationLink.isPending}
+                      disabled={toggleRegistrationLink.isPending || deleteRegistrationLink.isPending}
                       onClick={() => toggleRegistrationLink.mutate({ id: row.id, active: !row.active })}
                     >
                       {row.active ? "Disable" : "Enable"}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="danger"
+                      disabled={deleteRegistrationLink.isPending}
+                      onClick={() => {
+                        if (window.confirm(`Delete the registration link for ${row.exhibition.name}? Contractors will no longer be able to use it.`)) {
+                          deleteRegistrationLink.mutate(row.id);
+                        }
+                      }}
+                    >
+                      Delete
                     </Button>
                   </div>
                 </li>

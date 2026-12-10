@@ -1087,6 +1087,27 @@ export class CatalogService {
     };
   }
 
+  async deleteRegistrationLink(user: AuthContext, id: string) {
+    await this.tenant.transaction(user.organizationId, async (tx) => {
+      const existing = await tx.registrationLink.findFirst({ where: { id, organizationId: user.organizationId } });
+      if (!existing) throw new NotFoundException();
+      await tx.registrationLink.delete({ where: { id } });
+      await this.audit.record(tx, {
+        organizationId: user.organizationId,
+        actorId: user.id,
+        actorRole: user.roles.join(","),
+        action: "registration_link.deleted",
+        resourceType: "registration_link",
+        resourceId: id,
+        newValue: {
+          exhibitionId: existing.exhibitionId,
+          formVersionId: existing.formVersionId,
+        },
+      });
+    });
+    return { data: { deleted: true } };
+  }
+
   async readAsset(user: AuthContext, id: string) {
     const asset = await this.tenant.transaction(user.organizationId, async (tx) => {
       const found = await tx.formAsset.findFirst({ where: { id, organizationId: user.organizationId } });

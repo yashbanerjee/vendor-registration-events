@@ -104,7 +104,14 @@ export class OutboxProcessor implements OnModuleInit, OnModuleDestroy {
   }
 
   async flush(limit = 40) {
-    if (this.running) return;
+    if (this.running) {
+      // Another tick is mid-flight; wait once so callers that just enqueued mail still get a turn.
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 75);
+        timer.unref?.();
+      });
+      if (this.running) return;
+    }
     this.running = true;
     try {
       await this.reclaimStuck();
@@ -115,6 +122,9 @@ export class OutboxProcessor implements OnModuleInit, OnModuleDestroy {
         await this.enqueueOrDispatch(claimed);
       }
       await this.dispatchDueMail(limit);
+    } catch (error) {
+      const message = error instanceof Error ? error.message.slice(0, 500) : "Outbox flush failed.";
+      this.logger.error(`Outbox flush failed: ${message}`);
     } finally {
       this.running = false;
     }
@@ -394,7 +404,8 @@ export class OutboxProcessor implements OnModuleInit, OnModuleDestroy {
           },
         }),
       );
-      if (env().JOBS_MODE === "queue") throw error;
+      // Only Bull workers should rethrow so the queue retries. API inline / kick paths must not crash the request.
+      if (env().JOBS_MODE === "queue" && this.worker) throw error;
     }
   }
 

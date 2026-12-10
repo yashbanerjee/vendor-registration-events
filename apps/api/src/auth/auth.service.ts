@@ -492,7 +492,8 @@ export class AuthService {
       return { user, assignmentId: assignment.id };
     });
     await this.createSession(result.user.id, request, response);
-    if (env().JOBS_MODE === "inline") await this.processor.flush(5);
+    // Always attempt delivery now. Flush never throws; queue workers still pick up anything left pending.
+    await this.processor.flush(5);
     return { data: { registered: true, assignmentId: result.assignmentId } };
   }
 
