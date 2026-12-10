@@ -240,6 +240,7 @@ export class ImportsService {
             postalCode: parsed.data.postalCode,
             country: parsed.data.country.toUpperCase(),
             category: "",
+            source: "MANUAL",
           },
         });
         if (!item.password || !item.passwordHash) throw new ConflictException("The account password could not be prepared.");

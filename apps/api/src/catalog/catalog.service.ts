@@ -5,7 +5,7 @@ import { Algorithm, hash as argonHash } from "@node-rs/argon2";
 import { assertTransition, fieldAnswers, formatBrandName, formSchemaDefinition, PERMISSIONS, type FormField, type FormSchemaDefinition } from "@vmp/shared";
 import { z } from "zod";
 import type { AuthContext } from "../common/auth";
-import { randomReference } from "../common/crypto";
+import { randomReference, randomToken } from "../common/crypto";
 import { decodeCursor, encodeCursor } from "../common/http";
 import { env } from "../config/env";
 import { AuditService } from "../audit/audit.service";
@@ -148,16 +148,18 @@ export class CatalogService {
     @Inject(StorageService) private readonly storage: StorageService,
   ) {}
 
-  async listVendors(user: AuthContext, query: { cursor?: string; q?: string; status?: string; limit?: string; categoryId?: string }) {
+  async listVendors(user: AuthContext, query: { cursor?: string; q?: string; status?: string; source?: string; limit?: string; categoryId?: string }) {
     const limit = boundedLimit(query.limit);
     const cursor = decodeCursor(query.cursor);
     const categoryId = z.string().uuid().safeParse(query.categoryId).success ? query.categoryId : undefined;
+    const source = query.source === "MANUAL" || query.source === "SELF_REGISTERED" ? query.source : undefined;
     const rows = await this.tenant.transaction(user.organizationId, (tx) =>
       tx.vendor.findMany({
         where: {
           organizationId: user.organizationId,
           ...(user.vendorId ? { id: user.vendorId } : {}),
           ...(query.status === "ARCHIVED" ? { status: "ARCHIVED" as const } : query.status ? { status: query.status as "ACTIVE", archivedAt: null } : { archivedAt: null }),
+          ...(source ? { source } : {}),
           ...(categoryId ? { categories: { some: { categoryId } } } : {}),
           ...(query.q
             ? {
@@ -253,6 +255,7 @@ export class CatalogService {
           postalCode: input.postalCode ?? "",
           country: (input.country ?? "").toUpperCase(),
           category: "",
+          source: "MANUAL",
         },
       });
       const account = await tx.user.create({
@@ -929,6 +932,159 @@ export class CatalogService {
       return asset;
     });
     return { data: { id: saved.id, filename: saved.filename } };
+  }
+
+  async listRegistrationLinks(user: AuthContext) {
+    const origin = env().WEB_ORIGIN.replace(/\/$/, "");
+    const rows = await this.tenant.transaction(user.organizationId, (tx) =>
+      tx.registrationLink.findMany({
+        where: { organizationId: user.organizationId },
+        include: {
+          exhibition: { select: { id: true, name: true, code: true, status: true } },
+          formVersion: {
+            select: {
+              id: true,
+              versionNumber: true,
+              template: { select: { id: true, name: true, status: true } },
+            },
+          },
+        },
+        orderBy: { createdAt: "desc" },
+      }),
+    );
+    return {
+      data: rows.map((row) => ({
+        id: row.id,
+        active: row.active,
+        expiresAt: row.expiresAt?.toISOString() ?? null,
+        createdAt: row.createdAt.toISOString(),
+        exhibition: row.exhibition,
+        formVersion: row.formVersion,
+        link: `${origin}/register/${row.token}`,
+      })),
+    };
+  }
+
+  async createRegistrationLink(user: AuthContext, body: unknown) {
+    const input = z
+      .object({
+        exhibitionId: z.string().uuid(),
+        formVersionId: z.string().uuid(),
+        regenerate: z.boolean().optional(),
+      })
+      .parse(body);
+    const origin = env().WEB_ORIGIN.replace(/\/$/, "");
+    const created = await this.tenant.transaction(user.organizationId, async (tx) => {
+      const [exhibition, version] = await Promise.all([
+        tx.exhibition.findFirst({ where: { id: input.exhibitionId, organizationId: user.organizationId } }),
+        tx.formVersion.findFirst({
+          where: { id: input.formVersionId, organizationId: user.organizationId },
+          include: { template: true },
+        }),
+      ]);
+      if (!exhibition) throw new NotFoundException("Exhibition was not found.");
+      if (!version || version.template.archivedAt || version.template.status !== "PUBLISHED") {
+        throw new ConflictException("Choose a published form version.");
+      }
+      const existing = await tx.registrationLink.findUnique({
+        where: {
+          organizationId_exhibitionId_formVersionId: {
+            organizationId: user.organizationId,
+            exhibitionId: input.exhibitionId,
+            formVersionId: input.formVersionId,
+          },
+        },
+      });
+      const token = existing && !input.regenerate ? existing.token : randomToken();
+      const link = existing
+        ? await tx.registrationLink.update({
+            where: { id: existing.id },
+            data: {
+              token,
+              active: true,
+              createdById: user.id,
+              ...(input.regenerate ? { expiresAt: null } : {}),
+            },
+            include: {
+              exhibition: { select: { id: true, name: true, code: true } },
+              formVersion: {
+                select: { id: true, versionNumber: true, template: { select: { id: true, name: true } } },
+              },
+            },
+          })
+        : await tx.registrationLink.create({
+            data: {
+              organizationId: user.organizationId,
+              exhibitionId: input.exhibitionId,
+              formVersionId: input.formVersionId,
+              token,
+              active: true,
+              createdById: user.id,
+            },
+            include: {
+              exhibition: { select: { id: true, name: true, code: true } },
+              formVersion: {
+                select: { id: true, versionNumber: true, template: { select: { id: true, name: true } } },
+              },
+            },
+          });
+      await this.audit.record(tx, {
+        organizationId: user.organizationId,
+        actorId: user.id,
+        actorRole: user.roles.join(","),
+        action: existing ? (input.regenerate ? "registration_link.regenerated" : "registration_link.reactivated") : "registration_link.created",
+        resourceType: "registration_link",
+        resourceId: link.id,
+        newValue: { exhibitionId: link.exhibitionId, formVersionId: link.formVersionId },
+      });
+      return link;
+    });
+    return {
+      data: {
+        id: created.id,
+        active: created.active,
+        exhibition: created.exhibition,
+        formVersion: created.formVersion,
+        link: `${origin}/register/${created.token}`,
+      },
+    };
+  }
+
+  async setRegistrationLinkActive(user: AuthContext, id: string, body: unknown) {
+    const input = z.object({ active: z.boolean() }).parse(body);
+    const origin = env().WEB_ORIGIN.replace(/\/$/, "");
+    const updated = await this.tenant.transaction(user.organizationId, async (tx) => {
+      const existing = await tx.registrationLink.findFirst({ where: { id, organizationId: user.organizationId } });
+      if (!existing) throw new NotFoundException();
+      const link = await tx.registrationLink.update({
+        where: { id },
+        data: { active: input.active },
+        include: {
+          exhibition: { select: { id: true, name: true, code: true } },
+          formVersion: {
+            select: { id: true, versionNumber: true, template: { select: { id: true, name: true } } },
+          },
+        },
+      });
+      await this.audit.record(tx, {
+        organizationId: user.organizationId,
+        actorId: user.id,
+        actorRole: user.roles.join(","),
+        action: input.active ? "registration_link.activated" : "registration_link.deactivated",
+        resourceType: "registration_link",
+        resourceId: link.id,
+      });
+      return link;
+    });
+    return {
+      data: {
+        id: updated.id,
+        active: updated.active,
+        exhibition: updated.exhibition,
+        formVersion: updated.formVersion,
+        link: `${origin}/register/${updated.token}`,
+      },
+    };
   }
 
   async readAsset(user: AuthContext, id: string) {

@@ -59,6 +59,20 @@ export class AuthController {
   }
 
   @Public()
+  @Post("register/preview")
+  @ApiOperation({ summary: "Preview a universal vendor registration link" })
+  previewRegister(@Body() body: unknown) {
+    return this.auth.previewRegistrationLink(body);
+  }
+
+  @Public()
+  @Post("register")
+  @ApiOperation({ summary: "Self-register via a universal event form link" })
+  register(@Body() body: unknown, @Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    return this.auth.registerViaLink(body, request, response);
+  }
+
+  @Public()
   @Post("password/forgot")
   @ApiOperation({ summary: "Request a password reset email" })
   forgot(@Body() body: unknown) {

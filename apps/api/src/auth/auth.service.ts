@@ -6,7 +6,7 @@ import { z } from "zod";
 import { passwordSchema } from "@vmp/shared";
 import { env } from "../config/env";
 import type { AuthContext } from "../common/auth";
-import { decryptString, encryptString, randomToken, sha256 } from "../common/crypto";
+import { decryptString, encryptString, randomReference, randomToken, sha256 } from "../common/crypto";
 import { assertRateLimit } from "../common/http";
 import { AuditService } from "../audit/audit.service";
 import { composeEmailTemplate } from "../jobs/email-catalog";
@@ -30,6 +30,20 @@ const acceptSchema = z.object({
 
 const resetSchema = z.object({
   token: z.string().min(20),
+  password: passwordSchema,
+});
+
+const registerSchema = z.object({
+  token: z.string().min(20),
+  email: z.string().trim().email().max(320),
+  name: z.string().trim().min(2, "Enter your name.").max(200),
+  companyName: z.string().trim().min(2).max(200).optional(),
+  phone: z
+    .string()
+    .trim()
+    .min(7, "Enter a mobile number.")
+    .max(40)
+    .refine((value) => value.replace(/\D/g, "").length >= 7, "Enter a valid mobile number."),
   password: passwordSchema,
 });
 
@@ -319,6 +333,102 @@ export class AuthService {
     return { data: { opened: true, assignmentId: opened.assignmentId } };
   }
 
+  async previewRegistrationLink(body: unknown) {
+    const input = z.object({ token: z.string().min(20) }).parse(body);
+    return this.tenant.unscoped(async (tx) => {
+      const link = await this.findOpenRegistrationLink(tx, input.token);
+      return {
+        data: {
+          exhibitionName: link.exhibition.name,
+          formName: link.formVersion.template.name,
+          formVersion: link.formVersion.versionNumber,
+          organizationName: link.organization.name,
+        },
+      };
+    });
+  }
+
+  async registerViaLink(body: unknown, request: Request, response: Response) {
+    assertRateLimit(`register:${request.ip}`, 8, 15 * 60 * 1000);
+    const input = registerSchema.parse(body);
+    const email = input.email.toLowerCase();
+    const contactName = input.name;
+    const companyName = input.companyName?.trim() || contactName;
+    const result = await this.tenant.unscoped(async (tx) => {
+      const link = await this.findOpenRegistrationLink(tx, input.token);
+      const existingUser = await tx.user.findUnique({ where: { email } });
+      if (existingUser) throw new ConflictException("This email already has a portal account. Sign in instead.");
+      const existingVendor = await tx.vendor.findFirst({
+        where: { organizationId: link.organizationId, email, archivedAt: null },
+      });
+      if (existingVendor) throw new ConflictException("This email is already registered for this organization.");
+      const vendorRole = await tx.role.findUnique({ where: { name: "VENDOR" } });
+      if (!vendorRole) throw new ConflictException("Vendor access is not configured.");
+      const passwordHash = await argonHash(input.password, argonOptions);
+      const vendor = await tx.vendor.create({
+        data: {
+          organizationId: link.organizationId,
+          reference: randomReference(),
+          companyName,
+          contactName,
+          email,
+          phone: input.phone,
+          status: "ACTIVE",
+          source: "SELF_REGISTERED",
+        },
+      });
+      const user = await tx.user.create({
+        data: {
+          organizationId: link.organizationId,
+          email,
+          name: contactName,
+          passwordHash,
+          status: "ACTIVE",
+          mustChangePassword: false,
+          vendorId: vendor.id,
+          roles: { create: { roleId: vendorRole.id } },
+        },
+      });
+      await tx.vendorExhibition.upsert({
+        where: { vendorId_exhibitionId: { vendorId: vendor.id, exhibitionId: link.exhibitionId } },
+        update: {},
+        create: {
+          organizationId: link.organizationId,
+          vendorId: vendor.id,
+          exhibitionId: link.exhibitionId,
+        },
+      });
+      const assignment = await tx.formAssignment.create({
+        data: {
+          organizationId: link.organizationId,
+          vendorId: vendor.id,
+          exhibitionId: link.exhibitionId,
+          formVersionId: link.formVersionId,
+          createdById: user.id,
+          status: "IN_PROGRESS",
+        },
+      });
+      await this.audit.record(tx, {
+        organizationId: link.organizationId,
+        actorId: user.id,
+        actorRole: "VENDOR",
+        action: "vendor.self_registered",
+        resourceType: "vendor",
+        resourceId: vendor.id,
+        vendorId: vendor.id,
+        newValue: {
+          registrationLinkId: link.id,
+          exhibitionId: link.exhibitionId,
+          formVersionId: link.formVersionId,
+          assignmentId: assignment.id,
+        },
+      });
+      return { user, assignmentId: assignment.id };
+    });
+    await this.createSession(result.user.id, request, response);
+    return { data: { registered: true, assignmentId: result.assignmentId } };
+  }
+
   async forgotPassword(body: unknown) {
     const input = z.object({ email: z.string().trim().email() }).parse(body);
     const email = input.email.toLowerCase();
@@ -476,6 +586,33 @@ export class AuthService {
       throw new NotFoundException("This invitation is invalid or has expired.");
     }
     return invitation;
+  }
+
+  private async findOpenRegistrationLink(tx: Tx, token: string) {
+    const link = await tx.registrationLink.findUnique({
+      where: { token },
+      include: {
+        organization: { select: { id: true, name: true } },
+        exhibition: { select: { id: true, name: true, status: true } },
+        formVersion: {
+          select: {
+            id: true,
+            versionNumber: true,
+            template: { select: { id: true, name: true, archivedAt: true, status: true } },
+          },
+        },
+      },
+    });
+    if (!link || !link.active || (link.expiresAt && link.expiresAt.getTime() < Date.now())) {
+      throw new NotFoundException("This registration link is invalid or has expired.");
+    }
+    if (link.exhibition.status === "ARCHIVED") {
+      throw new NotFoundException("This registration link is no longer available.");
+    }
+    if (link.formVersion.template.archivedAt || link.formVersion.template.status !== "PUBLISHED") {
+      throw new NotFoundException("This registration link is no longer available.");
+    }
+    return link;
   }
 
   private async createSession(userId: string, request: Request, response: Response) {

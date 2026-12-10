@@ -68,6 +68,8 @@ export class CsrfGuard implements CanActivate {
       "/api/v1/auth/invitations/accept",
       "/api/v1/auth/invitations/preview",
       "/api/v1/auth/invitations/open",
+      "/api/v1/auth/register/preview",
+      "/api/v1/auth/register",
       "/api/v1/auth/password/forgot",
       "/api/v1/auth/password/reset",
       "/api/v1/auth/mfa/verify",

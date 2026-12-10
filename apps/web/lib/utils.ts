@@ -39,6 +39,8 @@ const LABELS: Record<string, string> = {
   ORG_ADMIN: "Organization admin",
   VENDOR: "Vendor",
   REVIEWER: "Reviewer",
+  MANUAL: "Added by admin",
+  SELF_REGISTERED: "Self-registered",
 };
 
 export function formatLabel(value: string): string {

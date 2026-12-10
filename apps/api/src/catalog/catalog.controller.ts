@@ -40,8 +40,26 @@ export class CatalogController {
 
   @Get("vendors")
   @RequirePermissions(PERMISSIONS.vendorsRead)
-  vendors(@Req() request: AuthedRequest, @Query() query: { cursor?: string; q?: string; status?: string; limit?: string; categoryId?: string }) {
+  vendors(@Req() request: AuthedRequest, @Query() query: { cursor?: string; q?: string; status?: string; source?: string; limit?: string; categoryId?: string }) {
     return this.catalog.listVendors(request.user!, query);
+  }
+
+  @Get("registration-links")
+  @RequirePermissions(PERMISSIONS.vendorsWrite)
+  registrationLinks(@Req() request: AuthedRequest) {
+    return this.catalog.listRegistrationLinks(request.user!);
+  }
+
+  @Post("registration-links")
+  @RequirePermissions(PERMISSIONS.vendorsWrite)
+  createRegistrationLink(@Req() request: AuthedRequest, @Body() body: unknown) {
+    return this.catalog.createRegistrationLink(request.user!, body);
+  }
+
+  @Patch("registration-links/:id")
+  @RequirePermissions(PERMISSIONS.vendorsWrite)
+  updateRegistrationLink(@Req() request: AuthedRequest, @Param("id") id: string, @Body() body: unknown) {
+    return this.catalog.setRegistrationLinkActive(request.user!, id, body);
   }
 
   @Post("vendors")

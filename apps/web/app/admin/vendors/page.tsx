@@ -34,11 +34,19 @@ type Vendor = {
   contactName: string;
   email: string;
   status: string;
+  source: "MANUAL" | "SELF_REGISTERED";
   assignments: Assignment[];
 };
 
 type FormOption = { id: string; name: string; status: string; versions?: { id: string; versionNumber: number }[] };
 type ExhibitionOption = { id: string; name: string };
+type RegistrationLink = {
+  id: string;
+  active: boolean;
+  link: string;
+  exhibition: { id: string; name: string; code: string };
+  formVersion: { id: string; versionNumber: number; template: { id: string; name: string } };
+};
 type ImportResult = { id: string; filename: string; createdCount: number; skippedCount: number; errorCount: number; createdVendorIds: string[]; rows?: { rowNumber: number; status: string; messages: string[] }[] };
 const emptyVendor = { companyName: "", contactName: "", email: "", phone: "", exhibitionId: "", formVersionId: "" };
 const helper = createColumnHelper<Vendor>();
@@ -170,7 +178,12 @@ export default function VendorsPage() {
   const client = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
   const [q, setQ] = useState("");
+  const [sourceFilter, setSourceFilter] = useState("");
   const [open, setOpen] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkExhibitionId, setLinkExhibitionId] = useState("");
+  const [linkFormVersionId, setLinkFormVersionId] = useState("");
+  const [createdLink, setCreatedLink] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [form, setForm] = useState(emptyVendor);
@@ -190,10 +203,14 @@ export default function VendorsPage() {
   const [confirmBulkMail, setConfirmBulkMail] = useState(false);
   const [bulkMailForce, setBulkMailForce] = useState(false);
   const query = useQuery({
-    queryKey: ["vendors", q],
-    queryFn: () => api<{ data: Vendor[] }>(`/vendors?limit=100&q=${encodeURIComponent(q)}`),
+    queryKey: ["vendors", q, sourceFilter],
+    queryFn: () => {
+      const params = new URLSearchParams({ limit: "100", q });
+      if (sourceFilter) params.set("source", sourceFilter);
+      return api<{ data: Vendor[] }>(`/vendors?${params}`);
+    },
   });
-  const pickerOpen = open || Boolean(changing) || Boolean(importResult);
+  const pickerOpen = open || Boolean(changing) || Boolean(importResult) || linkOpen;
   const exhibitions = useQuery({
     queryKey: ["exhibitions"],
     queryFn: () => api<{ data: ExhibitionOption[] }>("/exhibitions"),
@@ -203,6 +220,11 @@ export default function VendorsPage() {
     queryKey: ["forms"],
     queryFn: () => api<{ data: FormOption[] }>("/forms"),
     enabled: pickerOpen,
+  });
+  const registrationLinks = useQuery({
+    queryKey: ["registration-links"],
+    queryFn: () => api<{ data: RegistrationLink[] }>("/registration-links"),
+    enabled: linkOpen,
   });
   const publishedForms = (forms.data?.data ?? []).flatMap((item) =>
     item.status === "PUBLISHED" ? (item.versions ?? []).map((version) => ({ id: version.id, label: `${item.name} v${version.versionNumber}` })) : [],
@@ -315,6 +337,28 @@ export default function VendorsPage() {
       await refresh();
     },
     onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not delete the vendor."),
+  });
+  const createRegistrationLink = useMutation({
+    mutationFn: () =>
+      api<{ data: { link: string } }>("/registration-links", {
+        method: "POST",
+        body: JSON.stringify({ exhibitionId: linkExhibitionId, formVersionId: linkFormVersionId }),
+      }),
+    onSuccess: async (result) => {
+      setCreatedLink(result.data.link);
+      setError("");
+      setNotice("Universal registration link ready. Copy and share it with vendors.");
+      await client.invalidateQueries({ queryKey: ["registration-links"] });
+    },
+    onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not create the registration link."),
+  });
+  const toggleRegistrationLink = useMutation({
+    mutationFn: ({ id, active }: { id: string; active: boolean }) =>
+      api(`/registration-links/${id}`, { method: "PATCH", body: JSON.stringify({ active }) }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ["registration-links"] });
+    },
+    onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not update the registration link."),
   });
   const upload = useMutation({
     mutationFn: async (file: File) => {
@@ -442,6 +486,10 @@ export default function VendorsPage() {
           : <span className="text-xs text-[var(--success)]">Sent</span>;
       },
     }),
+    helper.accessor("source", {
+      header: "Source",
+      cell: (info) => <StatusBadge status={info.getValue() || "MANUAL"} />,
+    }),
     helper.accessor("status", { header: "Status", cell: (info) => <StatusBadge status={info.getValue()} /> }),
     helper.display({
       id: "actions",
@@ -488,7 +536,7 @@ export default function VendorsPage() {
     <div>
       <PageHeader
         title="Vendors"
-        description="Add or import vendors, assign a form, then select vendors to send bulk mail. Use Send again or Copy portal link if a contractor did not receive the email."
+        description="Add or import vendors, or share one universal registration link for an event form. Self-registered vendors appear with a Self-registered source badge."
         actions={
           <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
             <Button onClick={() => void download("/imports/template", "vendor-demo.csv").catch(() => setError("Could not download the demo CSV."))}>Demo CSV</Button>
@@ -498,6 +546,9 @@ export default function VendorsPage() {
             </Button>
             <Button asChild>
               <Link href="/admin/exports">Export</Link>
+            </Button>
+            <Button onClick={() => { setError(""); setCreatedLink(""); setLinkExhibitionId(""); setLinkFormVersionId(""); setLinkOpen(true); }}>
+              Registration link
             </Button>
             {upload.isSuccess && !upload.isPending ? <span className="col-span-2 inline-flex items-center gap-1 self-center text-sm text-[var(--success)]"><Check size={16} aria-hidden /> Uploaded</span> : null}
             <Button className="col-span-2" variant="primary" onClick={() => { setError(""); setOpen(true); }}>Add vendor</Button>
@@ -509,6 +560,11 @@ export default function VendorsPage() {
       <ErrorNote className="mb-3" message={error} />
       <FilterBar>
         <input className={`${inputClass} col-span-2 sm:max-w-sm`} placeholder="Search vendor, email, or reference" value={q} onChange={(event) => setQ(event.target.value)} aria-label="Filter vendors" />
+        <select className={inputClass} value={sourceFilter} onChange={(event) => setSourceFilter(event.target.value)} aria-label="Filter by source">
+          <option value="">All sources</option>
+          <option value="MANUAL">Added by admin</option>
+          <option value="SELF_REGISTERED">Self-registered</option>
+        </select>
         <div className="col-span-2 flex flex-wrap items-center gap-2 sm:col-span-1 sm:justify-end">
           <Button
             variant="primary"
@@ -733,6 +789,100 @@ export default function VendorsPage() {
             {importResult.createdVendorIds.length === 0 ? <p className="text-sm text-muted">No new vendors were transferred, so there is nobody to assign.</p> : null}
             {importResult.errorCount > 0 ? <Button type="button" onClick={() => void download(`/imports/${importResult.id}/errors.csv`, "import-errors.csv")}>Download error report</Button> : null}
           </form>
+        ) : null}
+      </Modal>
+      <Modal
+        open={linkOpen}
+        title="Universal registration link"
+        wide
+        onClose={() => {
+          if (!createRegistrationLink.isPending) setLinkOpen(false);
+        }}
+      >
+        <form
+          className="grid gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setError("");
+            createRegistrationLink.mutate();
+          }}
+        >
+          <ErrorNote message={error} />
+          <p className="text-sm text-muted">
+            Create one link for an event and form. Any vendor who opens it can register with email, name, mobile, and password, then lands in the portal with that form assigned.
+          </p>
+          <Field label="Exhibition">
+            <select className={inputClass} required value={linkExhibitionId} onChange={(event) => setLinkExhibitionId(event.target.value)}>
+              <option value="">Select</option>
+              {(exhibitions.data?.data ?? []).map((exhibition) => (
+                <option key={exhibition.id} value={exhibition.id}>{formatBrandName(exhibition.name)}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Form">
+            <select className={inputClass} required value={linkFormVersionId} onChange={(event) => setLinkFormVersionId(event.target.value)}>
+              <option value="">Select</option>
+              {publishedForms.map((item) => (
+                <option key={item.id} value={item.id}>{item.label}</option>
+              ))}
+            </select>
+          </Field>
+          {createdLink ? (
+            <div className="grid gap-2 rounded-md border border-border bg-secondary p-3">
+              <p className="break-all text-sm font-medium">{createdLink}</p>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  void navigator.clipboard.writeText(createdLink).then(() => setNotice("Registration link copied."));
+                }}
+              >
+                Copy link
+              </Button>
+            </div>
+          ) : null}
+          <ModalActions>
+            <Button type="button" onClick={() => setLinkOpen(false)}>Close</Button>
+            <Button type="submit" variant="primary" disabled={createRegistrationLink.isPending || !linkExhibitionId || !linkFormVersionId}>
+              {createRegistrationLink.isPending ? "Creating…" : createdLink ? "Refresh link" : "Create link"}
+            </Button>
+          </ModalActions>
+        </form>
+        {(registrationLinks.data?.data ?? []).length ? (
+          <div className="mt-4 grid gap-2 border-t border-border pt-4">
+            <p className="text-sm font-medium">Existing links</p>
+            <ul className="grid gap-2">
+              {(registrationLinks.data?.data ?? []).map((row) => (
+                <li key={row.id} className="flex flex-col gap-2 rounded-md border border-border p-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium">{row.exhibition.name} · {row.formVersion.template.name} v{row.formVersion.versionNumber}</p>
+                    <p className="truncate text-xs text-muted" title={row.link}>{row.link}</p>
+                    <p className="text-xs text-muted">{row.active ? "Active" : "Inactive"}</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(row.link).then(() => setNotice("Registration link copied."));
+                      }}
+                    >
+                      Copy
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={toggleRegistrationLink.isPending}
+                      onClick={() => toggleRegistrationLink.mutate({ id: row.id, active: !row.active })}
+                    >
+                      {row.active ? "Disable" : "Enable"}
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
         ) : null}
       </Modal>
     </div>

@@ -21,6 +21,11 @@ enum VendorStatus {
   ARCHIVED
 }
 
+enum VendorSource {
+  MANUAL
+  SELF_REGISTERED
+}
+
 enum ExhibitionStatus {
   DRAFT
   PUBLISHED
@@ -138,6 +143,7 @@ model Organization {
   exhibitionFormReturns ExhibitionFormReturn[]
   exhibitionFormFiles ExhibitionFormFile[]
   clientErrors ClientErrorEvent[]
+  registrationLinks RegistrationLink[]
 
   @@map("organizations")
 }
@@ -260,6 +266,7 @@ model Vendor {
   country          String       @default("")
   category         String       @default("")
   status           VendorStatus @default(INVITED)
+  source           VendorSource @default(MANUAL)
   archivedAt       DateTime?    @map("archived_at") @db.Timestamptz(6)
   createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -278,6 +285,7 @@ model Vendor {
   @@unique([organizationId, email])
   @@index([organizationId, companyName])
   @@index([organizationId, status])
+  @@index([organizationId, source])
   @@map("vendors")
 }
 
@@ -330,6 +338,7 @@ model Exhibition {
   templates    FormTemplate[]
   documents    Document[]
   pdfForms     ExhibitionForm[]
+  registrationLinks RegistrationLink[]
 
   @@unique([organizationId, id])
   @@unique([organizationId, code])
@@ -487,10 +496,34 @@ model FormVersion {
   template     FormTemplate     @relation(fields: [organizationId, templateId], references: [organizationId, id])
   assignments  FormAssignment[]
   revisions    SubmissionRevision[]
+  registrationLinks RegistrationLink[]
 
   @@unique([organizationId, id])
   @@unique([templateId, versionNumber])
   @@map("form_versions")
+}
+
+/** One shared public link for an event + form. Vendors self-register and get that form assigned. */
+model RegistrationLink {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  exhibitionId   String    @map("exhibition_id") @db.Uuid
+  formVersionId  String    @map("form_version_id") @db.Uuid
+  token          String    @unique
+  active         Boolean   @default(true)
+  expiresAt      DateTime? @map("expires_at") @db.Timestamptz(6)
+  createdById    String?   @map("created_by_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  exhibition   Exhibition   @relation(fields: [organizationId, exhibitionId], references: [organizationId, id], onDelete: Cascade)
+  formVersion  FormVersion  @relation(fields: [organizationId, formVersionId], references: [organizationId, id], onDelete: Cascade)
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, exhibitionId, formVersionId])
+  @@index([organizationId, active])
+  @@map("registration_links")
 }
 
 model FormAssignment {

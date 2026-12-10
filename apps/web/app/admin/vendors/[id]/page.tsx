@@ -18,6 +18,7 @@ type Profile = {
     email: string;
     phone: string;
     status: string;
+    source: "MANUAL" | "SELF_REGISTERED";
     addressLine1: string;
     city: string;
     country: string;
@@ -79,6 +80,7 @@ export default function VendorProfilePage() {
         description={`${vendor.reference} · ${vendor.contactName} · ${vendor.email}`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge status={vendor.source || "MANUAL"} />
             <StatusBadge status={vendor.status} />
             <Button onClick={() => { setError(""); setNextFormId(current?.formVersion.id ?? ""); setNextExhibitionId(current?.exhibition.id ?? ""); setChanging(true); }}>Change form</Button>
             <Button variant="danger" onClick={() => { setError(""); setRemoving(true); }}>Delete</Button>
