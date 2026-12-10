@@ -52,6 +52,10 @@ export default function RegisterPage() {
     setError("");
     setAccountExists(false);
 
+    if (!companyName.trim()) {
+      setError("Enter your company name.");
+      return;
+    }
     if (password.length <= 6) {
       setError("Password must be more than 6 characters.");
       return;
@@ -69,7 +73,7 @@ export default function RegisterPage() {
           token: params.token,
           email,
           name,
-          companyName: companyName.trim() || undefined,
+          companyName: companyName.trim(),
           phone,
           password,
           confirmPassword,
@@ -118,7 +122,7 @@ export default function RegisterPage() {
         <>
           <FloatingInput label="Email" type="email" required value={email} onChange={(event) => setEmail(event.target.value)} disabled={pending} autoComplete="email" />
           <FloatingInput label="Your name" required value={name} onChange={(event) => setName(event.target.value)} disabled={pending} autoComplete="name" />
-          <FloatingInput label="Company name (optional)" value={companyName} onChange={(event) => setCompanyName(event.target.value)} disabled={pending} autoComplete="organization" />
+          <FloatingInput label="Company name" required value={companyName} onChange={(event) => setCompanyName(event.target.value)} disabled={pending} autoComplete="organization" />
           <FloatingInput label="Mobile number" type="tel" required value={phone} onChange={(event) => setPhone(event.target.value)} disabled={pending} autoComplete="tel" />
           <FloatingInput
             label="Password"

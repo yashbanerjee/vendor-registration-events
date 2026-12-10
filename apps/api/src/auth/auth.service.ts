@@ -43,7 +43,7 @@ const registerSchema = z
     token: z.string().min(20),
     email: z.string().trim().email().max(320),
     name: z.string().trim().min(2, "Enter your name.").max(200),
-    companyName: z.string().trim().min(2).max(200).optional(),
+    companyName: z.string().trim().min(2, "Enter your company name.").max(200),
     phone: z
       .string()
       .trim()
@@ -369,7 +369,7 @@ export class AuthService {
     const input = registerSchema.parse(body);
     const email = input.email.toLowerCase();
     const contactName = input.name;
-    const companyName = input.companyName?.trim() || contactName;
+    const companyName = input.companyName.trim();
     const accountExists = () =>
       new ConflictException({
         message: "Your account already exists. Please login.",
