@@ -67,7 +67,7 @@ export class PlatformController {
 
   @Get("reports/:kind")
   @RequirePermissions(PERMISSIONS.reportsExport)
-  async report(@Req() request: AuthedRequest, @Param("kind") kind: "vendors" | "submissions" | "corrections" | "emails" | "documents", @Res() response: Response) {
+  async report(@Req() request: AuthedRequest, @Param("kind") kind: "contractors" | "vendors" | "submissions" | "corrections" | "emails" | "documents", @Res() response: Response) {
     const csv = await this.platform.report(request.user!, kind);
     response.setHeader("Content-Type", "text/csv; charset=utf-8");
     response.setHeader("Content-Disposition", `attachment; filename="${kind}-report.csv"`);

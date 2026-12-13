@@ -559,8 +559,8 @@ export default function VendorsPage() {
               {upload.isPending ? <Spinner size="sm" /> : null}
               {upload.isPending ? "Uploading…" : "Bulk upload"}
             </Button>
-            <Button asChild>
-              <Link href="/admin/exports">Export</Link>
+            <Button onClick={() => void download("/reports/contractors", "contractors.csv").catch(() => setError("Could not export the contractors."))}>
+              Export
             </Button>
             <Button onClick={() => { setError(""); setCreatedLink(""); setLinkExhibitionId(""); setLinkFormVersionId(""); setLinkOpen(true); }}>
               Registration link

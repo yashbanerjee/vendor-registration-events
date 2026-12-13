@@ -196,8 +196,20 @@ export class PlatformService {
     return { data: rows, nextCursor: rows.length === 50 ? rows.at(-1)?.id ?? null : null };
   }
 
-  async report(user: AuthContext, kind: "vendors" | "submissions" | "corrections" | "emails" | "documents") {
+  async report(user: AuthContext, kind: "contractors" | "vendors" | "submissions" | "corrections" | "emails" | "documents") {
     const csv = await this.tenant.transaction(user.organizationId, async (tx) => {
+      if (kind === "contractors") {
+        const rows = await tx.vendor.findMany({
+          where: { organizationId: user.organizationId, archivedAt: null, hidden: false },
+          orderBy: { companyName: "asc" },
+          take: 10_000,
+          select: { contactName: true, companyName: true, email: true, phone: true },
+        });
+        return toCsv(
+          rows.map((row) => ({ Name: row.contactName, "Company name": row.companyName, Email: row.email, Mobile: row.phone })),
+          ["Name", "Company name", "Email", "Mobile"],
+        );
+      }
       if (kind === "vendors") {
         const rows = await tx.vendor.findMany({ where: { organizationId: user.organizationId, hidden: false }, orderBy: { companyName: "asc" }, take: 5000 });
         return toCsv(rows.map((row) => ({ ...row, additionalEmails: row.additionalEmails.join(";") })), [
