@@ -11,7 +11,8 @@ import { vendorErrorMessage, vendorFieldMessage } from "@/lib/errors";
 import { formatBrandName, formatDate } from "@/lib/utils";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { ErrorNote, LoadingState, Notice, StatusBadge } from "@/components/ui";
+import { ErrorNote, LoadingState, Modal, ModalActions, Notice, StatusBadge } from "@/components/ui";
+import { ImportantNotice } from "@/components/important-notice";
 
 const AUTOSAVE_DELAY_MS = 900;
 
@@ -270,6 +271,29 @@ export function VendorAssignmentForm({
     scheduleAutosave(field ? isUploadFieldType(field.type) : false);
   }
 
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [sentOpen, setSentOpen] = useState(false);
+
+  /** Show the important notice first, but only when the form is complete (otherwise show what is missing). */
+  function requestSubmit() {
+    try {
+      validateSubmission({
+        schema: assignment.form.schema,
+        values: valuesRef.current,
+        editableFieldIds: statusRef.current === "CORRECTION_REQUESTED" ? new Set(assignment.editableFieldIds) : undefined,
+      });
+    } catch {
+      save.mutate("submit");
+      return;
+    }
+    setConfirmOpen(true);
+  }
+
+  function goToDashboard() {
+    setSentOpen(false);
+    onSubmitted?.();
+  }
+
   const save = useMutation({
     mutationFn: async (mode: "draft" | "submit") => {
       if (timerRef.current) {
@@ -312,7 +336,7 @@ export function VendorAssignmentForm({
       clearBackup(assignment.id);
       cacheAssignment(result);
       setMessage("Sent. The organizer will look at it.");
-      onSubmitted?.();
+      setSentOpen(true);
     },
     onError: (caught) => {
       const showFieldErrors = (issues: { fieldId: string; message: string }[]) => {
@@ -435,11 +459,42 @@ export function VendorAssignmentForm({
               ) : null}
             </>
           ) : null}
-          <Button size="xl" variant="primary" className="is-primary" onClick={() => save.mutate("submit")} disabled={save.isPending}>
+          <Button size="xl" variant="primary" className="is-primary" onClick={requestSubmit} disabled={save.isPending}>
             {save.isPending && save.variables === "submit" ? "Submitting…" : assignment.status === "CORRECTION_REQUESTED" ? "Submit again" : "Submit"}
           </Button>
         </div>
       ) : null}
+
+      <Modal open={confirmOpen} title="Important notice" onClose={() => setConfirmOpen(false)}>
+        <p className="mb-4 text-sm text-muted">Please read this notice before you send your form.</p>
+        <ImportantNotice />
+        <div className="mt-5">
+          <ModalActions>
+            <Button type="button" onClick={() => setConfirmOpen(false)}>Go back</Button>
+            <Button
+              type="button"
+              variant="primary"
+              onClick={() => {
+                setConfirmOpen(false);
+                save.mutate("submit");
+              }}
+            >
+              I understand, submit
+            </Button>
+          </ModalActions>
+        </div>
+      </Modal>
+
+      <Modal open={sentOpen} title="Form submitted" onClose={goToDashboard}>
+        <p className="mb-4 text-sm font-medium text-success">Thank you. Your form was submitted and is waiting for review.</p>
+        <p className="mb-3 eyebrow">Important notice</p>
+        <ImportantNotice />
+        <div className="mt-5">
+          <ModalActions>
+            <Button type="button" variant="primary" className="col-span-2" onClick={goToDashboard}>Back to dashboard</Button>
+          </ModalActions>
+        </div>
+      </Modal>
     </section>
   );
 }
