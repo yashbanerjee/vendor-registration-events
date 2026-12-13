@@ -51,16 +51,30 @@ export class PlatformService {
         tx.emailMessage.count({ where: { organizationId, status: "FAILED" } }),
         tx.document.count({ where: { organizationId, status: "QUARANTINED", deletedAt: null } }),
         tx.formAssignment.findMany({
-          where: { organizationId, submittedAt: { not: null } },
+          // Forms that are really in: replaced, withdrawn, revoked or expired copies are left out.
+          where: {
+            organizationId,
+            submittedAt: { not: null },
+            status: {
+              in: ["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW", "CORRECTION_REQUESTED", "APPROVED", "REJECTED"],
+            },
+            vendor: { archivedAt: null },
+          },
           include: { vendor: true, formVersion: { include: { template: true } } },
           orderBy: { submittedAt: "desc" },
-          take: 8,
+          take: 30,
         }),
+        // Active contractors who have not sent their form yet (not started or still filling it in).
         tx.formAssignment.findMany({
-          where: { organizationId, deadline: { gte: now }, status: { notIn: ["APPROVED", "REVOKED", "REJECTED"] } },
-          include: { vendor: true, exhibition: true },
-          orderBy: { deadline: "asc" },
-          take: 8,
+          where: {
+            organizationId,
+            status: { in: ["INVITED", "IN_PROGRESS"] },
+            vendor: { archivedAt: null, status: { in: ["ACTIVE", "INVITED"] } },
+            exhibition: { status: { not: "ARCHIVED" } },
+          },
+          include: { vendor: true, exhibition: true, formVersion: { include: { template: true } } },
+          orderBy: [{ deadline: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }],
+          take: 50,
         }),
         tx.auditLog.findMany({ where: { organizationId }, orderBy: { createdAt: "desc" }, take: 12 }),
       ]);
@@ -94,8 +108,10 @@ export class PlatformService {
           })),
           deadlines: deadlines.map((row) => ({
             id: row.id,
+            vendorId: row.vendorId,
             vendor: row.vendor.companyName,
             exhibition: row.exhibition.name,
+            form: row.formVersion.template.name,
             deadline: row.deadline,
             status: row.status,
           })),

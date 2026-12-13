@@ -11,8 +11,8 @@ type Dashboard = {
   data: {
     counts: Record<string, number>;
     byStatus: { status: string; count: number }[];
-    recentSubmissions: { id: string; vendor: string; form: string; status: string; submittedAt: string }[];
-    deadlines: { id: string; vendor: string; exhibition: string; deadline: string; status: string }[];
+    recentSubmissions: { id: string; vendor: string; form: string; status: string; submittedAt: string | null }[];
+    deadlines: { id: string; vendorId: string; vendor: string; exhibition: string; form: string; deadline: string | null; status: string }[];
     activity: { id: string; action: string; createdAt: string; actorName: string }[];
   };
 };
@@ -39,7 +39,7 @@ export default function DashboardPage() {
           <h2 className="section-title">Just sent in</h2>
           <div className="table-wrap">
             <table className="data">
-              <thead><tr><th>Company</th><th>Form</th><th>Status</th></tr></thead>
+              <thead><tr><th>Company</th><th>Form</th><th>Sent</th><th>Status</th></tr></thead>
               <tbody>
                 {submissions.rows.map((row) => {
                   const waiting = row.status === "SUBMITTED_PENDING_REVIEW" || row.status === "RESUBMITTED_PENDING_REVIEW";
@@ -47,6 +47,7 @@ export default function DashboardPage() {
                     <tr key={row.id} className={waiting ? "bg-[var(--badge-warning-bg)]" : undefined}>
                       <td><Link className="font-medium underline" href={`/admin/reviews/${row.id}`}>{row.vendor}</Link></td>
                       <td data-label="Form">{row.form}</td>
+                      <td data-label="Sent">{row.submittedAt ? formatDate(row.submittedAt) : "—"}</td>
                       <td data-label="Status"><StatusBadge status={row.status} /></td>
                     </tr>
                   );
@@ -59,17 +60,23 @@ export default function DashboardPage() {
         </section>
         <section className="min-w-0">
           <h2 className="section-title">Due soon</h2>
+          <p className="mb-2 text-xs text-muted">Active contractors who have not sent their form yet.</p>
           <div className="table-wrap">
             <table className="data">
-              <thead><tr><th>Company</th><th>Event</th><th>Due</th></tr></thead>
+              <thead><tr><th>Company</th><th>Event</th><th>Progress</th><th>Due</th></tr></thead>
               <tbody>
                 {deadlines.rows.map((row) => (
-                  <tr key={row.id}><td>{row.vendor}</td><td data-label="Event">{row.exhibition}</td><td data-label="Due">{formatDate(row.deadline)}</td></tr>
+                  <tr key={row.id}>
+                    <td><Link className="font-medium underline" href={`/admin/vendors/${row.vendorId}`}>{row.vendor}</Link></td>
+                    <td data-label="Event">{row.exhibition}</td>
+                    <td data-label="Progress">{row.status === "IN_PROGRESS" ? "Filling in" : "Not started"}</td>
+                    <td data-label="Due">{row.deadline ? formatDate(row.deadline) : "No deadline"}</td>
+                  </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          {data && deadlines.total === 0 ? <p className="text-sm text-muted sm:mt-3">No deadlines are coming up.</p> : null}
+          {data && deadlines.total === 0 ? <p className="text-sm text-muted sm:mt-3">Every active contractor has sent their form.</p> : null}
           <Pager page={deadlines.page} pageCount={deadlines.pageCount} total={deadlines.total} rangeStart={deadlines.rangeStart} rangeEnd={deadlines.rangeEnd} onPage={deadlines.setPage} />
         </section>
       </div>
