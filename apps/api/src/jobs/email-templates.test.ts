@@ -10,11 +10,11 @@ test("submission received mail to a contractor carries the WhatsApp support numb
     title: "We received your submission",
     body: "Thank you.",
   });
-  assert.match(rendered.html, /00966565142018/);
+  assert.match(rendered.html, /\+966 56 514 2018/);
   assert.match(rendered.html, /https:\/\/wa\.me\/966565142018/);
-  assert.match(rendered.text, /WhatsApp us directly at this number 00966565142018/);
+  assert.match(rendered.text, /For further enquiries, please contact us via WhatsApp at \+966 56 514 2018/);
   const admin = renderEmail({ template: "submission-ack", audience: "admin", organizationName: "iktva", title: "Submission", body: "New." });
-  assert.doesNotMatch(admin.html, /00966565142018/);
+  assert.doesNotMatch(admin.html, /514 2018/);
 });
 
 test("email templates escape content and keep the action link", () => {

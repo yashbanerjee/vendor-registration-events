@@ -66,9 +66,9 @@ export const EMAIL_BRAND_NAME = "iktva 2027";
 export const EMAIL_LOGO_PATH = "/logo-iktva-forum.png";
 const EMAIL_BRAND_COLOR = "#d1a06e";
 /** Shown to contractors on the "submission received" email. */
-export const SUPPORT_WHATSAPP_DISPLAY = "00966565142018";
+export const SUPPORT_WHATSAPP_DISPLAY = "+966 56 514 2018";
 export const SUPPORT_WHATSAPP_LINK = "https://wa.me/966565142018";
-const SUPPORT_WHATSAPP_SENTENCE = "For further assistance, WhatsApp us directly at this number";
+const SUPPORT_WHATSAPP_SENTENCE = "For further enquiries, please contact us via WhatsApp at";
 
 /**
  * HTML email layout matched to the portal brand: dark page, sheened card,
@@ -94,31 +94,16 @@ export function renderEmail(input: {
     .map((paragraph) => paragraph.trim())
     .filter(Boolean);
   const actionLine = input.actionUrl && !input.body.includes(input.actionUrl) ? `\n${action}: ${input.actionUrl}` : "";
-  // The "submission received" mail to a contractor carries the WhatsApp support line and a status chip.
+  // The "submission received" mail to a contractor ends with the WhatsApp contact line (same size as the body).
   const received = input.template === "submission-ack" && input.audience === "vendor";
   const supportLine = received ? `\n${SUPPORT_WHATSAPP_SENTENCE} ${SUPPORT_WHATSAPP_DISPLAY}` : "";
   const text = [brand, input.title, "", input.body, actionLine, supportLine].filter((line) => line !== undefined).join("\n");
-  const chipHtml = received
-    ? `<p style="margin:0 0 14px;"><span style="display:inline-block;padding:5px 12px;border-radius:999px;background:rgba(37,211,102,0.14);border:1px solid rgba(37,211,102,0.45);color:#4be08a;font-family:Montserrat,sans-serif;font-size:11px;font-weight:700;letter-spacing:0.14em;line-height:1;text-transform:uppercase;">&#10003;&nbsp; Submission received</span></p>`
-    : "";
-  const supportHtml = received
-    ? `<tr>
-        <td style="padding:0 28px 28px;">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#0e1a14;border:1px solid rgba(37,211,102,0.32);border-radius:6px;">
-            <tr>
-              <td style="padding:16px 18px;">
-                <p style="margin:0 0 6px;color:#4be08a;font-family:Montserrat,sans-serif;font-size:11px;font-weight:700;letter-spacing:0.16em;line-height:1.4;text-transform:uppercase;">Need help?</p>
-                <p style="margin:0 0 12px;color:#d7e0e8;font-family:Montserrat,sans-serif;font-size:14px;line-height:1.6;">${escapeHtml(SUPPORT_WHATSAPP_SENTENCE)}</p>
-                <a href="${SUPPORT_WHATSAPP_LINK}" style="display:inline-block;padding:11px 18px;border-radius:4px;background:#25d366;color:#07140d;font-family:Montserrat,sans-serif;font-size:15px;font-weight:700;letter-spacing:0.06em;line-height:1;text-decoration:none;">&#128222;&nbsp; ${SUPPORT_WHATSAPP_DISPLAY}</a>
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>`
+  const supportParagraph = received
+    ? `<p style="margin:0 0 12px;color:#d7e0e8;font-family:Montserrat,sans-serif;font-size:15px;line-height:1.65;">${escapeHtml(SUPPORT_WHATSAPP_SENTENCE)} <a href="${SUPPORT_WHATSAPP_LINK}" style="color:#a3d9f6;text-decoration:underline;">${escapeHtml(SUPPORT_WHATSAPP_DISPLAY)}</a></p>`
     : "";
   const bodyHtml = paragraphs
     .map((paragraph) => `<p style="margin:0 0 12px;color:#d7e0e8;font-family:Montserrat,sans-serif;font-size:15px;line-height:1.65;">${linkify(escapeHtml(paragraph).replace(/\n/g, "<br>"))}</p>`)
-    .join("");
+    .join("") + supportParagraph;
   // Header: event logo when a public HTTPS URL is available; otherwise copper wordmark for local/dev.
   const logoHtml = input.logoUrl
     ? `<img src="${escapeHtml(input.logoUrl)}" width="140" alt="${escapeHtml(brand)}" style="display:block;width:140px;max-width:50%;height:auto;border:0;outline:none;text-decoration:none;">`
@@ -183,7 +168,6 @@ export function renderEmail(input: {
                       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                         <tr>
                           <td style="padding:28px 28px 8px;">
-                            ${chipHtml}
                             <h1 style="margin:0;color:#ffffff;font-family:Montserrat,sans-serif;font-size:24px;font-weight:700;letter-spacing:0.03em;line-height:1.28;">${escapeHtml(input.title)}</h1>
                             <div style="width:52px;height:3px;margin:16px 0 0;background:#009ef0;background-image:linear-gradient(90deg,#dda36c,#009ef0);font-size:0;line-height:0;">&nbsp;</div>
                           </td>
@@ -199,8 +183,7 @@ export function renderEmail(input: {
                             </table>
                           </td>
                         </tr>
-                        ${buttonHtml ? `<tr><td style="padding:24px 28px ${received ? "22px" : "28px"};">${buttonHtml}</td></tr>` : supportHtml ? "" : `<tr><td style="padding:0 0 20px;">&nbsp;</td></tr>`}
-                        ${supportHtml}
+                        ${buttonHtml ? `<tr><td style="padding:24px 28px 28px;">${buttonHtml}</td></tr>` : `<tr><td style="padding:0 0 20px;">&nbsp;</td></tr>`}
                       </table>
                     </td>
                   </tr>
