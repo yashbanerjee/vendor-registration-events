@@ -4,8 +4,13 @@ import "./globals.css";
 import { Providers } from "@/components/providers";
 
 export const metadata: Metadata = {
-  title: "iktva 2027",
-  description: "Vendor registration for iktva 2027",
+  title: "iktva Forum 2027",
+  description: "Contractor registration for iktva Forum 2027",
+  openGraph: {
+    title: "iktva Forum 2027",
+    description: "Contractor registration for iktva Forum 2027",
+    siteName: "iktva Forum 2027",
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
