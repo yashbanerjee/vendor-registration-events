@@ -54,6 +54,7 @@ export class DocumentsService {
       if (!vendor) throw new NotFoundException();
       const storageKey = `org/${user.organizationId}/vendor/${vendorId}/${documentId}/${versionId}`;
       let replacesSingleFile = false;
+      let draftTarget: { fieldType: string; formVersionId: string } | null = null;
       if (fields.assignmentId) {
         const assignment = await tx.formAssignment.findFirst({
           where: { id: fields.assignmentId, organizationId: user.organizationId, vendorId },
@@ -80,6 +81,9 @@ export class DocumentsService {
             throw new ConflictException(`${field.label} must be ${megabytes} MB or smaller.`);
           }
           replacesSingleFile = field.type === "file" || field.type === "image" || field.type === "reupload";
+          if (user.vendorId && (assignment.status === "INVITED" || assignment.status === "IN_PROGRESS")) {
+            draftTarget = { fieldType: field.type, formVersionId: assignment.formVersionId };
+          }
         }
       }
       try {
@@ -136,6 +140,33 @@ export class DocumentsService {
           await tx.document.update({ where: { id: documentId }, data: { exhibitionId: assignment.exhibitionId } });
         }
       }
+      // Record the file in the saved draft right away, so it is never lost even if the browser
+      // closes before its own autosave runs.
+      if (draftTarget && fields.assignmentId && fields.fieldId) {
+        const submission =
+          (await tx.submission.findUnique({ where: { assignmentId: fields.assignmentId } })) ??
+          (await tx.submission.create({ data: { organizationId: user.organizationId, assignmentId: fields.assignmentId } }));
+        const last = await tx.submissionRevision.findFirst({ where: { submissionId: submission.id }, orderBy: { revisionNumber: "desc" } });
+        const previous = last?.data && typeof last.data === "object" && !Array.isArray(last.data) ? (last.data as Record<string, unknown>) : {};
+        const entry = { documentId, filename };
+        let nextValue: unknown = entry;
+        if (draftTarget.fieldType === "files") {
+          const current = previous[fields.fieldId];
+          const list = Array.isArray(current) ? current : current ? [current] : [];
+          nextValue = [...list.filter((item) => !(item && typeof item === "object" && (item as { documentId?: unknown }).documentId === documentId)), entry];
+        }
+        const revision = await tx.submissionRevision.create({
+          data: {
+            organizationId: user.organizationId,
+            submissionId: submission.id,
+            formVersionId: draftTarget.formVersionId,
+            revisionNumber: (last?.revisionNumber ?? 0) + 1,
+            data: { ...previous, [fields.fieldId]: nextValue } as object,
+            createdById: user.id,
+          },
+        });
+        await tx.submission.update({ where: { id: submission.id }, data: { currentRevisionId: revision.id } });
+      }
       const idempotencyKey = `scan:${versionId}`;
       await this.outbox.enqueue(tx, {
         organizationId: user.organizationId,
@@ -155,7 +186,7 @@ export class DocumentsService {
         newValue: { filename, size: file.size },
       });
       return document;
-    });
+    }, { timeout: 120_000, maxWait: 10_000 });
     if (env().JOBS_MODE === "inline") await this.processor.flush(5);
     const fresh = await this.tenant.transaction(user.organizationId, (tx) =>
       tx.document.findFirst({ where: { id: saved.id }, include: { versions: true } }),
@@ -288,6 +319,9 @@ export class DocumentsService {
     await this.tenant.transaction(user.organizationId, async (tx) => {
       const document = await tx.document.findFirst({ where: { id, organizationId: user.organizationId, ...(user.vendorId ? { vendorId: user.vendorId } : {}) } });
       if (!document) throw new NotFoundException();
+      if (user.vendorId && document.submissionRevisionId) {
+        throw new ConflictException("This file was submitted with a form and is kept on record. It cannot be removed.");
+      }
       await tx.document.update({ where: { id }, data: { status: "ARCHIVED", archivedAt: new Date() } });
       await this.audit.record(tx, {
         organizationId: user.organizationId,

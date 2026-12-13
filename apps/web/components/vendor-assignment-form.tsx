@@ -41,6 +41,36 @@ function serializeValues(values: Record<string, unknown>) {
   return JSON.stringify(values);
 }
 
+const backupKey = (assignmentId: string) => `vmp-draft:${assignmentId}`;
+
+/** Browser-side safety copy of answers that are not yet on the server. */
+function writeBackup(assignmentId: string, values: Record<string, unknown>) {
+  try {
+    window.sessionStorage.setItem(backupKey(assignmentId), serializeValues(values));
+  } catch {
+    // Storage may be full or blocked; the server autosave still applies.
+  }
+}
+
+function readBackup(assignmentId: string): Record<string, unknown> | null {
+  try {
+    const raw = window.sessionStorage.getItem(backupKey(assignmentId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearBackup(assignmentId: string) {
+  try {
+    window.sessionStorage.removeItem(backupKey(assignmentId));
+  } catch {
+    // Ignore.
+  }
+}
+
 function isUploadFieldType(type: FormField["type"]) {
   return type === "file" || type === "files" || type === "reupload" || type === "image";
 }
@@ -69,18 +99,25 @@ export function VendorAssignmentForm({
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const canDraftRef = useRef(assignment.status !== "CORRECTION_REQUESTED");
   const statusRef = useRef(assignment.status);
+  const restoredRef = useRef(false);
 
   const editable = assignment.status === "INVITED" || assignment.status === "IN_PROGRESS" || assignment.status === "CORRECTION_REQUESTED";
   // A form sent back for correction is not saved as a draft: the vendor fixes the marked fields and sends again.
   const canDraft = assignment.status === "INVITED" || assignment.status === "IN_PROGRESS";
 
   useEffect(() => {
-    const next = assignment.values ?? {};
+    const server = assignment.values ?? {};
+    // A backup only exists when the last edits never reached the server (closed tab, lost connection).
+    const backup = canDraft ? readBackup(assignment.id) : null;
+    const restore = backup && serializeValues(backup) !== serializeValues(server);
+    const next = restore ? { ...server, ...backup } : server;
     setValues(next);
     valuesRef.current = next;
     lockVersionRef.current = assignment.lockVersion;
-    lastSavedRef.current = serializeValues(next);
+    lastSavedRef.current = serializeValues(server);
+    restoredRef.current = Boolean(restore);
     setAutosaveState("idle");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [assignment.id]);
 
   useEffect(() => {
@@ -125,9 +162,12 @@ export function VendorAssignmentForm({
       const result = await api<{ data: VendorAssignment }>(`/assignments/${assignment.id}/draft`, {
         method: "PUT",
         body: JSON.stringify({ lockVersion: lockVersionRef.current, values: snapshot }),
+        // Lets the request finish even if the vendor closes the tab right now (limit is 64 KB).
+        keepalive: serialized.length < 50_000,
       });
       lockVersionRef.current = result.data.lockVersion;
       lastSavedRef.current = serialized;
+      if (serializeValues(valuesRef.current) === serialized) clearBackup(assignment.id);
       cacheAssignment(result);
       setAutosaveState("saved");
       if (options?.manual) setMessage("Saved. The status is now in progress.");
@@ -177,6 +217,13 @@ export function VendorAssignmentForm({
     if (timerRef.current) clearTimeout(timerRef.current);
   }, []);
 
+  // Push restored (previously unsaved) answers to the server straight away.
+  useEffect(() => {
+    if (!restoredRef.current) return;
+    restoredRef.current = false;
+    scheduleAutosave(true);
+  }, [assignment.id, scheduleAutosave]);
+
   // Flush a pending draft when the tab is hidden or closed so refresh/return keeps answers.
   useEffect(() => {
     const flush = () => {
@@ -215,6 +262,7 @@ export function VendorAssignmentForm({
     setValues((current) => {
       const next = { ...current, [fieldId]: value };
       valuesRef.current = next;
+      if (canDraftRef.current) writeBackup(assignment.id, next);
       return next;
     });
     const field = assignment.form.schema.fields.find((item) => item.id === fieldId);
@@ -260,6 +308,7 @@ export function VendorAssignmentForm({
       }
       lockVersionRef.current = result.data.lockVersion;
       lastSavedRef.current = serializeValues(valuesRef.current);
+      clearBackup(assignment.id);
       cacheAssignment(result);
       setMessage("Sent. The organizer will look at it.");
       onSubmitted?.();

@@ -1319,6 +1319,36 @@ export class WorkflowService {
         },
       });
     }
+    // Extra fixed recipients get the same admin-style copy (skip anyone already notified).
+    const alreadyNotified = new Set([
+      input.vendorEmail.toLowerCase(),
+      ...reviewers.map((reviewer) => reviewer.email.toLowerCase()),
+    ]);
+    const extras = env()
+      .SUBMISSION_NOTIFY_EMAILS.split(",")
+      .map((address) => address.trim().toLowerCase())
+      .filter((address) => address && !alreadyNotified.has(address));
+    for (const address of [...new Set(extras)]) {
+      const key = `${input.idempotencyKey}:extra:${address}`;
+      await this.outbox.enqueue(tx, {
+        organizationId,
+        type: "email.submission",
+        idempotencyKey: key,
+        payload: {
+          to: address,
+          template: "submission-ack",
+          subject: adminCopy.subject,
+          title: adminCopy.title,
+          text: adminCopy.body,
+          actionLabel: adminCopy.actionLabel,
+          vars: input.vars,
+          link: input.link,
+          actionUrl: `${env().WEB_ORIGIN.replace(/\/$/, "")}${input.link}`,
+          audience: "admin",
+          idempotencyKey: key,
+        },
+      });
+    }
   }
 
   private async assertDocuments(
