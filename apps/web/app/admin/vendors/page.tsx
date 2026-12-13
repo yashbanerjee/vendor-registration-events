@@ -4,7 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check } from "lucide-react";
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, api, download } from "@/lib/api";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, FilterBar, LoadingState, Modal, ModalActions, Notice, PageHeader, Spinner, StatusBadge, inputClass } from "@/components/ui";
@@ -170,6 +171,60 @@ function VendorActions({
           </div>
         ) : null}
       </span>
+    </span>
+  );
+}
+
+/** Export drop-down: basic contractor details (CSV now) or form answers (choose fields first). */
+function ExportMenu({ onBasicDetails }: { onBasicDetails: () => void }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: MouseEvent | KeyboardEvent) => {
+      if (event instanceof KeyboardEvent) {
+        if (event.key === "Escape") setOpen(false);
+        return;
+      }
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [open]);
+
+  return (
+    <span ref={wrapRef} className="relative inline-flex">
+      <Button className="w-full" aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen((current) => !current)}>
+        Export ▾
+      </Button>
+      {open ? (
+        <div role="menu" className="absolute right-0 top-full z-50 mt-1 w-64 rounded-md border border-border bg-surface p-1 shadow-panel">
+          <button
+            type="button"
+            role="menuitem"
+            className="block w-full rounded px-2 py-2 text-left text-sm hover:bg-secondary"
+            onClick={() => { setOpen(false); onBasicDetails(); }}
+          >
+            <span className="block font-medium">Basic details</span>
+            <span className="block text-xs text-muted">Name, company, email, mobile (CSV)</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="block w-full rounded px-2 py-2 text-left text-sm hover:bg-secondary"
+            onClick={() => { setOpen(false); router.push("/admin/exports"); }}
+          >
+            <span className="block font-medium">Form answers</span>
+            <span className="block text-xs text-muted">Choose a form and its fields</span>
+          </button>
+        </div>
+      ) : null}
     </span>
   );
 }
@@ -559,9 +614,7 @@ export default function VendorsPage() {
               {upload.isPending ? <Spinner size="sm" /> : null}
               {upload.isPending ? "Uploading…" : "Bulk upload"}
             </Button>
-            <Button onClick={() => void download("/reports/contractors", "contractors.csv").catch(() => setError("Could not export the contractors."))}>
-              Export
-            </Button>
+            <ExportMenu onBasicDetails={() => void download("/reports/contractors", "contractors.csv").catch(() => setError("Could not export the contractors."))} />
             <Button onClick={() => { setError(""); setCreatedLink(""); setLinkExhibitionId(""); setLinkFormVersionId(""); setLinkOpen(true); }}>
               Registration link
             </Button>
