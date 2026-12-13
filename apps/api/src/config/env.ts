@@ -38,6 +38,8 @@ const schema = z.object({
   SMTP_PASS: z.string().optional().default(""),
   SMTP_FROM: z.string().default("iktva <noreply@harbor.example>"),
   SMTP_MIN_INTERVAL_MS: z.coerce.number().int().min(0).max(60_000).default(6_200),
+  /** Deadline given to every new form assignment that does not set its own (ISO date-time with offset). */
+  DEFAULT_FORM_DEADLINE: z.string().datetime({ offset: true }).default("2026-12-15T23:59:59+05:30"),
   /** Extra inboxes that receive the admin copy of every form submission (comma-separated). */
   SUBMISSION_NOTIFY_EMAILS: z.string().optional().default("saadbhati1002@gmail.com"),
   SMTP_FALLBACK_HOST: z.string().optional().default(""),

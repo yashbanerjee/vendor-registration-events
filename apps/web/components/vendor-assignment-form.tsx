@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { DeadlineCountdown } from "@/components/deadline-countdown";
 import { ClipboardList, Store } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FormValidationError, validateSubmission, type FormField, type FormSchemaDefinition } from "@vmp/shared";
@@ -390,6 +391,7 @@ export function VendorAssignmentForm({
         </div>
       )}
       <div className="mt-4 grid min-w-0 grid-cols-1 gap-3 empty:hidden">
+        {editable && assignment.deadline ? <DeadlineCountdown deadline={assignment.deadline} /> : null}
         <ErrorNote message={error} />
         <Notice message={message} />
         {assignment.status === "SUBMITTED_PENDING_REVIEW" || assignment.status === "RESUBMITTED_PENDING_REVIEW" ? (

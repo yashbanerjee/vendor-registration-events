@@ -7,6 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { api } from "@/lib/api";
 import { vendorErrorMessage } from "@/lib/errors";
+import { DeadlineCountdown } from "@/components/deadline-countdown";
 import type { VendorAssignment } from "@/components/vendor-assignment-form";
 import { Button, EmptyState, ErrorNote, LoadingState, Notice, StatusBadge } from "@/components/ui";
 import { formatBrandName, formatDate } from "@/lib/utils";
@@ -107,6 +108,7 @@ function FormCard({ assignment }: { assignment: VendorAssignment }) {
         </div>
         <StatusBadge status={assignment.status} />
       </div>
+      {canContinue && assignment.deadline ? <DeadlineCountdown className="mt-5" deadline={assignment.deadline} /> : null}
       <dl className="mt-5 grid grid-cols-2 items-start gap-x-4 gap-y-4 border-t border-[var(--border)] pt-5 sm:gap-x-6 lg:grid-cols-3">
         <div className="col-span-2 min-w-0 lg:col-span-3">
           <dt className="eyebrow">ID</dt>

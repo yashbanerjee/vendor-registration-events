@@ -435,6 +435,7 @@ export class AuthService {
           exhibitionId: link.exhibitionId,
           formVersionId: link.formVersionId,
           createdById: user.id,
+          deadline: new Date(env().DEFAULT_FORM_DEADLINE),
           status: "IN_PROGRESS",
           // Welcome email is queued below — treat as already notified so admin Mail shows Sent.
           invitationSentAt: new Date(),

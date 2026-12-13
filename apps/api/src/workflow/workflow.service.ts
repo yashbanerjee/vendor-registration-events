@@ -231,7 +231,7 @@ export class WorkflowService {
         vendorId: vendor.id,
         exhibitionId: exhibition.id,
         formVersionId: version.id,
-        deadline: input.deadline ? new Date(input.deadline) : null,
+        deadline: new Date(input.deadline ?? env().DEFAULT_FORM_DEADLINE),
         createdById: user.id,
         status: "INVITED",
       },
