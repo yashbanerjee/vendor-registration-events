@@ -267,6 +267,8 @@ model Vendor {
   category         String       @default("")
   status           VendorStatus @default(INVITED)
   source           VendorSource @default(MANUAL)
+  /// Demo/test contractors are hidden from every admin list, count, export and email.
+  hidden           Boolean      @default(false)
   archivedAt       DateTime?    @map("archived_at") @db.Timestamptz(6)
   createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)

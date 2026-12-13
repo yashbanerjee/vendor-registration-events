@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { AuthContext } from "../common/auth";
 import { decryptString, safeEqualText } from "../common/crypto";
 import { env } from "../config/env";
+import { hiddenAuditFilter } from "../common/hidden-vendors";
 import { AuditService } from "../audit/audit.service";
 import { listEmailTemplates } from "../jobs/email-catalog";
 import { EMAIL_LOGO_PATH, publicAssetUrl, renderEmail } from "../jobs/email-templates";
@@ -39,11 +40,12 @@ export class PlatformService {
       const organizationId = user.organizationId;
       const now = new Date();
       const [vendors, grouped, overdue, failedEmails, pendingDocuments, recent, deadlines, activity] = await Promise.all([
-        tx.vendor.count({ where: { organizationId, archivedAt: null } }),
-        tx.formAssignment.groupBy({ by: ["status"], where: { organizationId }, _count: { _all: true } }),
+        tx.vendor.count({ where: { organizationId, archivedAt: null, hidden: false } }),
+        tx.formAssignment.groupBy({ by: ["status"], where: { organizationId, vendor: { hidden: false } }, _count: { _all: true } }),
         tx.formAssignment.count({
           where: {
             organizationId,
+            vendor: { hidden: false },
             deadline: { lt: now },
             status: { in: ["INVITED", "IN_PROGRESS", "CORRECTION_REQUESTED"] },
           },
@@ -58,7 +60,7 @@ export class PlatformService {
             status: {
               in: ["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW", "CORRECTION_REQUESTED", "APPROVED", "REJECTED"],
             },
-            vendor: { archivedAt: null },
+            vendor: { archivedAt: null, hidden: false },
           },
           include: { vendor: true, formVersion: { include: { template: true } } },
           orderBy: { submittedAt: "desc" },
@@ -69,14 +71,14 @@ export class PlatformService {
           where: {
             organizationId,
             status: { in: ["INVITED", "IN_PROGRESS"] },
-            vendor: { archivedAt: null, status: { in: ["ACTIVE", "INVITED"] } },
+            vendor: { archivedAt: null, hidden: false, status: { in: ["ACTIVE", "INVITED"] } },
             exhibition: { status: { not: "ARCHIVED" } },
           },
           include: { vendor: true, exhibition: true, formVersion: { include: { template: true } } },
           orderBy: [{ deadline: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }],
           take: 50,
         }),
-        tx.auditLog.findMany({ where: { organizationId }, orderBy: { createdAt: "desc" }, take: 12 }),
+        tx.auditLog.findMany({ where: { organizationId, ...(await hiddenAuditFilter(tx, organizationId)) }, orderBy: { createdAt: "desc" }, take: 12 }),
       ]);
       const actorIds = [...new Set(activity.flatMap((row) => (row.actorId ? [row.actorId] : [])))];
       const actors = actorIds.length
@@ -135,7 +137,7 @@ export class PlatformService {
         tx.vendor.findMany({
           where: {
             organizationId: user.organizationId,
-            ...(user.vendorId ? { id: user.vendorId } : {}),
+            ...(user.vendorId ? { id: user.vendorId } : { hidden: false }),
             OR: [
               { companyName: { contains: query, mode: "insensitive" } },
               { email: { contains: query, mode: "insensitive" } },
@@ -183,9 +185,9 @@ export class PlatformService {
   }
 
   async audits(user: AuthContext, cursor?: string) {
-    const rows = await this.tenant.transaction(user.organizationId, (tx) =>
+    const rows = await this.tenant.transaction(user.organizationId, async (tx) =>
       tx.auditLog.findMany({
-        where: { organizationId: user.organizationId },
+        where: { organizationId: user.organizationId, ...(await hiddenAuditFilter(tx, user.organizationId)) },
         orderBy: { createdAt: "desc" },
         take: 50,
         ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
@@ -197,7 +199,7 @@ export class PlatformService {
   async report(user: AuthContext, kind: "vendors" | "submissions" | "corrections" | "emails" | "documents") {
     const csv = await this.tenant.transaction(user.organizationId, async (tx) => {
       if (kind === "vendors") {
-        const rows = await tx.vendor.findMany({ where: { organizationId: user.organizationId }, orderBy: { companyName: "asc" }, take: 5000 });
+        const rows = await tx.vendor.findMany({ where: { organizationId: user.organizationId, hidden: false }, orderBy: { companyName: "asc" }, take: 5000 });
         return toCsv(rows.map((row) => ({ ...row, additionalEmails: row.additionalEmails.join(";") })), [
           "reference",
           "companyName",
@@ -210,7 +212,7 @@ export class PlatformService {
       }
       if (kind === "submissions") {
         const rows = await tx.formAssignment.findMany({
-          where: { organizationId: user.organizationId },
+          where: { organizationId: user.organizationId, vendor: { hidden: false } },
           include: { vendor: true, exhibition: true, formVersion: { include: { template: true } } },
           take: 5000,
         });
@@ -230,7 +232,7 @@ export class PlatformService {
       }
       if (kind === "corrections") {
         const rows = await tx.correctionRequest.findMany({
-          where: { organizationId: user.organizationId },
+          where: { organizationId: user.organizationId, submission: { assignment: { vendor: { hidden: false } } } },
           include: { fields: true, submission: { include: { assignment: { include: { vendor: true } } } } },
           take: 5000,
         });
@@ -263,7 +265,7 @@ export class PlatformService {
         );
       }
       const rows = await tx.document.findMany({
-        where: { organizationId: user.organizationId, deletedAt: null },
+        where: { organizationId: user.organizationId, deletedAt: null, vendor: { hidden: false } },
         include: { vendor: true, versions: { orderBy: { versionNumber: "desc" }, take: 1 } },
         take: 5000,
       });
@@ -343,6 +345,7 @@ export class PlatformService {
       const assignments = await tx.formAssignment.findMany({
         where: {
           organizationId: user.organizationId,
+          vendor: { hidden: false },
           formVersion: { templateId: template.id },
         },
         include: {

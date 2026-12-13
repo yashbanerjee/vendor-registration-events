@@ -157,7 +157,7 @@ export class CatalogService {
       tx.vendor.findMany({
         where: {
           organizationId: user.organizationId,
-          ...(user.vendorId ? { id: user.vendorId } : {}),
+          ...(user.vendorId ? { id: user.vendorId } : { hidden: false }),
           ...(query.status === "ARCHIVED" ? { status: "ARCHIVED" as const } : query.status ? { status: query.status as "ACTIVE", archivedAt: null } : { archivedAt: null }),
           ...(source ? { source } : {}),
           ...(categoryId ? { categories: { some: { categoryId } } } : {}),
@@ -429,7 +429,7 @@ export class CatalogService {
       tx.vendorCategory.findMany({
         where: { organizationId: user.organizationId },
         orderBy: { name: "asc" },
-        include: { _count: { select: { vendors: true } } },
+        include: { _count: { select: { vendors: { where: { vendor: { hidden: false } } } } } },
       }),
     );
     return { data: rows };
@@ -532,7 +532,14 @@ export class CatalogService {
       tx.exhibition.findMany({
         where: { organizationId: user.organizationId, status: { not: "ARCHIVED" } },
         orderBy: { startsAt: "desc" },
-        include: { _count: { select: { vendors: true, assignments: true } } },
+        include: {
+          _count: {
+            select: {
+              vendors: { where: { vendor: { hidden: false } } },
+              assignments: { where: { vendor: { hidden: false } } },
+            },
+          },
+        },
       }),
     );
     return { data: rows };
@@ -545,11 +552,11 @@ export class CatalogService {
       if (!exhibition) return null;
       const [links, assignments] = await Promise.all([
         tx.vendorExhibition.findMany({
-          where: { organizationId: user.organizationId, exhibitionId: id, vendor: { archivedAt: null } },
+          where: { organizationId: user.organizationId, exhibitionId: id, vendor: { archivedAt: null, hidden: false } },
           select: { vendor: { select: vendorPreview } },
         }),
         tx.formAssignment.findMany({
-          where: { organizationId: user.organizationId, exhibitionId: id, vendor: { archivedAt: null }, status: { not: "REVOKED" } },
+          where: { organizationId: user.organizationId, exhibitionId: id, vendor: { archivedAt: null, hidden: false }, status: { not: "REVOKED" } },
           orderBy: { updatedAt: "desc" },
           select: {
             id: true,

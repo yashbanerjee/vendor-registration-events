@@ -93,7 +93,7 @@ export class WorkflowService {
       const found = await tx.formAssignment.findMany({
         where: {
           organizationId: user.organizationId,
-          ...(user.vendorId ? { vendorId: user.vendorId, vendor: { archivedAt: null } } : {}),
+          ...(user.vendorId ? { vendorId: user.vendorId, vendor: { archivedAt: null } } : { vendor: { hidden: false } }),
           ...(query.status ? { status: query.status as AssignmentStatus } : user.vendorId ? { status: { not: "REVOKED" } } : {}),
           ...(filters.length ? { AND: filters } : {}),
         },
@@ -664,7 +664,8 @@ export class WorkflowService {
         },
       });
       if (updated.count !== 1) throw new ConflictException("This record was updated by someone else. Reload and try again.");
-      await this.notifyReviewers(tx, user.organizationId, {
+      // Demo contractors never trigger mail to admins or the extra recipients.
+      if (!assignment.vendor.hidden) await this.notifyReviewers(tx, user.organizationId, {
         idempotencyKey: `submission:${revision.id}`,
         link: `/admin/reviews/${assignment.id}`,
         assignmentId: assignment.id,
@@ -921,7 +922,7 @@ export class WorkflowService {
     const submitted = new Set<string>(["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW", "APPROVED", "REJECTED", "CORRECTION_REQUESTED"]);
     const [assignments, vendors] = await this.tenant.transaction(user.organizationId, async (tx) => {
       const assignmentRows = await tx.formAssignment.findMany({
-        where: { organizationId: user.organizationId, vendor: { archivedAt: null } },
+        where: { organizationId: user.organizationId, vendor: { archivedAt: null, hidden: false } },
         select: {
           id: true,
           status: true,
@@ -935,7 +936,7 @@ export class WorkflowService {
         take: 2000,
       });
       const vendorRows = await tx.vendor.findMany({
-        where: { organizationId: user.organizationId, archivedAt: null, assignments: { none: {} } },
+        where: { organizationId: user.organizationId, archivedAt: null, hidden: false, assignments: { none: {} } },
         select: { id: true, reference: true, companyName: true, contactName: true, email: true },
         orderBy: { companyName: "asc" },
         take: 2000,
@@ -985,7 +986,7 @@ export class WorkflowService {
         where: {
           organizationId: user.organizationId,
           status: { in: ["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW"] },
-          vendor: { archivedAt: null },
+          vendor: { archivedAt: null, hidden: false },
         },
         include: assignmentInclude,
         orderBy: { updatedAt: "asc" },

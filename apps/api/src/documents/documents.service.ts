@@ -205,6 +205,7 @@ export class DocumentsService {
           organizationId: user.organizationId,
           deletedAt: null,
           ...(vendorId ? { vendorId } : {}),
+          ...(user.vendorId ? {} : { vendor: { hidden: false } }),
           ...(query.exhibitionId ? { exhibitionId: query.exhibitionId } : {}),
           ...(query.status ? { status: query.status as "AVAILABLE" } : {}),
           ...(query.q ? { versions: { some: { filename: { contains: query.q, mode: "insensitive" } } } } : {}),
