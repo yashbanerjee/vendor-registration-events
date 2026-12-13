@@ -2,6 +2,21 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { absoluteUrl, publicActionUrl, renderEmail } from "./email-templates";
 
+test("submission received mail to a contractor carries the WhatsApp support number", () => {
+  const rendered = renderEmail({
+    template: "submission-ack",
+    audience: "vendor",
+    organizationName: "iktva",
+    title: "We received your submission",
+    body: "Thank you.",
+  });
+  assert.match(rendered.html, /00966565142018/);
+  assert.match(rendered.html, /https:\/\/wa\.me\/966565142018/);
+  assert.match(rendered.text, /WhatsApp us directly at this number 00966565142018/);
+  const admin = renderEmail({ template: "submission-ack", audience: "admin", organizationName: "iktva", title: "Submission", body: "New." });
+  assert.doesNotMatch(admin.html, /00966565142018/);
+});
+
 test("email templates escape content and keep the action link", () => {
   const logoUrl = "https://example.com/logo-iktva-forum.png";
   const rendered = renderEmail({

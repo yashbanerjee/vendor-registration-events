@@ -677,9 +677,12 @@ export class WorkflowService {
           exhibitionName: assignment.exhibition.name,
           subjectLine: correcting ? `Resubmission from ${assignment.vendor.companyName}` : `Submission from ${assignment.vendor.companyName}`,
           bodyText: `${assignment.vendor.companyName} ${correcting ? "resubmitted" : "submitted"} ${assignment.formVersion.template.name} for ${assignment.exhibition.name}.`,
+          vendorSubjectLine: correcting
+            ? `We received your corrections – ${assignment.exhibition.name}`
+            : `We received your submission – ${assignment.exhibition.name}`,
           vendorBodyText: correcting
-            ? `Your corrections for ${assignment.formVersion.template.name} were received and are waiting for review.`
-            : `We received your submission for ${assignment.formVersion.template.name}. It is waiting for review.`,
+            ? `Dear ${assignment.vendor.companyName},\n\nThank you. Your corrections for ${assignment.formVersion.template.name} were received and are waiting for review.\n\nOur team will review them and contact you if anything else is needed. You can follow the status at any time in your contractor portal.`
+            : `Dear ${assignment.vendor.companyName},\n\nThank you. We received your submission for ${assignment.formVersion.template.name} (${assignment.exhibition.name}). It is now waiting for review.\n\nOur team will check your documents and contact you if anything needs to be corrected. You can follow the status at any time in your contractor portal.`,
         },
       });
       await this.audit.record(tx, {
@@ -1262,7 +1265,7 @@ export class WorkflowService {
     const overrides = parseStored(organization?.settings).emailTemplates;
     const vendorVars = {
       ...input.vars,
-      subjectLine: input.vars.subjectLine,
+      subjectLine: input.vars.vendorSubjectLine ?? input.vars.subjectLine,
       bodyText: input.vars.vendorBodyText ?? input.vars.bodyText,
     };
     const vendorCopy = composeEmailTemplate("submission-ack", vendorVars, overrides);
