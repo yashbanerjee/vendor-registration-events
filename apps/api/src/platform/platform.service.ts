@@ -453,6 +453,131 @@ export class PlatformService {
   }
 
   /**
+   * One big table for the "Contractor data" page: every contractor, then every field of one form.
+   * Answers the contractor has given are filled in; everything else stays empty.
+   */
+  async contractorTable(user: AuthContext, requestedFormId?: string) {
+    const requested = z.string().uuid().safeParse(requestedFormId).success ? requestedFormId : undefined;
+    return this.tenant.transaction(user.organizationId, async (tx) => {
+      const templates = await tx.formTemplate.findMany({
+        where: { organizationId: user.organizationId, archivedAt: null, versions: { some: {} } },
+        select: { id: true, name: true },
+        orderBy: { name: "asc" },
+      });
+      const forms = templates.map((template) => ({ id: template.id, name: template.name }));
+      const vendorRows = await tx.vendor.findMany({
+        where: { organizationId: user.organizationId, archivedAt: null, hidden: false },
+        orderBy: { companyName: "asc" },
+        take: 5000,
+        select: { id: true, reference: true, companyName: true, contactName: true, email: true, phone: true, standNumber: true, sponsorCompanyName: true, status: true },
+      });
+      if (!templates.length) return { data: { forms, formId: "", formName: "", columns: [], rows: [] as never[] } };
+
+      let formId = requested && templates.some((template) => template.id === requested) ? requested : "";
+      if (!formId) {
+        // Default to the form most contractors were given.
+        const grouped = await tx.formAssignment.groupBy({ by: ["formVersionId"], where: { organizationId: user.organizationId, status: { not: "REVOKED" } }, _count: { _all: true } });
+        const versions = grouped.length
+          ? await tx.formVersion.findMany({ where: { id: { in: grouped.map((item) => item.formVersionId) } }, select: { id: true, templateId: true } })
+          : [];
+        const templateOf = new Map(versions.map((version) => [version.id, version.templateId]));
+        const totals = new Map<string, number>();
+        for (const item of grouped) {
+          const templateId = templateOf.get(item.formVersionId);
+          if (templateId) totals.set(templateId, (totals.get(templateId) ?? 0) + item._count._all);
+        }
+        formId = [...totals.entries()].sort((left, right) => right[1] - left[1])[0]?.[0] ?? templates[0]!.id;
+      }
+
+      const template = await tx.formTemplate.findFirst({
+        where: { id: formId, organizationId: user.organizationId },
+        include: { versions: { orderBy: [{ publishedAt: "desc" }, { versionNumber: "desc" }], take: 20 } },
+      });
+      const version = template?.versions.find((item) => item.publishedAt) ?? template?.versions[0];
+      const parsed = version ? formSchemaDefinition.safeParse(version.schema) : null;
+      if (!template || !parsed?.success) throw new ConflictException("This form could not be read.");
+      // Stand number and sponsor are shown as the first columns, so they are not repeated as form columns.
+      const fields = exportableFields(parsed.data).filter((field) => field.key !== "stand_number" && field.key !== "sponsor_exhibitor_company_name");
+      const titles = columnTitles(fields);
+
+      const assignments = await tx.formAssignment.findMany({
+        where: {
+          organizationId: user.organizationId,
+          vendor: { archivedAt: null, hidden: false },
+          status: { not: "REVOKED" },
+          formVersion: { templateId: template.id },
+        },
+        orderBy: { createdAt: "desc" },
+        select: {
+          vendorId: true,
+          status: true,
+          formVersion: { select: { schema: true } },
+          submission: { select: { revisions: { orderBy: { revisionNumber: "desc" }, take: 1, select: { data: true } } } },
+        },
+        take: 10_000,
+      });
+      const latest = new Map<string, (typeof assignments)[number]>();
+      for (const assignment of assignments) if (!latest.has(assignment.vendorId)) latest.set(assignment.vendorId, assignment);
+
+      const documentIds = new Set<string>();
+      for (const assignment of latest.values()) for (const ref of fileRefs(assignment.submission?.revisions[0]?.data)) documentIds.add(ref.documentId);
+      const names = new Map<string, string>();
+      if (documentIds.size) {
+        const documents = await tx.document.findMany({
+          where: { organizationId: user.organizationId, id: { in: [...documentIds] }, deletedAt: null },
+          select: { id: true, versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true } } },
+        });
+        for (const document of documents) if (document.versions[0]) names.set(document.id, document.versions[0].filename);
+      }
+
+      const rows = vendorRows.map((vendor) => {
+        const assignment = latest.get(vendor.id);
+        const raw = assignment?.submission?.revisions[0]?.data;
+        const values = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+        const own = assignment ? formSchemaDefinition.safeParse(assignment.formVersion.schema) : null;
+        const idByKey = new Map(own?.success ? own.data.fields.map((field) => [field.key, field.id]) : []);
+        const valueOf = (field: { id: string; key: string }) => {
+          const ownId = idByKey.get(field.key);
+          return field.id in values ? values[field.id] : ownId && ownId in values ? values[ownId] : values[field.key];
+        };
+        const answers: Record<string, string> = {};
+        for (const field of fields) {
+          const text = cellText(valueOf(field), names);
+          if (text) answers[field.id] = text;
+        }
+        // The saved profile wins; an answer typed into the form fills a gap for older accounts.
+        const typed = (key: string) => {
+          const field = parsed.data.fields.find((candidate) => candidate.key === key);
+          return field ? cellText(valueOf(field), names) : "";
+        };
+        return {
+          vendorId: vendor.id,
+          reference: vendor.reference,
+          status: vendor.status,
+          formStatus: assignment?.status ?? "",
+          sponsor: vendor.sponsorCompanyName || typed("sponsor_exhibitor_company_name"),
+          standNumber: vendor.standNumber || typed("stand_number"),
+          contractorName: vendor.contactName,
+          companyName: vendor.companyName,
+          email: vendor.email,
+          phone: vendor.phone,
+          answers,
+        };
+      });
+
+      return {
+        data: {
+          forms,
+          formId: template.id,
+          formName: template.name,
+          columns: fields.map((field, index) => ({ id: field.id, key: field.key, title: titles[index]!, type: field.type })),
+          rows,
+        },
+      };
+    });
+  }
+
+  /**
    * Everything waiting on the "Check answers" screen as one zip:
    *  - answers.xlsx: one sheet per form, field names in the first row, one row per vendor below it
    *    (file fields show the uploaded file name; unanswered fields stay empty)

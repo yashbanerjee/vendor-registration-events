@@ -65,6 +65,13 @@ export class PlatformController {
     response.send(csv);
   }
 
+  /** All contractors with the fields of one form, for the Contractor data page. */
+  @Get("reports/contractor-table")
+  @RequirePermissions(PERMISSIONS.submissionsRead)
+  contractorTable(@Req() request: AuthedRequest, @Query("formTemplateId") formTemplateId = "") {
+    return this.platform.contractorTable(request.user!, formTemplateId);
+  }
+
   /** Zip of everything on the Check answers screen: answers.xlsx plus all uploaded files. */
   @Get("reports/review-queue.zip")
   @RequirePermissions(PERMISSIONS.reportsExport)
