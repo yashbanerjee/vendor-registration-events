@@ -203,11 +203,18 @@ export class PlatformService {
           where: { organizationId: user.organizationId, archivedAt: null, hidden: false },
           orderBy: { companyName: "asc" },
           take: 10_000,
-          select: { contactName: true, companyName: true, email: true, phone: true },
+          select: { contactName: true, companyName: true, email: true, phone: true, standNumber: true, sponsorCompanyName: true },
         });
         return toCsv(
-          rows.map((row) => ({ Name: row.contactName, "Company name": row.companyName, Email: row.email, Mobile: row.phone })),
-          ["Name", "Company name", "Email", "Mobile"],
+          rows.map((row) => ({
+            Name: row.contactName,
+            "Company name": row.companyName,
+            Email: row.email,
+            Mobile: row.phone,
+            "Stand number": row.standNumber,
+            "Sponsor / Exhibitor company name": row.sponsorCompanyName,
+          })),
+          ["Name", "Company name", "Email", "Mobile", "Stand number", "Sponsor / Exhibitor company name"],
         );
       }
       if (kind === "vendors") {
@@ -218,6 +225,8 @@ export class PlatformService {
           "contactName",
           "email",
           "phone",
+          "standNumber",
+          "sponsorCompanyName",
           "status",
           "country",
         ]);

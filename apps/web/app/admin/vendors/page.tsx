@@ -35,6 +35,8 @@ type Vendor = {
   companyName: string;
   contactName: string;
   email: string;
+  standNumber?: string;
+  sponsorCompanyName?: string;
   status: string;
   source: "MANUAL" | "SELF_REGISTERED";
   assignments: Assignment[];
@@ -552,6 +554,24 @@ export default function VendorsPage() {
       },
     }),
     helper.accessor("email", { header: "Email", cell: (info) => <span className="block truncate sm:max-w-[220px]" title={info.getValue()}>{info.getValue()}</span> }),
+    helper.display({
+      id: "stand",
+      header: "Stand",
+      cell: (info) => {
+        const value = info.row.original.standNumber;
+        return value ? <span className="whitespace-nowrap">{value}</span> : <span className="text-xs text-muted">—</span>;
+      },
+    }),
+    helper.display({
+      id: "sponsor",
+      header: "Sponsor / Exhibitor",
+      cell: (info) => {
+        const value = info.row.original.sponsorCompanyName;
+        return value
+          ? <span className="block truncate sm:max-w-[200px]" title={value}>{value}</span>
+          : <span className="text-xs text-muted">—</span>;
+      },
+    }),
     helper.display({ id: "form", header: "Form", cell: (info) => formLabel(info.row.original) }),
     helper.display({
       id: "mail",
