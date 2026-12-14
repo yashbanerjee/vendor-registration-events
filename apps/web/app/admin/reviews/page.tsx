@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
-import { ApiError, api } from "@/lib/api";
+import { ApiError, api, download } from "@/lib/api";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, LoadingState, Modal, PageHeader, StatusBadge, inputClass } from "@/components/ui";
 import { formatBrandName } from "@/lib/utils";
@@ -14,9 +14,25 @@ type Option = { id: string; name?: string; companyName?: string; code?: string; 
 
 export default function ReviewsPage() {
   const client = useQueryClient();
-  const canSend = useCan()("assignments.write");
+  const can = useCan();
+  const canSend = can("assignments.write");
+  const canExport = can("reports.export");
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
+
+  async function exportAnswers() {
+    setExportError("");
+    setExporting(true);
+    try {
+      await download("/reports/review-queue.zip", `check-answers-${new Date().toISOString().slice(0, 10)}.zip`);
+    } catch (caught) {
+      setExportError(caught instanceof ApiError ? caught.message : "Could not export the answers. Please try again.");
+    } finally {
+      setExporting(false);
+    }
+  }
   const [form, setForm] = useState({ vendorId: "", exhibitionId: "", formVersionId: "", deadline: "" });
   const queue = useQuery({ queryKey: ["reviews"], queryFn: () => api<{ data: QueueItem[] }>("/reviews") });
   const reviews = usePagedRows(queue.data?.data ?? []);
@@ -30,7 +46,25 @@ export default function ReviewsPage() {
   });
   return (
     <div>
-      <PageHeader title="Check answers" description="Open a vendor to accept their form, or ask them to fix something." actions={canSend ? <Button variant="primary" onClick={() => setOpen(true)}>Send a form</Button> : undefined} />
+      <PageHeader
+        title="Check answers"
+        description="Open a vendor to accept their form, or ask them to fix something."
+        actions={canSend || canExport ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {canExport ? (
+              <Button
+                onClick={() => void exportAnswers()}
+                disabled={exporting || reviews.total === 0}
+                title="Download a zip with one Excel file of all answers and every uploaded file"
+              >
+                {exporting ? "Preparing zip…" : "Export"}
+              </Button>
+            ) : null}
+            {canSend ? <Button variant="primary" onClick={() => setOpen(true)}>Send a form</Button> : null}
+          </div>
+        ) : undefined}
+      />
+      <ErrorNote message={exportError} className="mb-3" />
       <div className="table-wrap">
         <table className="data">
           <thead><tr><th>Vendor</th><th>Event</th><th>Form</th><th>Status</th></tr></thead>

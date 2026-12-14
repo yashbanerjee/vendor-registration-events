@@ -65,6 +65,17 @@ export class PlatformController {
     response.send(csv);
   }
 
+  /** Zip of everything on the Check answers screen: answers.xlsx plus all uploaded files. */
+  @Get("reports/review-queue.zip")
+  @RequirePermissions(PERMISSIONS.reportsExport)
+  async reviewQueueExport(@Req() request: AuthedRequest, @Res() response: Response) {
+    const { filename, bytes } = await this.platform.reviewQueueExport(request.user!);
+    response.setHeader("Content-Type", "application/zip");
+    response.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    response.setHeader("Content-Length", String(bytes.length));
+    response.send(bytes);
+  }
+
   @Get("reports/:kind")
   @RequirePermissions(PERMISSIONS.reportsExport)
   async report(@Req() request: AuthedRequest, @Param("kind") kind: "contractors" | "vendors" | "submissions" | "corrections" | "emails" | "documents", @Res() response: Response) {

@@ -2,8 +2,12 @@ import { randomUUID } from "node:crypto";
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import { exportableFields, formatAnswerForExport, formatBrandName, formSchemaDefinition, toCsv } from "@vmp/shared";
+import ExcelJS from "exceljs";
+import JSZip from "jszip";
 import nodemailer from "nodemailer";
 import { z } from "zod";
+import { StorageService } from "../storage/storage.service";
+import { cellText, columnTitles, fileRefs, safeSegment, sheetTitle, uniqueName } from "./review-export";
 import type { AuthContext } from "../common/auth";
 import { decryptString, safeEqualText } from "../common/crypto";
 import { env } from "../config/env";
@@ -33,6 +37,7 @@ export class PlatformService {
     @Inject(OutboxProcessor) private readonly processor: OutboxProcessor,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(ErrorReportsService) private readonly errors: ErrorReportsService,
+    @Inject(StorageService) private readonly storage: StorageService,
   ) {}
 
   async dashboard(user: AuthContext) {
@@ -445,6 +450,149 @@ export class PlatformService {
       return toCsv(rows, columns);
     });
     return csv;
+  }
+
+  /**
+   * Everything waiting on the "Check answers" screen as one zip:
+   *  - answers.xlsx: one sheet per form, field names in the first row, one row per vendor below it
+   *    (file fields show the uploaded file name; unanswered fields stay empty)
+   *  - files/<vendor>/<file>: every file the vendors uploaded
+   */
+  async reviewQueueExport(user: AuthContext): Promise<{ filename: string; bytes: Buffer }> {
+    const data = await this.tenant.transaction(user.organizationId, async (tx) => {
+      const assignments = await tx.formAssignment.findMany({
+        where: {
+          organizationId: user.organizationId,
+          status: { in: ["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW"] },
+          vendor: { archivedAt: null, hidden: false },
+        },
+        include: {
+          vendor: { select: { companyName: true, email: true, reference: true } },
+          formVersion: { select: { versionNumber: true, schema: true, template: { select: { id: true, name: true } } } },
+          submission: { select: { revisions: { orderBy: { revisionNumber: "desc" }, take: 1, select: { data: true } } } },
+        },
+        orderBy: [{ formVersion: { template: { name: "asc" } } }, { vendor: { companyName: "asc" } }],
+        take: 500,
+      });
+      const documentIds = new Set<string>();
+      for (const assignment of assignments) {
+        const raw = assignment.submission?.revisions[0]?.data;
+        for (const ref of fileRefs(raw)) documentIds.add(ref.documentId);
+      }
+      const documents = documentIds.size
+        ? await tx.document.findMany({
+            where: { organizationId: user.organizationId, id: { in: [...documentIds] }, deletedAt: null, status: { in: ["AVAILABLE", "REPLACED"] } },
+            select: { id: true, versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true, storageKey: true } } },
+          })
+        : [];
+      await this.audit.record(tx, {
+        organizationId: user.organizationId,
+        actorId: user.id,
+        actorRole: user.roles.join(","),
+        action: "report.review_queue_exported",
+        resourceType: "form_assignment",
+        resourceId: user.organizationId,
+        newValue: { submissionCount: assignments.length, fileCount: documents.length },
+      });
+      return { assignments, documents };
+    });
+
+    // Name every file once, inside a folder per vendor, so the spreadsheet and the zip always agree.
+    const stored = new Map(data.documents.map((document) => [document.id, document.versions[0]]));
+    const zipPath = new Map<string, string>();
+    const cellNames = new Map<string, string>();
+    const usedByVendor = new Map<string, Set<string>>();
+    const vendorFolders = new Map<string, string>();
+    const usedFolders = new Set<string>();
+    for (const assignment of data.assignments) {
+      const folder = uniqueName(safeSegment(assignment.vendor.companyName, assignment.vendor.reference), usedFolders);
+      vendorFolders.set(assignment.id, folder);
+      const used = usedByVendor.get(folder) ?? new Set<string>();
+      usedByVendor.set(folder, used);
+      const raw = assignment.submission?.revisions[0]?.data;
+      for (const ref of fileRefs(raw)) {
+        const file = stored.get(ref.documentId);
+        if (!file || zipPath.has(ref.documentId)) continue;
+        const name = uniqueName(safeSegment(file.filename || ref.filename, "file", 120), used);
+        zipPath.set(ref.documentId, `files/${folder}/${name}`);
+        cellNames.set(ref.documentId, name);
+      }
+    }
+
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = "Contractor portal";
+    workbook.created = new Date();
+    const usedSheets = new Set<string>();
+    const byForm = new Map<string, typeof data.assignments>();
+    for (const assignment of data.assignments) {
+      const group = byForm.get(assignment.formVersion.template.id) ?? [];
+      group.push(assignment);
+      byForm.set(assignment.formVersion.template.id, group);
+    }
+    for (const group of byForm.values()) {
+      const newest = group.reduce((best, item) => (item.formVersion.versionNumber > best.formVersion.versionNumber ? item : best));
+      const parsed = formSchemaDefinition.safeParse(newest.formVersion.schema);
+      const fields = parsed.success ? exportableFields(parsed.data) : [];
+      const titles = columnTitles(fields);
+      const sheet = workbook.addWorksheet(sheetTitle(newest.formVersion.template.name, usedSheets));
+      sheet.addRow(["Vendor", "Email", ...titles]);
+      for (const assignment of group) {
+        const raw = assignment.submission?.revisions[0]?.data;
+        const values = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+        // An older form version may use different field ids, so match on the field key too.
+        const own = formSchemaDefinition.safeParse(assignment.formVersion.schema);
+        const idByKey = new Map(own.success ? own.data.fields.map((field) => [field.key, field.id]) : []);
+        const row = fields.map((field) => {
+          const ownId = idByKey.get(field.key);
+          const value = field.id in values ? values[field.id] : ownId && ownId in values ? values[ownId] : values[field.key];
+          return cellText(value, cellNames);
+        });
+        sheet.addRow([assignment.vendor.companyName, assignment.vendor.email, ...row]);
+      }
+      const header = sheet.getRow(1);
+      header.font = { bold: true };
+      header.alignment = { vertical: "middle", wrapText: true };
+      header.height = 32;
+      header.eachCell((cell) => {
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE8EDF3" } };
+        cell.border = { bottom: { style: "thin", color: { argb: "FF8A97A6" } } };
+      });
+      sheet.columns.forEach((column, index) => {
+        let longest = String(sheet.getRow(1).getCell(index + 1).value ?? "").length;
+        sheet.eachRow((row, rowNumber) => {
+          if (rowNumber > 1) longest = Math.max(longest, String(row.getCell(index + 1).value ?? "").length);
+        });
+        column.width = Math.min(48, Math.max(14, longest + 2));
+      });
+      sheet.views = [{ state: "frozen", xSplit: 1, ySplit: 1 }];
+    }
+    if (!byForm.size) {
+      workbook.addWorksheet("Check answers").addRow(["Nothing is waiting for review."]);
+    }
+
+    const zip = new JSZip();
+    zip.file("answers.xlsx", Buffer.from(await workbook.xlsx.writeBuffer()));
+    const missing: string[] = [];
+    const queue = [...zipPath.entries()];
+    const workers = Array.from({ length: Math.min(6, queue.length) }, async () => {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        const [documentId, path] = next;
+        const file = stored.get(documentId);
+        if (!file) continue;
+        try {
+          zip.file(path, await this.storage.get(user.organizationId, file.storageKey));
+        } catch {
+          missing.push(path);
+        }
+      }
+    });
+    await Promise.all(workers);
+    if (missing.length) {
+      zip.file("missing-files.txt", `These files could not be read from storage and are not in this zip:\r\n\r\n${missing.sort().join("\r\n")}\r\n`);
+    }
+    const bytes = await zip.generateAsync({ type: "nodebuffer", compression: "STORE" });
+    const stamp = new Date().toISOString().slice(0, 10);
+    return { filename: `check-answers-${stamp}.zip`, bytes };
   }
 
   async jobs(user: AuthContext) {
