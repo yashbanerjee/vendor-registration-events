@@ -168,12 +168,6 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
     description: "Organisation settings, email sending and email templates.",
     items: [{ key: P.settingsManage, label: "Manage settings", hint: "Change settings and edit email templates.", level: "manage", requires: [] }],
   },
-  {
-    id: "team",
-    label: "Roles and team accounts",
-    description: "Create roles and staff accounts. Only roles at or below your own can be managed.",
-    items: [{ key: P.usersManage, label: "Manage roles and accounts", hint: "Create roles and staff logins within your own access.", level: "manage", requires: [] }],
-  },
 ];
 
 const PERMISSION_ITEMS = new Map<Permission, PermissionItem>(PERMISSION_GROUPS.flatMap((group) => group.items.map((item) => [item.key, item] as const)));

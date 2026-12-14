@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { useCan } from "@/lib/permissions";
 import { formatDate, formatLabel } from "@/lib/utils";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, LoadingState, PageHeader, StatusBadge } from "@/components/ui";
@@ -10,6 +11,7 @@ type Jobs = { data: { outbox: { id: string; type: string; status: string; attemp
 
 export default function JobsPage() {
   const client = useQueryClient();
+  const canRetry = useCan()("jobs.retry");
   const query = useQuery({ queryKey: ["jobs"], queryFn: () => api<Jobs>("/jobs") });
   const outbox = usePagedRows(query.data?.data.outbox ?? []);
   const emails = usePagedRows(query.data?.data.emails ?? []);
@@ -32,7 +34,7 @@ export default function JobsPage() {
                 <td data-label="Status"><StatusBadge status={row.status} /></td>
                 <td data-label="Attempts">{row.attempts}</td>
                 <td data-label="Error" data-stack>{row.lastError}</td>
-                {row.status === "FAILED"
+                {row.status === "FAILED" && canRetry
                   ? <td><Button size="sm" onClick={() => retry.mutate(row.id)}>Retry</Button></td>
                   : <td data-label="Created" className="whitespace-nowrap">{formatDate(row.createdAt)}</td>}
               </tr>

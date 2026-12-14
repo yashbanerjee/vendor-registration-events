@@ -6,6 +6,7 @@ import { ApiError, api } from "@/lib/api";
 import { EventProgressBoard, type VendorProgress } from "@/components/event-progress-board";
 import { Button, EmptyState, ErrorNote, Field, LoadingState, Modal, ModalActions, Notice, PageHeader, inputClass } from "@/components/ui";
 import { formatBrandName } from "@/lib/utils";
+import { useCan } from "@/lib/permissions";
 
 type Exhibition = {
   id: string;
@@ -57,6 +58,7 @@ function toLocalInput(value: string) {
 
 export default function ExhibitionsPage() {
   const client = useQueryClient();
+  const canWrite = useCan()("exhibitions.write");
   const [selectedId, setSelectedId] = useState("");
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Exhibition | null>(null);
@@ -152,7 +154,7 @@ export default function ExhibitionsPage() {
 
   const actions = (
     <>
-      {selected ? (
+      {selected && canWrite ? (
         <>
           <Button onClick={() => openEdit(selected)}>Edit</Button>
           <Button
@@ -166,9 +168,11 @@ export default function ExhibitionsPage() {
           </Button>
         </>
       ) : null}
-      <Button variant="primary" onClick={openCreate}>
-        Add event
-      </Button>
+      {canWrite ? (
+        <Button variant="primary" onClick={openCreate}>
+          Add event
+        </Button>
+      ) : null}
     </>
   );
 
@@ -202,7 +206,7 @@ export default function ExhibitionsPage() {
 
       {list.isLoading ? <LoadingState label="Loading events…" description="Fetching exhibition details." /> : null}
       {!list.isLoading && exhibitions.length === 0 ? (
-        <EmptyState title="No events yet" body="Add the show first. You can add vendors and forms after that." action={<Button variant="primary" onClick={openCreate}>Add event</Button>} />
+        <EmptyState title="No events yet" body="Add the show first. You can add vendors and forms after that." action={canWrite ? <Button variant="primary" onClick={openCreate}>Add event</Button> : undefined} />
       ) : null}
 
       {selectedId ? (

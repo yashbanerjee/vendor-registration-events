@@ -19,6 +19,8 @@ export type NavItem = {
   secondary?: boolean;
   /** Shown only when the signed-in user holds at least one of these permissions. */
   permission?: string[];
+  /** Shown only to the Administrator. */
+  adminOnly?: boolean;
 };
 
 // Every page fills the space beside the sidebar at any screen size; the gutters match the top bar's.
@@ -161,7 +163,8 @@ export function ShellFrame({ items, home, children }: { items: NavItem[]; home: 
   if (!session) return null;
 
   const allowed = new Set(session.permissions);
-  const visibleItems = items.filter((item) => !item.permission || item.permission.some((key) => allowed.has(key)));
+  const isAdmin = session.roles.includes("ORG_ADMIN");
+  const visibleItems = items.filter((item) => (!item.adminOnly || isAdmin) && (!item.permission || item.permission.some((key) => allowed.has(key))));
 
   return (
     <div className="flex h-dvh min-h-0 overflow-hidden font-sans md:grid md:grid-cols-[auto_1fr]">

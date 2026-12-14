@@ -98,8 +98,8 @@ export default function TeamPage() {
         <ShieldCheck size={18} className="mt-0.5 shrink-0" aria-hidden />
         <p>
           {isAdmin
-            ? "You are the Administrator, the top role. Nobody below you can see this area unless you give them the “Manage roles and accounts” permission, and even then they can never see or give a role above their own."
-            : "You can only see and give roles that are at or below your own access. Roles above yours, including the Administrator, are hidden from you."}
+            ? "You are the Administrator, the top role. Only you can create, edit and delete roles and team accounts. Nobody else can see this area."
+            : "Only the Administrator can manage roles and team accounts."}
         </p>
       </div>
       <div className="mb-4 flex gap-1 border-b border-[var(--border)]" role="tablist">

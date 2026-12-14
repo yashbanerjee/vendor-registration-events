@@ -10,6 +10,7 @@ import { ApiError, api, download } from "@/lib/api";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, FilterBar, LoadingState, Modal, ModalActions, Notice, PageHeader, Spinner, StatusBadge, inputClass } from "@/components/ui";
 import { formatBrandName } from "@/lib/utils";
+import { useCan } from "@/lib/permissions";
 
 function fieldError(caught: unknown, fallback: string) {
   if (!(caught instanceof ApiError)) return fallback;
@@ -108,6 +109,9 @@ function VendorActions({
   onDelete: (vendor: Vendor) => void;
 }) {
   const anchorRef = useRef<HTMLSpanElement>(null);
+  const can = useCan();
+  const canSend = can("assignments.write");
+  const canDelete = can("vendors.write");
   const [menu, setMenu] = useState<{ top: number; left: number } | null>(null);
   const assignment = vendor.assignments[0];
   const mailReady = canMail(assignment);
@@ -133,7 +137,7 @@ function VendorActions({
 
   return (
     <span className="inline-flex flex-wrap items-center justify-end gap-2">
-      {assignment ? (
+      {assignment && canSend ? (
         <Button
           size="sm"
           variant={canSendFirst || canSendAgain ? "primary" : "secondary"}
@@ -148,26 +152,32 @@ function VendorActions({
         <Button size="sm" aria-expanded={Boolean(menu)} aria-haspopup="menu" onClick={toggle}>Actions</Button>
         {menu ? (
           <div role="menu" className="fixed z-50 w-56 rounded-md border border-border bg-surface p-1 shadow-panel" style={{ top: menu.top, left: menu.left }}>
-            <button
-              type="button"
-              role="menuitem"
-              className="block w-full rounded px-2 py-1.5 text-left text-sm hover:bg-secondary disabled:opacity-50"
-              disabled={!mailReady || copying}
-              onClick={() => { setMenu(null); onCopyLink(vendor); }}
-            >
-              {copying ? "Copying…" : "Copy portal link"}
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className="block w-full rounded px-2 py-1.5 text-left text-sm hover:bg-secondary disabled:opacity-50"
-              disabled={!remindReady || reminding}
-              onClick={() => { setMenu(null); onRemind(vendor); }}
-            >
-              {reminding ? "Sending reminder…" : "Send deadline reminder"}
-            </button>
-            <button type="button" role="menuitem" className="block w-full rounded px-2 py-1.5 text-left text-sm hover:bg-secondary" onClick={() => { setMenu(null); onChange(vendor); }}>Change form</button>
-            <button type="button" role="menuitem" className="block w-full rounded px-2 py-1.5 text-left text-sm text-danger hover:bg-secondary" onClick={() => { setMenu(null); onDelete(vendor); }}>Delete</button>
+            {canSend ? (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="block w-full rounded px-2 py-1.5 text-left text-sm hover:bg-secondary disabled:opacity-50"
+                  disabled={!mailReady || copying}
+                  onClick={() => { setMenu(null); onCopyLink(vendor); }}
+                >
+                  {copying ? "Copying…" : "Copy portal link"}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="block w-full rounded px-2 py-1.5 text-left text-sm hover:bg-secondary disabled:opacity-50"
+                  disabled={!remindReady || reminding}
+                  onClick={() => { setMenu(null); onRemind(vendor); }}
+                >
+                  {reminding ? "Sending reminder…" : "Send deadline reminder"}
+                </button>
+                <button type="button" role="menuitem" className="block w-full rounded px-2 py-1.5 text-left text-sm hover:bg-secondary" onClick={() => { setMenu(null); onChange(vendor); }}>Change form</button>
+              </>
+            ) : null}
+            {canDelete ? (
+              <button type="button" role="menuitem" className="block w-full rounded px-2 py-1.5 text-left text-sm text-danger hover:bg-secondary" onClick={() => { setMenu(null); onDelete(vendor); }}>Delete</button>
+            ) : null}
           </div>
         ) : null}
       </span>
@@ -231,6 +241,12 @@ function ExportMenu({ onBasicDetails }: { onBasicDetails: () => void }) {
 
 export default function VendorsPage() {
   const client = useQueryClient();
+  const can = useCan();
+  const canWrite = can("vendors.write");
+  const canImport = can("vendors.import");
+  const canSend = can("assignments.write");
+  const canExport = can("reports.export");
+  const canManageRows = canWrite || canSend;
   const fileRef = useRef<HTMLInputElement>(null);
   const [q, setQ] = useState("");
   const [sourceFilter, setSourceFilter] = useState("");
@@ -279,6 +295,7 @@ export default function VendorsPage() {
   const registrationLinks = useQuery({
     queryKey: ["registration-links"],
     queryFn: () => api<{ data: RegistrationLink[] }>("/registration-links"),
+    enabled: canWrite,
   });
   const publishedForms = (forms.data?.data ?? []).flatMap((item) =>
     item.status === "PUBLISHED" ? (item.versions ?? []).map((version) => ({ id: version.id, label: `${item.name} v${version.versionNumber}` })) : [],
@@ -493,7 +510,7 @@ export default function VendorsPage() {
       .map((assignment) => assignment.id);
   }
 
-  const columns = [
+  const allColumns = [
     helper.display({
       id: "select",
       header: () => (
@@ -599,6 +616,8 @@ export default function VendorsPage() {
       },
     }),
   ];
+  // People who can only view never see the tick boxes or the action buttons.
+  const columns = canManageRows ? allColumns : allColumns.filter((column) => column.id !== "select" && column.id !== "actions");
   const table = useReactTable({ data: vendors.rows, columns, getCoreRowModel: getCoreRowModel(), autoResetPageIndex: false });
   const selectedCount = selectedMailable.length;
   const selectedRemindCount = selectedMailable.filter((vendor) => canRemind(vendor.assignments[0])).length;
@@ -609,24 +628,28 @@ export default function VendorsPage() {
         description="Add or import contractors, or share one universal registration link for an event form. Self-registered contractors appear with a Self-registered source badge."
         actions={
           <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
-            <Button onClick={() => void download("/imports/template", "vendor-demo.csv").catch(() => setError("Could not download the demo CSV."))}>Demo CSV</Button>
-            <Button disabled={upload.isPending} onClick={() => fileRef.current?.click()}>
-              {upload.isPending ? <Spinner size="sm" /> : null}
-              {upload.isPending ? "Uploading…" : "Bulk upload"}
-            </Button>
-            <ExportMenu onBasicDetails={() => void download("/reports/contractors", "contractors.csv").catch(() => setError("Could not export the contractors."))} />
-            <Button onClick={() => { setError(""); setCreatedLink(""); setLinkExhibitionId(""); setLinkFormVersionId(""); setLinkOpen(true); }}>
-              Registration link
-            </Button>
+            {canImport ? <Button onClick={() => void download("/imports/template", "vendor-demo.csv").catch(() => setError("Could not download the demo CSV."))}>Demo CSV</Button> : null}
+            {canImport ? (
+              <Button disabled={upload.isPending} onClick={() => fileRef.current?.click()}>
+                {upload.isPending ? <Spinner size="sm" /> : null}
+                {upload.isPending ? "Uploading…" : "Bulk upload"}
+              </Button>
+            ) : null}
+            {canExport ? <ExportMenu onBasicDetails={() => void download("/reports/contractors", "contractors.csv").catch(() => setError("Could not export the contractors."))} /> : null}
+            {canWrite ? (
+              <Button onClick={() => { setError(""); setCreatedLink(""); setLinkExhibitionId(""); setLinkFormVersionId(""); setLinkOpen(true); }}>
+                Registration link
+              </Button>
+            ) : null}
             {upload.isSuccess && !upload.isPending ? <span className="col-span-2 inline-flex items-center gap-1 self-center text-sm text-[var(--success)]"><Check size={16} aria-hidden /> Uploaded</span> : null}
-            <Button className="col-span-2" variant="primary" onClick={() => { setError(""); setOpen(true); }}>Add contractor</Button>
+            {canWrite ? <Button className="col-span-2" variant="primary" onClick={() => { setError(""); setOpen(true); }}>Add contractor</Button> : null}
             <input ref={fileRef} className="hidden" type="file" accept=".csv,.xlsx" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) upload.mutate(file); }} />
           </div>
         }
       />
       <Notice message={notice} />
       <ErrorNote className="mb-3" message={error} />
-      {(registrationLinks.data?.data ?? []).length ? (
+      {canWrite && (registrationLinks.data?.data ?? []).length ? (
         <section className="mb-4 rounded-md border border-border bg-surface p-3 sm:p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -690,7 +713,7 @@ export default function VendorsPage() {
           <option value="MANUAL">Added by admin</option>
           <option value="SELF_REGISTERED">Self-registered</option>
         </select>
-        <div className="col-span-2 flex flex-wrap items-center gap-2 sm:col-span-1 sm:justify-end">
+        {canSend ? <div className="col-span-2 flex flex-wrap items-center gap-2 sm:col-span-1 sm:justify-end">
           <Button
             variant="primary"
             disabled={selectedUnsent.length === 0 || sendBulkMail.isPending || sendReminders.isPending}
@@ -718,7 +741,7 @@ export default function VendorsPage() {
               Clear selection
             </Button>
           ) : null}
-        </div>
+        </div> : null}
       </FilterBar>
       <div className="table-wrap">
         <table className="data">

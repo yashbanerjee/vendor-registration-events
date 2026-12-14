@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 import { ApiError, api } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
+import { useCan } from "@/lib/permissions";
 import { InlineFilePreview, RemoteFileLink } from "@/components/file-preview";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, LoadingState, Modal, ModalActions, Notice, PageHeader, StatusBadge, textareaClass } from "@/components/ui";
@@ -29,6 +30,7 @@ type Review = {
 export default function ReviewDetailPage() {
   const params = useParams<{ id: string }>();
   const client = useQueryClient();
+  const can = useCan();
   const query = useQuery({ queryKey: ["assignment", params.id], queryFn: () => api<Review>(`/assignments/${params.id}`) });
   const [marked, setMarked] = useState<Record<string, boolean>>({});
   const [comments, setComments] = useState<Record<string, string>>({});
@@ -90,7 +92,8 @@ export default function ReviewDetailPage() {
       ? <ErrorNote message="This submission could not be loaded." />
       : <LoadingState label="Loading submission…" description="Opening the vendor’s submitted form and files." />;
   }
-  const reviewable = review.status === "SUBMITTED_PENDING_REVIEW" || review.status === "RESUBMITTED_PENDING_REVIEW";
+  const canReview = can("submissions.review");
+  const reviewable = canReview && (review.status === "SUBMITTED_PENDING_REVIEW" || review.status === "RESUBMITTED_PENDING_REVIEW");
   return (
     <div>
       <PageHeader title={review.vendor.companyName} description={`${review.form.name} v${review.form.versionNumber} · ${review.exhibition.name}`} actions={<StatusBadge status={review.status} />} />
@@ -128,7 +131,7 @@ export default function ReviewDetailPage() {
               </Button>
               <Button onClick={() => approve.mutate()} disabled={approve.isPending}>Approve submission</Button>
             </>
-          ) : <p className="text-sm text-muted">This submission is not waiting for a decision.</p>}
+          ) : <p className="text-sm text-muted">{canReview ? "This submission is not waiting for a decision." : "You can view this submission but your role cannot approve or request changes."}</p>}
           <Modal
             open={confirmCorrection}
             title="Send correction email?"
@@ -154,8 +157,12 @@ export default function ReviewDetailPage() {
             {notes.rows.map((item) => <li key={item.id} className="break-words rounded-md bg-secondary px-2.5 py-2">{item.body}<span className="mt-1 block text-xs text-muted">{formatDate(item.createdAt)}</span></li>)}
           </ul>
           <Pager page={notes.page} pageCount={notes.pageCount} total={notes.total} rangeStart={notes.rangeStart} rangeEnd={notes.rangeEnd} onPage={notes.setPage} />
-          <Field label="Add note"><textarea className={textareaClass} value={note} onChange={(event) => setNote(event.target.value)} /></Field>
-          <Button onClick={() => addNote.mutate()} disabled={!note.trim()}>Save note</Button>
+          {canReview ? (
+            <>
+              <Field label="Add note"><textarea className={textareaClass} value={note} onChange={(event) => setNote(event.target.value)} /></Field>
+              <Button onClick={() => addNote.mutate()} disabled={!note.trim()}>Save note</Button>
+            </>
+          ) : null}
           <h3 className="text-sm font-semibold">Revisions</h3>
           <ul className="text-sm text-muted">
             {revisions.rows.map((revision) => <li key={revision.id}>Revision {revision.revisionNumber} · {formatDate(revision.createdAt)}</li>)}

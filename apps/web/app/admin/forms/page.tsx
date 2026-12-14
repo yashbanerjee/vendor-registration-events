@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { ApiError, api } from "@/lib/api";
 import { formatLabel } from "@/lib/utils";
+import { useCan } from "@/lib/permissions";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, LoadingState, Modal, ModalActions, Notice, PageHeader, inputClass } from "@/components/ui";
 
@@ -12,6 +13,7 @@ type FormRow = { id: string; name: string; scope: string; status: string; descri
 
 export default function FormsPage() {
   const client = useQueryClient();
+  const canEdit = useCan()("forms.write");
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [removing, setRemoving] = useState<FormRow | null>(null);
@@ -36,7 +38,7 @@ export default function FormsPage() {
   });
   return (
     <div>
-      <PageHeader title="Forms" description="Write the questions a vendor answers online. Publish a form when it is ready to send." actions={<Button variant="primary" onClick={() => setOpen(true)}>New form</Button>} />
+      <PageHeader title="Forms" description="Write the questions a vendor answers online. Publish a form when it is ready to send." actions={canEdit ? <Button variant="primary" onClick={() => setOpen(true)}>New form</Button> : undefined} />
       <ErrorNote className="mb-3" message={error} />
       <Notice message={notice} />
       {query.isLoading ? <LoadingState label="Loading forms…" description="Fetching form templates." /> : null}
@@ -53,9 +55,9 @@ export default function FormsPage() {
                 <td className="text-right">
                   <div className="inline-flex gap-2">
                     <Button size="sm" asChild>
-                      <Link href={`/admin/forms/${form.id}`}>Edit</Link>
+                      <Link href={`/admin/forms/${form.id}`}>{canEdit ? "Edit" : "View"}</Link>
                     </Button>
-                    <Button size="sm" variant="danger" onClick={() => { setError(""); setRemoving(form); }}>Delete</Button>
+                    {canEdit ? <Button size="sm" variant="danger" onClick={() => { setError(""); setRemoving(form); }}>Delete</Button> : null}
                   </div>
                 </td>
               </tr>

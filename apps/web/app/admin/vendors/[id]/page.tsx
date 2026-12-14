@@ -7,6 +7,7 @@ import { useState } from "react";
 import { ApiError, api } from "@/lib/api";
 import { formatBrandName, formatDate, formatLabel } from "@/lib/utils";
 import { Pager, usePagedRows } from "@/components/pager";
+import { useCan } from "@/lib/permissions";
 import { Button, ErrorNote, Field, LoadingState, Modal, ModalActions, Notice, PageHeader, StatusBadge, inputClass } from "@/components/ui";
 
 type Profile = {
@@ -35,6 +36,7 @@ type ExhibitionOption = { id: string; name: string };
 export default function VendorProfilePage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
+  const can = useCan();
   const client = useQueryClient();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -82,8 +84,8 @@ export default function VendorProfilePage() {
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge status={vendor.source || "MANUAL"} />
             <StatusBadge status={vendor.status} />
-            <Button onClick={() => { setError(""); setNextFormId(current?.formVersion.id ?? ""); setNextExhibitionId(current?.exhibition.id ?? ""); setChanging(true); }}>Change form</Button>
-            <Button variant="danger" onClick={() => { setError(""); setRemoving(true); }}>Delete</Button>
+            {can("assignments.write") ? <Button onClick={() => { setError(""); setNextFormId(current?.formVersion.id ?? ""); setNextExhibitionId(current?.exhibition.id ?? ""); setChanging(true); }}>Change form</Button> : null}
+            {can("vendors.write") ? <Button variant="danger" onClick={() => { setError(""); setRemoving(true); }}>Delete</Button> : null}
           </div>
         }
       />

@@ -4,7 +4,7 @@ import { AlertTriangle, ClipboardCheck, ClipboardList, Download, FilePenLine, Fi
 import { usePathname } from "next/navigation";
 import { ShellFrame, type NavItem } from "@/components/shell";
 import { PageHeader } from "@/components/ui";
-import { useCan } from "@/lib/permissions";
+import { useCan, useIsAdmin } from "@/lib/permissions";
 
 const items: NavItem[] = [
   { href: "/admin", label: "Home", icon: <LayoutDashboard size={16} /> },
@@ -19,7 +19,7 @@ const items: NavItem[] = [
   { href: "/admin/email-templates", label: "Email templates", icon: <FilePenLine size={16} />, secondary: true, permission: ["settings.manage"] },
   { href: "/admin/errors", label: "Errors", icon: <AlertTriangle size={16} />, secondary: true, permission: ["jobs.read"] },
   { href: "/admin/audit", label: "History", icon: <History size={16} />, secondary: true, permission: ["audit.read"] },
-  { href: "/admin/team", label: "Roles & team", icon: <UsersRound size={16} />, secondary: true, permission: ["users.manage"] },
+  { href: "/admin/team", label: "Roles & team", icon: <UsersRound size={16} />, secondary: true, adminOnly: true },
   { href: "/admin/settings", label: "Settings", icon: <Settings size={16} />, secondary: true, permission: ["settings.manage"] },
 ];
 
@@ -29,7 +29,7 @@ const ROUTE_ACCESS: { prefix: string; permission: string[] }[] = [
   { prefix: "/admin/vendors", permission: ["vendors.read"] },
   { prefix: "/admin/imports", permission: ["vendors.import"] },
   { prefix: "/admin/forms", permission: ["forms.read"] },
-  { prefix: "/admin/reviews", permission: ["submissions.review"] },
+  { prefix: "/admin/reviews", permission: ["submissions.review", "submissions.read"] },
   { prefix: "/admin/documents", permission: ["documents.read"] },
   { prefix: "/admin/submissions", permission: ["submissions.read"] },
   { prefix: "/admin/exports", permission: ["reports.export"] },
@@ -37,15 +37,16 @@ const ROUTE_ACCESS: { prefix: string; permission: string[] }[] = [
   { prefix: "/admin/errors", permission: ["jobs.read"] },
   { prefix: "/admin/email-templates", permission: ["settings.manage"] },
   { prefix: "/admin/audit", permission: ["audit.read"] },
-  { prefix: "/admin/team", permission: ["users.manage"] },
   { prefix: "/admin/settings", permission: ["settings.manage"] },
 ];
 
 function AccessGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const can = useCan();
+  const isAdmin = useIsAdmin();
   const rule = ROUTE_ACCESS.filter((entry) => pathname === entry.prefix || pathname.startsWith(`${entry.prefix}/`)).sort((a, b) => b.prefix.length - a.prefix.length)[0];
-  if (rule && !can(...rule.permission)) {
+  const adminArea = pathname === "/admin/team" || pathname.startsWith("/admin/team/");
+  if ((rule && !can(...rule.permission)) || (adminArea && !isAdmin)) {
     return (
       <div>
         <PageHeader title="You do not have access to this page" description="Your role does not include this area. Ask an administrator if you need it." />

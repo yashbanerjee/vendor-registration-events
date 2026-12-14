@@ -8,6 +8,7 @@ import { useEffect, useState, type ChangeEvent } from "react";
 import { FormRenderer } from "@/components/form-renderer";
 import { RemoteFileLink } from "@/components/file-preview";
 import { ApiError, api } from "@/lib/api";
+import { useCan } from "@/lib/permissions";
 import { Button, ErrorNote, Field, LoadingState, Modal, ModalActions, PageHeader, Spinner, UploadStatus, UploadTick, inputClass } from "@/components/ui";
 
 type Template = {
@@ -32,6 +33,9 @@ export default function FormBuilderPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const client = useQueryClient();
+  const can = useCan();
+  const canEdit = can("forms.write");
+  const canPublish = can("forms.publish");
   const [removing, setRemoving] = useState(false);
   const query = useQuery({ queryKey: ["form", params.id], queryFn: () => api<Template>(`/forms/${params.id}`) });
   const [schema, setSchema] = useState<FormSchemaDefinition | null>(null);
@@ -308,26 +312,28 @@ export default function FormBuilderPage() {
     <div>
       <PageHeader
         title={name || "Form"}
-        description={`This canvas is the form vendors will fill in. Click a section heading or field to edit it. Published versions: ${query.data?.data.versions.map((version) => `v${version.versionNumber}`).join(", ") || "none yet"}`}
-        actions={
+        description={canEdit
+          ? `This canvas is the form vendors will fill in. Click a section heading or field to edit it. Published versions: ${query.data?.data.versions.map((version) => `v${version.versionNumber}`).join(", ") || "none yet"}`
+          : `View only. This is the form vendors fill in. Published versions: ${query.data?.data.versions.map((version) => `v${version.versionNumber}`).join(", ") || "none yet"}`}
+        actions={canEdit ? (
           <div className="flex flex-wrap gap-2">
             <Button variant="danger" onClick={() => { setError(""); setRemoving(true); }}>Delete</Button>
             <Button onClick={persistDraft} disabled={save.isPending}>Save draft</Button>
-            <Button variant="primary" onClick={persistPublish} disabled={publish.isPending}>Publish</Button>
+            {canPublish ? <Button variant="primary" onClick={persistPublish} disabled={publish.isPending}>Publish</Button> : null}
           </div>
-        }
+        ) : undefined}
       />
       <ErrorNote className="mb-3" message={error} />
       <Field label="Form name">
-        <input className={`${inputClass} sm:max-w-md`} value={name} onChange={(event) => setName(event.target.value)} />
+        <input className={`${inputClass} sm:max-w-md`} value={name} readOnly={!canEdit} onChange={(event) => setName(event.target.value)} />
       </Field>
       {/* The page scrolls as one; on desktop the two side panels stay pinned beside the canvas. */}
-      <div className="mt-4 grid items-start gap-4 lg:grid-cols-[200px_minmax(0,1fr)_minmax(240px,320px)]">
+      <div className={`mt-4 grid items-start gap-4 ${canEdit ? "lg:grid-cols-[200px_minmax(0,1fr)_minmax(240px,320px)]" : "lg:grid-cols-[200px_minmax(0,1fr)]"}`}>
         <aside className={`panel max-h-[min(70dvh,36rem)] min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain p-3 ${PINNED}`}>
           <div className="mb-4 grid gap-2">
             <div className="flex items-center justify-between gap-2">
               <h2 className="eyebrow">Sections</h2>
-              <Button size="sm" onClick={addSection}>Add</Button>
+              {canEdit ? <Button size="sm" onClick={addSection}>Add</Button> : null}
             </div>
             <div className="grid gap-1">
               {sections.map((section) => {
@@ -347,15 +353,19 @@ export default function FormBuilderPage() {
               })}
             </div>
           </div>
-          <h2 className="eyebrow mb-2">Add a field</h2>
-          <p className="mb-2 text-xs text-muted">New fields go into the selected section.</p>
-          <div className="flex flex-wrap gap-1.5 lg:grid lg:gap-1">
-            {palette.map((type) => (
-              <button key={type} className="rounded-full border border-border px-3 py-1.5 text-left text-sm hover:bg-secondary lg:rounded lg:px-2 lg:py-1" onClick={() => addField(type)}>
-                {labelFor(type)}
-              </button>
-            ))}
-          </div>
+          {canEdit ? (
+            <>
+              <h2 className="eyebrow mb-2">Add a field</h2>
+              <p className="mb-2 text-xs text-muted">New fields go into the selected section.</p>
+              <div className="flex flex-wrap gap-1.5 lg:grid lg:gap-1">
+                {palette.map((type) => (
+                  <button key={type} className="rounded-full border border-border px-3 py-1.5 text-left text-sm hover:bg-secondary lg:rounded lg:px-2 lg:py-1" onClick={() => addField(type)}>
+                    {labelFor(type)}
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : null}
         </aside>
         <div className="min-w-0">
           {schema.fields.length === 0 ? <p className="mb-3 text-sm text-muted">Add a field or edit a section heading. It appears here the same way a vendor will see it.</p> : null}
@@ -373,7 +383,7 @@ export default function FormBuilderPage() {
             onUpload={async (_field, file) => ({ documentId: "preview", filename: file.name })}
           />
         </div>
-        <aside className={`panel flex min-h-0 min-w-0 flex-col overflow-hidden overscroll-contain ${PINNED}`}>
+        {canEdit ? <aside className={`panel flex min-h-0 min-w-0 flex-col overflow-hidden overscroll-contain ${PINNED}`}>
           <h2 className="eyebrow shrink-0 px-3 pt-3">Configuration</h2>
           <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-3">
             {configuringSection && activeSection ? (
@@ -465,7 +475,7 @@ export default function FormBuilderPage() {
               </div>
             )}
           </div>
-        </aside>
+        </aside> : null}
       </div>
       <Modal open={removing} title="Delete form" onClose={() => setRemoving(false)}>
         <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); remove.mutate(); }}>

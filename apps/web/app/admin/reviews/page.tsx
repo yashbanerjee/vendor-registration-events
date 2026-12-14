@@ -7,12 +7,14 @@ import { ApiError, api } from "@/lib/api";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, LoadingState, Modal, PageHeader, StatusBadge, inputClass } from "@/components/ui";
 import { formatBrandName } from "@/lib/utils";
+import { useCan } from "@/lib/permissions";
 
 type QueueItem = { id: string; status: string; vendor: { companyName: string }; exhibition: { name: string }; form: { name: string }; submittedAt: string | null };
 type Option = { id: string; name?: string; companyName?: string; code?: string; versions?: { id: string; versionNumber: number }[] };
 
 export default function ReviewsPage() {
   const client = useQueryClient();
+  const canSend = useCan()("assignments.write");
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   const [form, setForm] = useState({ vendorId: "", exhibitionId: "", formVersionId: "", deadline: "" });
@@ -28,7 +30,7 @@ export default function ReviewsPage() {
   });
   return (
     <div>
-      <PageHeader title="Check answers" description="Open a vendor to accept their form, or ask them to fix something." actions={<Button variant="primary" onClick={() => setOpen(true)}>Send a form</Button>} />
+      <PageHeader title="Check answers" description="Open a vendor to accept their form, or ask them to fix something." actions={canSend ? <Button variant="primary" onClick={() => setOpen(true)}>Send a form</Button> : undefined} />
       <div className="table-wrap">
         <table className="data">
           <thead><tr><th>Vendor</th><th>Event</th><th>Form</th><th>Status</th></tr></thead>

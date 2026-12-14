@@ -27,6 +27,9 @@ export class DocumentsService {
     file: { buffer: Buffer; originalname: string; mimetype: string; size: number } | undefined,
     fields: { vendorId?: string; assignmentId?: string; fieldId?: string; category?: string },
   ) {
+    if (!user.vendorId && !user.permissions.includes("documents.write")) {
+      throw new ForbiddenException("You do not have permission for this action.");
+    }
     if (!file) throw new ConflictException("Choose a file to upload.");
     const uploadLimit = await this.tenant.transaction(user.organizationId, async (tx) => {
       const organization = await tx.organization.findUnique({ where: { id: user.organizationId }, select: { settings: true } });

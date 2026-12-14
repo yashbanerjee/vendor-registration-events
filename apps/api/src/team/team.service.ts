@@ -55,6 +55,11 @@ export class TeamService {
     return user.roles.includes(ROLE_NAMES.orgAdmin);
   }
 
+  /** Only the Administrator can create, edit or delete roles and team accounts. */
+  private assertAdmin(user: AuthContext) {
+    if (!this.isAdmin(user)) throw new ForbiddenException("Only the Administrator can manage roles and team accounts.");
+  }
+
   private keysOf(role: RoleRow) {
     return role.permissions.map((item) => item.permission.key);
   }
@@ -90,7 +95,9 @@ export class TeamService {
   private normalisePermissions(user: AuthContext, requested: string[]) {
     const unknown = requested.filter((key) => !(ALL_PERMISSIONS as string[]).includes(key));
     if (unknown.length) throw new BadRequestException("One of the chosen permissions does not exist.");
-    const expanded = withImpliedPermissions(requested);
+    // Managing roles and accounts stays with the Administrator and cannot be handed to a custom role.
+    const expanded = withImpliedPermissions(requested.filter((key) => key !== "users.manage"));
+    if (!expanded.length) throw new BadRequestException("Choose at least one permission.");
     if (!this.isAdmin(user)) {
       const mine = new Set(user.permissions);
       if (expanded.some((key) => !mine.has(key))) {
@@ -121,6 +128,7 @@ export class TeamService {
   /* --------------------------------- roles --------------------------------- */
 
   async listRoles(user: AuthContext) {
+    this.assertAdmin(user);
     return this.tenant.transaction(user.organizationId, async (tx) => {
       const roles = (await tx.role.findMany({ include: roleInclude, orderBy: { name: "asc" } })) as RoleRow[];
       const visible = roles.filter((role) => this.canSeeRole(user, role));
@@ -135,6 +143,7 @@ export class TeamService {
   }
 
   async createRole(user: AuthContext, body: unknown) {
+    this.assertAdmin(user);
     const input = roleSchema.parse(body);
     const permissions = this.normalisePermissions(user, input.permissions);
     return this.tenant.transaction(user.organizationId, async (tx) => {
@@ -164,6 +173,7 @@ export class TeamService {
   }
 
   async updateRole(user: AuthContext, id: string, body: unknown) {
+    this.assertAdmin(user);
     const input = roleSchema.parse(body);
     const permissions = this.normalisePermissions(user, input.permissions);
     return this.tenant.transaction(user.organizationId, async (tx) => {
@@ -199,6 +209,7 @@ export class TeamService {
   }
 
   async deleteRole(user: AuthContext, id: string) {
+    this.assertAdmin(user);
     return this.tenant.transaction(user.organizationId, async (tx) => {
       const role = (await tx.role.findUnique({ where: { id }, include: roleInclude })) as RoleRow | null;
       if (!role || !this.canSeeRole(user, role)) throw new NotFoundException("Role not found.");
@@ -242,6 +253,7 @@ export class TeamService {
   }
 
   async listMembers(user: AuthContext) {
+    this.assertAdmin(user);
     return this.tenant.transaction(user.organizationId, async (tx) => {
       const members = (await tx.user.findMany({
         where: { organizationId: user.organizationId, vendorId: null },
@@ -260,6 +272,7 @@ export class TeamService {
   }
 
   async createMember(user: AuthContext, body: unknown) {
+    this.assertAdmin(user);
     const input = createMemberSchema.parse(body);
     const taken = await this.tenant.unscoped((tx) => tx.user.findUnique({ where: { email: input.email }, select: { id: true } }));
     if (taken) throw new ConflictException("An account with this email already exists.");
@@ -302,6 +315,7 @@ export class TeamService {
   }
 
   async updateMember(user: AuthContext, id: string, body: unknown) {
+    this.assertAdmin(user);
     const input = updateMemberSchema.parse(body);
     return this.tenant.transaction(user.organizationId, async (tx) => {
       const member = await this.loadManageableMember(tx, user, id);
@@ -335,6 +349,7 @@ export class TeamService {
   }
 
   async resetMemberPassword(user: AuthContext, id: string, body: unknown) {
+    this.assertAdmin(user);
     const input = resetPasswordSchema.parse(body);
     const passwordHash = await argonHash(input.password, argonOptions);
     return this.tenant.transaction(user.organizationId, async (tx) => {
