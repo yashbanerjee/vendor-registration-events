@@ -1,6 +1,6 @@
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { Algorithm, hash as argonHash } from "@node-rs/argon2";
-import { randomInt } from "node:crypto";
+import { createHash, randomInt, randomUUID } from "node:crypto";
 import {
   assertLockedFieldsUnchanged,
   assertTransition,
@@ -26,6 +26,12 @@ import { catalogKeyFor, composeEmailTemplate, type EmailTemplateKey } from "../j
 import { OutboxProcessor, OutboxService } from "../jobs/jobs.service";
 import { effectiveSettings, parseStored } from "../platform/org-settings";
 import { TenantService, type Tx } from "../prisma/prisma.service";
+import { mimeForFilename, scanBuffer } from "../documents/scan";
+import { StorageService } from "../storage/storage.service";
+
+/** Files a reviewer can attach to one field's comment, and how big each may be (they travel by email). */
+const CORRECTION_FILES_PER_FIELD = 5;
+const CORRECTION_FILE_MAX_BYTES = 10 * 1024 * 1024;
 
 const argonOptions = { algorithm: Algorithm.Argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 };
 /** Minimum wait between invitation send and Send again. */
@@ -59,7 +65,16 @@ const valuesSchema = z.object({
 
 const correctionSchema = z.object({
   lockVersion: z.number().int().nonnegative(),
-  fields: z.array(z.object({ fieldId: z.string().uuid(), note: z.string().min(3).max(2000) })).min(1).max(100),
+  fields: z
+    .array(
+      z.object({
+        fieldId: z.string().uuid(),
+        note: z.string().min(3).max(2000),
+        attachmentIds: z.array(z.string().uuid()).max(CORRECTION_FILES_PER_FIELD).default([]),
+      }),
+    )
+    .min(1)
+    .max(100),
 });
 
 @Injectable()
@@ -69,7 +84,76 @@ export class WorkflowService {
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(OutboxService) private readonly outbox: OutboxService,
     @Inject(OutboxProcessor) private readonly processor: OutboxProcessor,
+    @Inject(StorageService) private readonly storage: StorageService,
   ) {}
+
+  /** Stores one file on a field's comment. It is sent with the email once the correction is requested. */
+  async uploadCorrectionFile(
+    user: AuthContext,
+    assignmentId: string,
+    fieldId: string,
+    file: { buffer: Buffer; originalname: string; mimetype: string; size: number } | undefined,
+  ) {
+    const id = z.string().uuid().parse(assignmentId);
+    const field = z.string().uuid().parse(fieldId);
+    if (!file?.buffer?.length) throw new ConflictException("Choose a file to attach.");
+    if (file.size > CORRECTION_FILE_MAX_BYTES) throw new ConflictException("Each file can be up to 10 MB so it can go by email.");
+    const filename = file.originalname.replace(/[^\w.\- ]+/g, "_").slice(0, 180) || "attachment";
+    const mimeType = mimeForFilename(filename, file.mimetype || "");
+    const scan = await scanBuffer(file.buffer, filename, mimeType, { host: env().CLAMAV_HOST, port: env().CLAMAV_PORT });
+    if (!scan.clean) throw new ConflictException(scan.details || "This file was rejected.");
+
+    return this.tenant.transaction(user.organizationId, async (tx) => {
+      const assignment = await this.load(tx, user, id);
+      if (!isReviewable(assignment.status)) throw new ConflictException("This submission is not waiting for review.");
+      const schema = formSchemaDefinition.parse(assignment.formVersion.schema);
+      if (!schema.fields.some((item) => item.id === field && item.type !== "heading" && item.type !== "info")) {
+        throw new ConflictException("That field is not part of this form.");
+      }
+      const already = await tx.correctionAttachment.count({
+        where: { organizationId: user.organizationId, assignmentId: id, fieldId: field, correctionRequestId: null },
+      });
+      if (already >= CORRECTION_FILES_PER_FIELD) {
+        throw new ConflictException(`You can attach up to ${CORRECTION_FILES_PER_FIELD} files to one comment.`);
+      }
+      const attachmentId = randomUUID();
+      const storageKey = `org/${user.organizationId}/corrections/${id}/${attachmentId}`;
+      try {
+        await this.storage.put(user.organizationId, storageKey, file.buffer, mimeType);
+      } catch (error) {
+        throw new ConflictException(`The file could not be stored. ${error instanceof Error ? error.message : "Storage failed."}`);
+      }
+      const saved = await tx.correctionAttachment.create({
+        data: {
+          id: attachmentId,
+          organizationId: user.organizationId,
+          assignmentId: id,
+          fieldId: field,
+          storageKey,
+          filename,
+          mimeType,
+          sizeBytes: file.size,
+          checksum: createHash("sha256").update(file.buffer).digest("hex"),
+          uploadedById: user.id,
+        },
+      });
+      return { data: { id: saved.id, fieldId: saved.fieldId, filename: saved.filename, sizeBytes: saved.sizeBytes } };
+    });
+  }
+
+  /** Takes back a file that has not been sent yet. */
+  async removeCorrectionFile(user: AuthContext, assignmentId: string, fileId: string) {
+    const id = z.string().uuid().parse(assignmentId);
+    const attachmentId = z.string().uuid().parse(fileId);
+    return this.tenant.transaction(user.organizationId, async (tx) => {
+      await this.load(tx, user, id);
+      const removed = await tx.correctionAttachment.deleteMany({
+        where: { id: attachmentId, organizationId: user.organizationId, assignmentId: id, correctionRequestId: null },
+      });
+      if (removed.count !== 1) throw new NotFoundException("That file was not found, or it was already sent.");
+      return { data: { id: attachmentId } };
+    });
+  }
 
   async list(user: AuthContext, query: { cursor?: string; status?: string; q?: string; limit?: string }) {
     this.assertCanRead(user);
@@ -729,6 +813,22 @@ export class WorkflowService {
       assertTransition(assignment.status, "CORRECTION_REQUESTED");
       const revisionId = assignment.submission?.currentRevisionId;
       if (!revisionId || !assignment.submission) throw new ConflictException("There is no submission to correct.");
+      // Files attached to the comments: they must be unsent files of this form, on the field they are listed under.
+      const attachmentIds = input.fields.flatMap((field) => field.attachmentIds);
+      if (new Set(attachmentIds).size !== attachmentIds.length) throw new ConflictException("A file was attached twice.");
+      const stagedFiles = attachmentIds.length
+        ? await tx.correctionAttachment.findMany({
+            where: { id: { in: attachmentIds }, organizationId: user.organizationId, assignmentId: assignment.id, correctionRequestId: null },
+          })
+        : [];
+      if (stagedFiles.length !== attachmentIds.length) throw new ConflictException("An attached file is no longer available. Attach it again.");
+      for (const field of input.fields) {
+        for (const attachmentId of field.attachmentIds) {
+          if (stagedFiles.find((file) => file.id === attachmentId)?.fieldId !== field.fieldId) {
+            throw new ConflictException("An attached file does not belong to that field.");
+          }
+        }
+      }
       await tx.correctionRequest.updateMany({
         where: { submissionId: assignment.submission.id, status: "OPEN" },
         data: { status: "SUPERSEDED", resolvedAt: new Date() },
@@ -753,10 +853,18 @@ export class WorkflowService {
         data: { status: "CORRECTION_REQUESTED", lockVersion: { increment: 1 } },
       });
       if (updated.count !== 1) throw new ConflictException("This record was updated by someone else. Reload and try again.");
+      if (stagedFiles.length) {
+        await tx.correctionAttachment.updateMany({
+          where: { id: { in: attachmentIds }, organizationId: user.organizationId },
+          data: { correctionRequestId: correction.id },
+        });
+      }
       const fieldList = input.fields
         .map((field, index) => {
           const match = schema.fields.find((item) => item.id === field.fieldId);
-          return `${index + 1}.  ${match?.label ?? field.fieldId}  —  ${field.note}`;
+          const names = field.attachmentIds.map((attachmentId) => stagedFiles.find((file) => file.id === attachmentId)?.filename).filter(Boolean);
+          const attached = names.length ? `\n      Attached file${names.length === 1 ? "" : "s"}: ${names.join(", ")}` : "";
+          return `${index + 1}.  ${match?.label ?? field.fieldId}  —  ${field.note}${attached}`;
         })
         .join("\n");
       await this.issueInvitation(tx, user, {
@@ -767,6 +875,7 @@ export class WorkflowService {
         formName: assignment.formVersion.template.name,
         exhibitionName: assignment.exhibition.name,
         fieldCount: input.fields.length,
+        attachments: stagedFiles.map((file) => ({ storageKey: file.storageKey, filename: file.filename, mimeType: file.mimeType })),
         intro: input.fields.map((field) => field.note).join("\n"),
         fieldList,
         deadline: assignment.deadline
@@ -1160,6 +1269,8 @@ export class WorkflowService {
       fieldList?: string;
       deadline?: string;
       notifyAdmins?: boolean;
+      /** Files sent along with the email (read from storage when it is sent). */
+      attachments?: { storageKey: string; filename: string; mimeType: string }[];
     },
   ) {
     const invite = await this.createInviteToken(tx, user, {
@@ -1211,6 +1322,7 @@ export class WorkflowService {
         actionUrl: invite.link,
         audience: "vendor",
         idempotencyKey,
+        ...(input.attachments?.length ? { attachments: input.attachments } : {}),
       },
     });
     if (input.notifyAdmins === false) return;
@@ -1563,7 +1675,13 @@ export class WorkflowService {
         ? {
             id: open.id,
             status: open.status,
-            fields: open.fields.map((field) => ({ fieldId: field.fieldId, note: field.note })),
+            fields: open.fields.map((field) => ({
+              fieldId: field.fieldId,
+              note: field.note,
+              files: open.attachments
+                .filter((file) => file.fieldId === field.fieldId)
+                .map((file) => ({ id: file.id, filename: file.filename, sizeBytes: file.sizeBytes })),
+            })),
           }
         : null,
       editableFieldIds,
@@ -1588,7 +1706,7 @@ const assignmentInclude = {
   submission: {
     include: {
       revisions: { orderBy: { revisionNumber: "desc" as const }, take: 20 },
-      corrections: { orderBy: { createdAt: "desc" as const }, include: { fields: true }, take: 10 },
+      corrections: { orderBy: { createdAt: "desc" as const }, include: { fields: true, attachments: true }, take: 10 },
       notes: { orderBy: { createdAt: "desc" as const }, take: 20 },
     },
   },

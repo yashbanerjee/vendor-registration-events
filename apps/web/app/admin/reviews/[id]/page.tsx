@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link2 } from "lucide-react";
+import { Link2, Paperclip, X } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
@@ -26,9 +26,20 @@ type Review = {
     values: Record<string, unknown>;
     revisions: { id: string; revisionNumber: number; createdAt: string }[];
     notes: { id: string; body: string; createdAt: string }[];
-    correction: { fields: { fieldId: string; note: string }[] } | null;
+    correction: { fields: { fieldId: string; note: string; files?: AttachedFile[] }[] } | null;
   };
 };
+
+/** A file attached to a field's comment. It goes with the correction email. */
+type AttachedFile = { id: string; filename: string; sizeBytes: number };
+const MAX_FILES_PER_COMMENT = 5;
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+
+function sizeLabel(bytes: number) {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
 
 export default function ReviewDetailPage() {
   const params = useParams<{ id: string }>();
@@ -37,6 +48,9 @@ export default function ReviewDetailPage() {
   const query = useQuery({ queryKey: ["assignment", params.id], queryFn: () => api<Review>(`/assignments/${params.id}`) });
   const [marked, setMarked] = useState<Record<string, boolean>>({});
   const [comments, setComments] = useState<Record<string, string>>({});
+  const [attached, setAttached] = useState<Record<string, AttachedFile[]>>({});
+  const [uploadingField, setUploadingField] = useState("");
+  const [fileError, setFileError] = useState<{ fieldId: string; message: string } | null>(null);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -46,7 +60,46 @@ export default function ReviewDetailPage() {
   const markedIds = Object.entries(marked).filter(([, on]) => on).map(([fieldId]) => fieldId);
   const readyFields = markedIds
     .filter((fieldId) => (comments[fieldId] ?? "").trim().length >= 3)
-    .map((fieldId) => ({ fieldId, note: comments[fieldId].trim() }));
+    .map((fieldId) => ({ fieldId, note: comments[fieldId].trim(), attachmentIds: (attached[fieldId] ?? []).map((file) => file.id) }));
+
+  async function attachFiles(fieldId: string, chosen: File[]) {
+    setFileError(null);
+    const room = MAX_FILES_PER_COMMENT - (attached[fieldId]?.length ?? 0);
+    if (chosen.length > room) {
+      setFileError({ fieldId, message: room <= 0 ? `You can attach up to ${MAX_FILES_PER_COMMENT} files to one comment.` : `Only ${room} more file${room === 1 ? "" : "s"} can be attached to this comment.` });
+      return;
+    }
+    const tooBig = chosen.find((file) => file.size > MAX_FILE_BYTES);
+    if (tooBig) {
+      setFileError({ fieldId, message: `${tooBig.name} is larger than 10 MB. Each file must be 10 MB or smaller so it can go by email.` });
+      return;
+    }
+    setUploadingField(fieldId);
+    try {
+      for (const file of chosen) {
+        const body = new FormData();
+        body.set("fieldId", fieldId);
+        body.set("file", file);
+        const result = await api<{ data: AttachedFile }>(`/assignments/${params.id}/correction-files`, { method: "POST", body });
+        setAttached((current) => ({ ...current, [fieldId]: [...(current[fieldId] ?? []), result.data] }));
+        setMarked((current) => ({ ...current, [fieldId]: true }));
+      }
+    } catch (caught) {
+      setFileError({ fieldId, message: caught instanceof ApiError ? caught.message : "The file could not be attached. Please try again." });
+    } finally {
+      setUploadingField("");
+    }
+  }
+
+  async function detachFile(fieldId: string, file: AttachedFile) {
+    setFileError(null);
+    setAttached((current) => ({ ...current, [fieldId]: (current[fieldId] ?? []).filter((item) => item.id !== file.id) }));
+    try {
+      await api(`/assignments/${params.id}/correction-files/${file.id}`, { method: "DELETE" });
+    } catch {
+      // The file was only ever staged; if the cleanup call fails it is simply never sent.
+    }
+  }
 
   const correct = useMutation({
     mutationFn: () => {
@@ -63,9 +116,11 @@ export default function ReviewDetailPage() {
     onSuccess: async (result) => {
       setConfirmCorrection(false);
       setError("");
+      const fileCount = readyFields.reduce((sum, item) => sum + item.attachmentIds.length, 0);
       setMarked({});
       setComments({});
-      setMessage(`One email was sent to ${review?.vendor.email} with ${readyFields.length} field${readyFields.length === 1 ? "" : "s"} and the comments.`);
+      setAttached({});
+      setMessage(`One email was sent to ${review?.vendor.email} with ${readyFields.length} field${readyFields.length === 1 ? "" : "s"} and the comments${fileCount ? ` and ${fileCount} attached file${fileCount === 1 ? "" : "s"}` : ""}.`);
       client.setQueryData(["assignment", params.id], result);
       await client.invalidateQueries({ queryKey: ["reviews"] });
     },
@@ -120,6 +175,11 @@ export default function ReviewDetailPage() {
             reviewable={reviewable}
             marked={marked}
             comments={comments}
+            attached={attached}
+            uploadingField={uploadingField}
+            fileError={fileError}
+            onAttach={(fieldId, chosen) => void attachFiles(fieldId, chosen)}
+            onDetach={(fieldId, file) => void detachFile(fieldId, file)}
             onMark={(fieldId, on) => setMarked((current) => ({ ...current, [fieldId]: on }))}
             onComment={(fieldId, value) => {
               setComments((current) => ({ ...current, [fieldId]: value }));
@@ -191,15 +251,25 @@ function AnswerList({
   reviewable,
   marked,
   comments,
+  attached,
+  uploadingField,
+  fileError,
+  onAttach,
+  onDetach,
   onMark,
   onComment,
 }: {
   schema: FormSchemaDefinition;
   values: Record<string, unknown>;
-  previous: { fieldId: string; note: string }[];
+  previous: { fieldId: string; note: string; files?: AttachedFile[] }[];
   reviewable: boolean;
   marked: Record<string, boolean>;
   comments: Record<string, string>;
+  attached: Record<string, AttachedFile[]>;
+  uploadingField: string;
+  fileError: { fieldId: string; message: string } | null;
+  onAttach: (fieldId: string, files: File[]) => void;
+  onDetach: (fieldId: string, file: AttachedFile) => void;
   onMark: (fieldId: string, on: boolean) => void;
   onComment: (fieldId: string, value: string) => void;
 }) {
@@ -217,13 +287,21 @@ function AnswerList({
               {fields.map((field) => {
                 if (field.type === "heading") return <h3 key={field.id} className="text-sm font-semibold">{field.label}</h3>;
                 if (field.type === "info") return <p key={field.id} className="text-sm text-muted">{field.description || field.label}</p>;
-                const earlier = previous.find((item) => item.fieldId === field.id)?.note;
+                const earlierEntry = previous.find((item) => item.fieldId === field.id);
+                const earlier = earlierEntry?.note;
+                const earlierFiles = earlierEntry?.files ?? [];
+                const files = attached[field.id] ?? [];
                 const on = Boolean(marked[field.id]);
                 return (
                   <article key={field.id} className={`grid min-w-0 gap-2 rounded-lg border p-3 sm:p-4 ${on ? "border-brand bg-[var(--badge-info-bg)]" : "border-border"}`}>
                     <h3 className="text-sm font-semibold">{field.label}</h3>
                     <Answer field={field} value={values[field.id]} />
-                    {earlier ? <p className="text-sm text-[var(--badge-warning-fg)]">Previous comment: {earlier}</p> : null}
+                    {earlier ? (
+                      <p className="text-sm text-[var(--badge-warning-fg)]">
+                        Previous comment: {earlier}
+                        {earlierFiles.length ? <span className="mt-0.5 block text-xs">Files sent: {earlierFiles.map((file) => file.filename).join(", ")}</span> : null}
+                      </p>
+                    ) : null}
                     {reviewable ? (
                       <div className="grid gap-2 border-t border-border pt-2">
                         <label className="flex min-h-9 items-center gap-2 text-sm">
@@ -233,6 +311,41 @@ function AnswerList({
                         <Field label="Comment">
                           <textarea className={textareaClass} value={comments[field.id] ?? ""} onChange={(event) => onComment(field.id, event.target.value)} placeholder="Tell the vendor what to change" />
                         </Field>
+                        <div className="grid gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-border px-3 text-sm font-medium hover:bg-secondary ${uploadingField === field.id || files.length >= MAX_FILES_PER_COMMENT ? "pointer-events-none opacity-50" : ""}`}>
+                              <Paperclip size={14} aria-hidden />
+                              {uploadingField === field.id ? "Attaching…" : files.length ? "Attach more files" : "Attach files"}
+                              <input
+                                type="file"
+                                multiple
+                                className="sr-only"
+                                disabled={uploadingField === field.id || files.length >= MAX_FILES_PER_COMMENT}
+                                onChange={(event) => {
+                                  const chosen = Array.from(event.target.files ?? []);
+                                  event.target.value = "";
+                                  if (chosen.length) onAttach(field.id, chosen);
+                                }}
+                              />
+                            </label>
+                            <span className="text-xs text-muted">Sent with the email. Up to {MAX_FILES_PER_COMMENT} files, 10 MB each.</span>
+                          </div>
+                          {files.length ? (
+                            <ul className="grid gap-1.5">
+                              {files.map((file) => (
+                                <li key={file.id} className="flex min-w-0 items-center gap-2 rounded-md border border-border bg-[var(--tint)] px-2.5 py-1.5 text-sm">
+                                  <Paperclip size={14} className="shrink-0 text-muted" aria-hidden />
+                                  <span className="min-w-0 flex-1 truncate" title={file.filename}>{file.filename}</span>
+                                  <span className="shrink-0 text-xs text-muted">{sizeLabel(file.sizeBytes)}</span>
+                                  <button type="button" className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-secondary" aria-label={`Remove ${file.filename}`} onClick={() => onDetach(field.id, file)}>
+                                    <X size={14} aria-hidden />
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+                          {fileError?.fieldId === field.id ? <p className="text-sm text-[var(--badge-danger-fg,#ff8a8a)]" role="alert">{fileError.message}</p> : null}
+                        </div>
                       </div>
                     ) : null}
                   </article>

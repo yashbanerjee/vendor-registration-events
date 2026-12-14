@@ -12,7 +12,7 @@ import { TenantService, type Tx } from "../prisma/prisma.service";
 import { catalogKeyFor, composeEmailTemplate } from "./email-catalog";
 import { EMAIL_LOGO_PATH, publicActionUrl, publicAssetUrl, renderEmail, type EmailAudience } from "./email-templates";
 import { beginMailSend, mailSendIntervalMs } from "./mail-pace";
-import { GraphMailError, graphFailureMessage, graphMailFromSettings, sendGraphMail } from "./graph-mail";
+import { GraphMailError, type GraphAttachment, graphFailureMessage, graphMailFromSettings, sendGraphMail } from "./graph-mail";
 import { MailDeliveryError, addressIn, batchFailureKind, deliveryRoutes, senderIdentity, transactionalHeaders, type SmtpEndpoint } from "./mail-route";
 import { smtpTransportOptions } from "./smtp-options";
 import { StorageService } from "../storage/storage.service";
@@ -481,6 +481,7 @@ export class OutboxProcessor implements OnModuleInit, OnModuleDestroy {
       fromAddress,
       logoUrl,
     });
+    const files = await this.loadAttachments(organizationId, payload.attachments);
     const failures: unknown[] = [];
     // mailMethod in org settings: microsoft_graph → Graph only; smtp → normal SMTP.
     const graph = graphMailFromSettings(mail);
@@ -513,6 +514,7 @@ export class OutboxProcessor implements OnModuleInit, OnModuleDestroy {
           html: rendered.html,
           fromName: mail.emailFromName,
           replyTo: mail.emailFromAddress,
+          attachments: files,
         });
         await this.tenant.transaction(organizationId, async (tx) => {
           await tx.emailMessage.update({
@@ -607,6 +609,7 @@ export class OutboxProcessor implements OnModuleInit, OnModuleDestroy {
           text: rendered.text,
           html: rendered.html,
           headers: transactionalHeaders(idempotencyKey),
+          ...(files.length ? { attachments: files.map((file) => ({ filename: file.filename, contentType: file.contentType, content: file.content })) } : {}),
         });
         await this.tenant.transaction(organizationId, async (tx) => {
           await tx.emailMessage.update({
@@ -657,6 +660,24 @@ export class OutboxProcessor implements OnModuleInit, OnModuleDestroy {
       });
     });
     throw new MailDeliveryError(message, failures, kind);
+  }
+
+  /** Reads the files an email carries (for example the files a reviewer attached to a correction comment). */
+  private async loadAttachments(organizationId: string, raw: unknown): Promise<GraphAttachment[]> {
+    if (!Array.isArray(raw)) return [];
+    const files: GraphAttachment[] = [];
+    for (const item of raw) {
+      if (!item || typeof item !== "object") continue;
+      const entry = item as { storageKey?: unknown; filename?: unknown; mimeType?: unknown };
+      if (typeof entry.storageKey !== "string" || !entry.storageKey) continue;
+      const content = await this.storage.get(organizationId, entry.storageKey);
+      files.push({
+        filename: typeof entry.filename === "string" && entry.filename ? entry.filename : "attachment",
+        contentType: typeof entry.mimeType === "string" && entry.mimeType ? entry.mimeType : "application/octet-stream",
+        content,
+      });
+    }
+    return files;
   }
 
   private transportFor(route: SmtpEndpoint) {

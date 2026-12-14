@@ -145,6 +145,7 @@ model Organization {
   clientErrors          ClientErrorEvent[]
   registrationLinks     RegistrationLink[]
   shareLinks            ShareLink[]
+  correctionAttachments CorrectionAttachment[]
 
   @@map("organizations")
 }
@@ -564,6 +565,31 @@ model ShareLink {
   @@map("share_links")
 }
 
+/// A file a reviewer attaches to the comment on one field. It is sent with the correction email.
+/// Until the correction is requested, `correctionRequestId` is empty and the file can still be removed.
+model CorrectionAttachment {
+  id                  String   @id @default(uuid()) @db.Uuid
+  organizationId      String   @map("organization_id") @db.Uuid
+  assignmentId        String   @map("assignment_id") @db.Uuid
+  correctionRequestId String?  @map("correction_request_id") @db.Uuid
+  fieldId             String   @map("field_id")
+  storageKey          String   @map("storage_key")
+  filename            String
+  mimeType            String   @map("mime_type")
+  sizeBytes           Int      @map("size_bytes")
+  checksum            String
+  uploadedById        String   @map("uploaded_by_id") @db.Uuid
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization      Organization       @relation(fields: [organizationId], references: [id])
+  assignment        FormAssignment     @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  correctionRequest CorrectionRequest? @relation(fields: [correctionRequestId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, assignmentId])
+  @@index([correctionRequestId])
+  @@map("correction_attachments")
+}
+
 model FormAssignment {
   id                 String           @id @default(uuid()) @db.Uuid
   organizationId     String           @map("organization_id") @db.Uuid
@@ -590,6 +616,7 @@ model FormAssignment {
   submission   Submission?
   documents    Document[]
   shareLinks   ShareLink[]
+  correctionAttachments CorrectionAttachment[]
 
   @@unique([organizationId, id])
   @@unique([vendorId, exhibitionId, formVersionId])
@@ -672,6 +699,7 @@ model CorrectionRequest {
   organization Organization             @relation(fields: [organizationId], references: [id])
   submission   Submission               @relation(fields: [organizationId, submissionId], references: [organizationId, id])
   fields       CorrectionRequestField[]
+  attachments  CorrectionAttachment[]
 
   @@index([organizationId, status])
   @@map("correction_requests")

@@ -1,4 +1,6 @@
-import { Body, Controller, Get, Inject, Param, Post, Put, Query, Req } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Inject, Param, Post, Put, Query, Req, UploadedFile, UseInterceptors } from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
+import { memoryStorage } from "multer";
 import { ApiTags } from "@nestjs/swagger";
 import { PERMISSIONS } from "@vmp/shared";
 import { RequirePermissions } from "../common/auth";
@@ -118,6 +120,24 @@ export class WorkflowController {
   @RequirePermissions(PERMISSIONS.submissionsReview)
   correct(@Req() request: AuthedRequest, @Param("id") id: string, @Body() body: unknown) {
     return this.workflow.requestCorrection(request.user!, id, body);
+  }
+
+  @Post("assignments/:id/correction-files")
+  @RequirePermissions(PERMISSIONS.submissionsReview)
+  @UseInterceptors(FileInterceptor("file", { storage: memoryStorage(), limits: { fileSize: 12 * 1024 * 1024, files: 1 } }))
+  correctionFile(
+    @Req() request: AuthedRequest,
+    @Param("id") id: string,
+    @Body("fieldId") fieldId: string,
+    @UploadedFile() file: { buffer: Buffer; originalname: string; mimetype: string; size: number },
+  ) {
+    return this.workflow.uploadCorrectionFile(request.user!, id, fieldId, file);
+  }
+
+  @Delete("assignments/:id/correction-files/:fileId")
+  @RequirePermissions(PERMISSIONS.submissionsReview)
+  removeCorrectionFile(@Req() request: AuthedRequest, @Param("id") id: string, @Param("fileId") fileId: string) {
+    return this.workflow.removeCorrectionFile(request.user!, id, fileId);
   }
 
   @Post("assignments/:id/approve")
