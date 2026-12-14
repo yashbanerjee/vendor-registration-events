@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ClipboardList } from "lucide-react";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { vendorErrorMessage } from "@/lib/errors";
@@ -39,9 +40,10 @@ export function ContractorDetailsPopup() {
   const company = sponsor ?? data.sponsorCompanyName;
 
   return (
-    <Modal open title="Please complete your details" dismissible={false} onClose={() => undefined}>
+    // 10% wider than the standard dialog (560px -> 616px); full width minus a small margin on phones.
+    <Modal open title="Please complete your details" dismissible={false} width="w-[min(616px,calc(100%-1.5rem))]" onClose={() => undefined}>
       <form
-        className="grid gap-4"
+        className="grid gap-4 sm:gap-5 [&_.ff-listbox]:max-h-48 sm:[&_.ff-listbox]:max-h-56 [&_.ff-option]:py-3 sm:[&_.ff-option]:py-2.5"
         onSubmit={(event) => {
           event.preventDefault();
           setError("");
@@ -50,7 +52,14 @@ export function ContractorDetailsPopup() {
           save.mutate({ standNumber: stand.trim(), sponsorCompanyName: company.trim() });
         }}
       >
-        <p className="text-sm leading-6 text-muted">We need two more details for your account. Both are compulsory. You only need to enter them once, and they will not be asked again on your forms.</p>
+        <div className="flex items-start gap-3 rounded-md border border-[var(--field-border)] bg-[var(--tint)] p-3 sm:p-3.5">
+          <span className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[var(--field-border)] bg-surface text-brand" aria-hidden>
+            <ClipboardList size={18} />
+          </span>
+          <p className="min-w-0 text-sm leading-6 text-muted">
+            We need two more details for your account. Both are compulsory. You only need to enter them once, and they will not be asked again on your forms.
+          </p>
+        </div>
         <ErrorNote message={error} />
         <ContractorDetailsFields
           standNumber={stand}
@@ -61,7 +70,7 @@ export function ContractorDetailsPopup() {
           onSponsorCompanyName={setSponsor}
         />
         <ModalActions>
-          <Button type="submit" variant="primary" className="col-span-2" disabled={save.isPending}>
+          <Button type="submit" variant="primary" className="col-span-2 h-11 w-full sm:h-10 sm:w-auto sm:min-w-44" disabled={save.isPending}>
             {save.isPending ? "Saving…" : "Save and continue"}
           </Button>
         </ModalActions>
