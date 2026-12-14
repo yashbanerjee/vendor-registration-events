@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link2, Paperclip, X } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ApiError, api } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
 import { useCan } from "@/lib/permissions";
@@ -313,21 +313,11 @@ function AnswerList({
                         </Field>
                         <div className="grid gap-2">
                           <div className="flex flex-wrap items-center gap-2">
-                            <label className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-border px-3 text-sm font-medium hover:bg-secondary ${uploadingField === field.id || files.length >= MAX_FILES_PER_COMMENT ? "pointer-events-none opacity-50" : ""}`}>
-                              <Paperclip size={14} aria-hidden />
-                              {uploadingField === field.id ? "Attaching…" : files.length ? "Attach more files" : "Attach files"}
-                              <input
-                                type="file"
-                                multiple
-                                className="sr-only"
-                                disabled={uploadingField === field.id || files.length >= MAX_FILES_PER_COMMENT}
-                                onChange={(event) => {
-                                  const chosen = Array.from(event.target.files ?? []);
-                                  event.target.value = "";
-                                  if (chosen.length) onAttach(field.id, chosen);
-                                }}
-                              />
-                            </label>
+                            <AttachButton
+                              label={uploadingField === field.id ? "Attaching…" : files.length ? "Attach more files" : "Attach files"}
+                              disabled={uploadingField === field.id || files.length >= MAX_FILES_PER_COMMENT}
+                              onPick={(chosen) => onAttach(field.id, chosen)}
+                            />
                             <span className="text-xs text-muted">Sent with the email. Up to {MAX_FILES_PER_COMMENT} files, 10 MB each.</span>
                           </div>
                           {files.length ? (
@@ -356,6 +346,38 @@ function AnswerList({
         );
       })}
     </div>
+  );
+}
+
+/**
+ * Opens the file picker from a button. The input is `display: none` on purpose: a visually hidden input
+ * is positioned against the page, not this scrolling panel, and the browser then scrolls the whole page to it.
+ */
+function AttachButton({ label, disabled, onPick }: { label: string; disabled: boolean; onPick: (files: File[]) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <button
+        type="button"
+        disabled={disabled}
+        className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border px-3 text-sm font-medium hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
+        onClick={() => input.current?.click()}
+      >
+        <Paperclip size={14} aria-hidden /> {label}
+      </button>
+      <input
+        ref={input}
+        type="file"
+        multiple
+        hidden
+        tabIndex={-1}
+        onChange={(event) => {
+          const chosen = Array.from(event.target.files ?? []);
+          event.target.value = "";
+          if (chosen.length) onPick(chosen);
+        }}
+      />
+    </>
   );
 }
 
