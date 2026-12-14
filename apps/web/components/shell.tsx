@@ -12,7 +12,14 @@ import { useSession } from "./providers";
 import { BrandMark } from "./brand-mark";
 import { Button, LoadingState, Modal, ModalActions } from "./ui";
 
-export type NavItem = { href: string; label: string; icon: React.ReactNode; secondary?: boolean };
+export type NavItem = {
+  href: string;
+  label: string;
+  icon: React.ReactNode;
+  secondary?: boolean;
+  /** Shown only when the signed-in user holds at least one of these permissions. */
+  permission?: string[];
+};
 
 // Every page fills the space beside the sidebar at any screen size; the gutters match the top bar's.
 const PAGE_CONTAINER = "w-full px-4 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-4 sm:px-6 lg:px-8";
@@ -153,10 +160,13 @@ export function ShellFrame({ items, home, children }: { items: NavItem[]; home: 
   if (loading) return <LoadingState label="Loading workspace…" description="Getting your account ready." />;
   if (!session) return null;
 
+  const allowed = new Set(session.permissions);
+  const visibleItems = items.filter((item) => !item.permission || item.permission.some((key) => allowed.has(key)));
+
   return (
     <div className="flex h-dvh min-h-0 overflow-hidden font-sans md:grid md:grid-cols-[auto_1fr]">
       <ShellNav
-        items={items}
+        items={visibleItems}
         home={home}
         collapsed={collapsed}
         onCollapsedChange={(next) => {

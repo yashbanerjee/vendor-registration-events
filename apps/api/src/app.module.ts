@@ -16,6 +16,7 @@ import { ErrorsModule } from "./platform/errors.module";
 import { PlatformModule } from "./platform/platform.module";
 import { PrismaModule } from "./prisma/prisma.module";
 import { StorageModule } from "./storage/storage.module";
+import { TeamModule } from "./team/team.module";
 import { WorkflowModule } from "./workflow/workflow.module";
 
 @Module({
@@ -49,6 +50,7 @@ import { WorkflowModule } from "./workflow/workflow.module";
     DocumentsModule,
     PacketsModule,
     ImportsModule,
+    TeamModule,
     ErrorsModule,
     PlatformModule,
   ],

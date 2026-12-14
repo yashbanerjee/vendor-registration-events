@@ -1,24 +1,68 @@
 "use client";
 
-import { AlertTriangle, ClipboardCheck, ClipboardList, Download, FilePenLine, Files, History, LayoutDashboard, Mail, Settings, Store, Tickets, Workflow } from "lucide-react";
-import { ShellFrame } from "@/components/shell";
+import { AlertTriangle, ClipboardCheck, ClipboardList, Download, FilePenLine, Files, History, LayoutDashboard, Lock, Mail, Settings, Store, Tickets, UsersRound, Workflow } from "lucide-react";
+import { usePathname } from "next/navigation";
+import { ShellFrame, type NavItem } from "@/components/shell";
+import { PageHeader } from "@/components/ui";
+import { useCan } from "@/lib/permissions";
 
-const items = [
+const items: NavItem[] = [
   { href: "/admin", label: "Home", icon: <LayoutDashboard size={16} /> },
-  { href: "/admin/exhibitions", label: "Events", icon: <Tickets size={16} /> },
-  { href: "/admin/vendors", label: "Contractors", icon: <Store size={16} /> },
-  { href: "/admin/forms", label: "Forms", icon: <Workflow size={16} /> },
-  { href: "/admin/reviews", label: "Check answers", icon: <ClipboardCheck size={16} /> },
-  { href: "/admin/documents", label: "Files", icon: <Files size={16} />, secondary: true },
-  { href: "/admin/submissions", label: "All answers", icon: <ClipboardList size={16} />, secondary: true },
-  { href: "/admin/exports", label: "Exports", icon: <Download size={16} />, secondary: true },
-  { href: "/admin/jobs", label: "Emails", icon: <Mail size={16} />, secondary: true },
-  { href: "/admin/email-templates", label: "Email templates", icon: <FilePenLine size={16} />, secondary: true },
-  { href: "/admin/errors", label: "Errors", icon: <AlertTriangle size={16} />, secondary: true },
-  { href: "/admin/audit", label: "History", icon: <History size={16} />, secondary: true },
-  { href: "/admin/settings", label: "Settings", icon: <Settings size={16} />, secondary: true },
+  { href: "/admin/exhibitions", label: "Events", icon: <Tickets size={16} />, permission: ["exhibitions.read"] },
+  { href: "/admin/vendors", label: "Contractors", icon: <Store size={16} />, permission: ["vendors.read"] },
+  { href: "/admin/forms", label: "Forms", icon: <Workflow size={16} />, permission: ["forms.read"] },
+  { href: "/admin/reviews", label: "Check answers", icon: <ClipboardCheck size={16} />, permission: ["submissions.review"] },
+  { href: "/admin/documents", label: "Files", icon: <Files size={16} />, secondary: true, permission: ["documents.read"] },
+  { href: "/admin/submissions", label: "All answers", icon: <ClipboardList size={16} />, secondary: true, permission: ["submissions.read"] },
+  { href: "/admin/exports", label: "Exports", icon: <Download size={16} />, secondary: true, permission: ["reports.export"] },
+  { href: "/admin/jobs", label: "Emails", icon: <Mail size={16} />, secondary: true, permission: ["jobs.read"] },
+  { href: "/admin/email-templates", label: "Email templates", icon: <FilePenLine size={16} />, secondary: true, permission: ["settings.manage"] },
+  { href: "/admin/errors", label: "Errors", icon: <AlertTriangle size={16} />, secondary: true, permission: ["jobs.read"] },
+  { href: "/admin/audit", label: "History", icon: <History size={16} />, secondary: true, permission: ["audit.read"] },
+  { href: "/admin/team", label: "Roles & team", icon: <UsersRound size={16} />, secondary: true, permission: ["users.manage"] },
+  { href: "/admin/settings", label: "Settings", icon: <Settings size={16} />, secondary: true, permission: ["settings.manage"] },
 ];
 
+// Longest prefix wins. Pages not listed here (Home, imports, etc.) are not gated by route.
+const ROUTE_ACCESS: { prefix: string; permission: string[] }[] = [
+  { prefix: "/admin/exhibitions", permission: ["exhibitions.read"] },
+  { prefix: "/admin/vendors", permission: ["vendors.read"] },
+  { prefix: "/admin/imports", permission: ["vendors.import"] },
+  { prefix: "/admin/forms", permission: ["forms.read"] },
+  { prefix: "/admin/reviews", permission: ["submissions.review"] },
+  { prefix: "/admin/documents", permission: ["documents.read"] },
+  { prefix: "/admin/submissions", permission: ["submissions.read"] },
+  { prefix: "/admin/exports", permission: ["reports.export"] },
+  { prefix: "/admin/jobs", permission: ["jobs.read"] },
+  { prefix: "/admin/errors", permission: ["jobs.read"] },
+  { prefix: "/admin/email-templates", permission: ["settings.manage"] },
+  { prefix: "/admin/audit", permission: ["audit.read"] },
+  { prefix: "/admin/team", permission: ["users.manage"] },
+  { prefix: "/admin/settings", permission: ["settings.manage"] },
+];
+
+function AccessGate({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const can = useCan();
+  const rule = ROUTE_ACCESS.filter((entry) => pathname === entry.prefix || pathname.startsWith(`${entry.prefix}/`)).sort((a, b) => b.prefix.length - a.prefix.length)[0];
+  if (rule && !can(...rule.permission)) {
+    return (
+      <div>
+        <PageHeader title="You do not have access to this page" description="Your role does not include this area. Ask an administrator if you need it." />
+        <div className="flex items-center gap-3 rounded-md border border-[var(--border)] bg-secondary p-4 text-sm text-muted">
+          <Lock size={18} aria-hidden />
+          <span>Nothing here has been changed. You can use the menu to open the areas you can access.</span>
+        </div>
+      </div>
+    );
+  }
+  return <>{children}</>;
+}
+
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
-  return <ShellFrame items={items} home="/admin">{children}</ShellFrame>;
+  return (
+    <ShellFrame items={items} home="/admin">
+      <AccessGate>{children}</AccessGate>
+    </ShellFrame>
+  );
 }

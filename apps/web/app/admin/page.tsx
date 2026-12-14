@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { api } from "@/lib/api";
+import { useCan } from "@/lib/permissions";
 import { formatDate } from "@/lib/utils";
 import { Pager, usePagedRows } from "@/components/pager";
 import { ErrorNote, LoadingState, PageHeader, StatCard, StatGrid, StatusBadge } from "@/components/ui";
@@ -18,6 +19,18 @@ type Dashboard = {
 };
 
 export default function DashboardPage() {
+  const can = useCan();
+  if (!can("reports.read")) {
+    return (
+      <div>
+        <PageHeader title="Home" description="Welcome. Use the menu on the left to open the areas your role can use." />
+      </div>
+    );
+  }
+  return <DashboardView />;
+}
+
+function DashboardView() {
   const query = useQuery({ queryKey: ["dashboard"], queryFn: () => api<Dashboard>("/dashboard") });
   const data = query.data?.data;
   const submissions = usePagedRows(data?.recentSubmissions ?? []);
