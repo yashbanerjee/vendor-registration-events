@@ -582,15 +582,19 @@ export class PlatformService {
    *  - answers.xlsx: one sheet per form, field names in the first row, one row per vendor below it
    *    (file fields show the uploaded file name; unanswered fields stay empty)
    *  - files/<vendor>/<file>: every file the vendors uploaded
+   * With an assignment id, only that one contractor's form is exported.
    */
-  async reviewQueueExport(user: AuthContext): Promise<{ filename: string; bytes: Buffer }> {
+  async reviewQueueExport(user: AuthContext, assignmentId?: string): Promise<{ filename: string; bytes: Buffer }> {
+    const single = assignmentId === undefined ? undefined : z.string().uuid().parse(assignmentId);
     const data = await this.tenant.transaction(user.organizationId, async (tx) => {
       const assignments = await tx.formAssignment.findMany({
-        where: {
-          organizationId: user.organizationId,
-          status: { in: ["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW"] },
-          vendor: { archivedAt: null, hidden: false },
-        },
+        where: single
+          ? { organizationId: user.organizationId, id: single, status: { not: "REVOKED" }, vendor: { hidden: false } }
+          : {
+              organizationId: user.organizationId,
+              status: { in: ["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW"] },
+              vendor: { archivedAt: null, hidden: false },
+            },
         include: {
           vendor: { select: { companyName: true, email: true, reference: true } },
           formVersion: { select: { versionNumber: true, schema: true, template: { select: { id: true, name: true } } } },
@@ -599,6 +603,7 @@ export class PlatformService {
         orderBy: [{ formVersion: { template: { name: "asc" } } }, { vendor: { companyName: "asc" } }],
         take: 500,
       });
+      if (single && !assignments.length) throw new NotFoundException("That form was not found.");
       const documentIds = new Set<string>();
       for (const assignment of assignments) {
         const raw = assignment.submission?.revisions[0]?.data;
@@ -614,9 +619,10 @@ export class PlatformService {
         organizationId: user.organizationId,
         actorId: user.id,
         actorRole: user.roles.join(","),
-        action: "report.review_queue_exported",
+        action: single ? "report.contractor_exported" : "report.review_queue_exported",
         resourceType: "form_assignment",
-        resourceId: user.organizationId,
+        resourceId: single ?? user.organizationId,
+        ...(single ? { vendorId: assignments[0]?.vendorId } : {}),
         newValue: { submissionCount: assignments.length, fileCount: documents.length },
       });
       return { assignments, documents };
@@ -717,7 +723,8 @@ export class PlatformService {
     }
     const bytes = await zip.generateAsync({ type: "nodebuffer", compression: "STORE" });
     const stamp = new Date().toISOString().slice(0, 10);
-    return { filename: `check-answers-${stamp}.zip`, bytes };
+    const name = single && data.assignments[0] ? safeSegment(data.assignments[0].vendor.companyName, "contractor", 60) : "check-answers";
+    return { filename: `${name}-${stamp}.zip`.replace(/"/g, ""), bytes };
   }
 
   async jobs(user: AuthContext) {

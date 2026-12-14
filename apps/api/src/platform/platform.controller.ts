@@ -65,6 +65,17 @@ export class PlatformController {
     response.send(csv);
   }
 
+  /** Zip for one contractor's form: their answers in Excel plus the files they uploaded. */
+  @Get("reports/assignment/:id/zip")
+  @RequirePermissions(PERMISSIONS.reportsExport)
+  async contractorZip(@Req() request: AuthedRequest, @Param("id") id: string, @Res() response: Response) {
+    const { filename, bytes } = await this.platform.reviewQueueExport(request.user!, id);
+    response.setHeader("Content-Type", "application/zip");
+    response.setHeader("Content-Disposition", `attachment; filename="${filename.replace(/[^\w.\- ]+/g, "_")}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+    response.setHeader("Content-Length", String(bytes.length));
+    response.send(bytes);
+  }
+
   /** All contractors with the fields of one form, for the Contractor data page. */
   @Get("reports/contractor-table")
   @RequirePermissions(PERMISSIONS.submissionsRead)

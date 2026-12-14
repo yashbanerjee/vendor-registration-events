@@ -22,6 +22,20 @@ export default function ReviewsPage() {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
 
+  const [zippingId, setZippingId] = useState("");
+  async function exportContractor(row: QueueItem) {
+    setExportError("");
+    setZippingId(row.id);
+    try {
+      const name = row.vendor.companyName.replace(/[^\w.\- ]+/g, "_").trim().slice(0, 60) || "contractor";
+      await download(`/reports/assignment/${row.id}/zip`, `${name}-${new Date().toISOString().slice(0, 10)}.zip`);
+    } catch (caught) {
+      setExportError(caught instanceof ApiError ? caught.message : "Could not export this contractor. Please try again.");
+    } finally {
+      setZippingId("");
+    }
+  }
+
   async function exportAnswers() {
     setExportError("");
     setExporting(true);
@@ -67,7 +81,7 @@ export default function ReviewsPage() {
       <ErrorNote message={exportError} className="mb-3" />
       <div className="table-wrap">
         <table className="data">
-          <thead><tr><th>Vendor</th><th>Event</th><th>Form</th><th>Status</th></tr></thead>
+          <thead><tr><th>Vendor</th><th>Event</th><th>Form</th><th>Status</th>{canExport ? <th aria-label="Zip" /> : null}</tr></thead>
           <tbody>
             {reviews.rows.map((row) => (
               <tr key={row.id}>
@@ -75,6 +89,13 @@ export default function ReviewsPage() {
                 <td data-label="Event">{formatBrandName(row.exhibition.name)}</td>
                 <td data-label="Form">{row.form.name}</td>
                 <td data-label="Status"><StatusBadge status={row.status} /></td>
+                {canExport ? (
+                  <td data-label="Download" className="sm:text-right">
+                    <Button size="sm" disabled={zippingId === row.id} onClick={() => void exportContractor(row)} title={`Download ${row.vendor.companyName}'s answers and files as a zip`}>
+                      {zippingId === row.id ? "Preparing…" : "Download zip"}
+                    </Button>
+                  </td>
+                ) : null}
               </tr>
             ))}
           </tbody>
