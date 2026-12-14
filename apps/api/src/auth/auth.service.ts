@@ -1,9 +1,10 @@
-import { ConflictException, Inject, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
 import { Algorithm, hash as argonHash, verify as argonVerify } from "@node-rs/argon2";
 import * as OTPAuth from "otpauth";
 import type { Request, Response } from "express";
 import { z } from "zod";
-import { passwordSchema } from "@vmp/shared";
+import { formSchemaDefinition, passwordSchema } from "@vmp/shared";
+import { loadStandOptions } from "../common/vendor-details";
 import { env } from "../config/env";
 import type { AuthContext } from "../common/auth";
 import { decryptString, encryptString, randomReference, randomToken, sha256 } from "../common/crypto";
@@ -44,6 +45,8 @@ const registerSchema = z
     email: z.string().trim().email().max(320),
     name: z.string().trim().min(2, "Enter your name.").max(200),
     companyName: z.string().trim().min(2, "Enter your company name.").max(200),
+    standNumber: z.string().trim().min(1, "Choose your stand number.").max(100),
+    sponsorCompanyName: z.string().trim().min(2, "Enter the sponsor / exhibitor company name.").max(200),
     phone: z
       .string()
       .trim()
@@ -359,6 +362,7 @@ export class AuthService {
           formName: link.formVersion.template.name,
           formVersion: link.formVersion.versionNumber,
           organizationName: link.organization.name,
+          standOptions: await loadStandOptions(tx, link.organizationId, formSchemaDefinition.parse(link.formVersion.schema)),
         },
       };
     });
@@ -377,6 +381,10 @@ export class AuthService {
       });
     const result = await this.tenant.unscoped(async (tx) => {
       const link = await this.findOpenRegistrationLink(tx, input.token);
+      const standOptions = await loadStandOptions(tx, link.organizationId, formSchemaDefinition.parse(link.formVersion.schema));
+      if (standOptions.length && !standOptions.includes(input.standNumber)) {
+        throw new BadRequestException("Choose a stand number from the list.");
+      }
       const existingUser = await tx.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } } });
       if (existingUser) throw accountExists();
       const existingVendor = await tx.vendor.findFirst({
@@ -397,6 +405,8 @@ export class AuthService {
             contactName,
             email,
             phone: input.phone,
+            standNumber: input.standNumber,
+            sponsorCompanyName: input.sponsorCompanyName,
             status: "ACTIVE",
             source: "SELF_REGISTERED",
           },
@@ -667,6 +677,7 @@ export class AuthService {
           select: {
             id: true,
             versionNumber: true,
+            schema: true,
             template: { select: { id: true, name: true, archivedAt: true, status: true } },
           },
         },

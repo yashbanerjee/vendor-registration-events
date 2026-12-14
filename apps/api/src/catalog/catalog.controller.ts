@@ -8,11 +8,26 @@ import { RequirePermissions } from "../common/auth";
 import type { AuthedRequest } from "../common/guards";
 import { isPreviewableMime } from "../documents/scan";
 import { CatalogService } from "./catalog.service";
+import { VendorDetailsService } from "./vendor-details.service";
 
 @ApiTags("catalog")
 @Controller()
 export class CatalogController {
-  constructor(@Inject(CatalogService) private readonly catalog: CatalogService) {}
+  constructor(
+    @Inject(CatalogService) private readonly catalog: CatalogService,
+    @Inject(VendorDetailsService) private readonly vendorDetails: VendorDetailsService,
+  ) {}
+
+  /** Contractor's own stand number and sponsor company (declared before vendors/:id so it is matched first). */
+  @Get("vendors/me/details")
+  myDetails(@Req() request: AuthedRequest) {
+    return this.vendorDetails.get(request.user!);
+  }
+
+  @Put("vendors/me/details")
+  saveMyDetails(@Req() request: AuthedRequest, @Body() body: unknown) {
+    return this.vendorDetails.save(request.user!, body);
+  }
 
   @Get("vendor-categories")
   @RequirePermissions(PERMISSIONS.vendorsRead)

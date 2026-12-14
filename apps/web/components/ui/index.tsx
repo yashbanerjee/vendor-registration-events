@@ -65,17 +65,17 @@ export function statusTone(status: string): "success" | "warning" | "danger" | "
   return "neutral";
 }
 
-export function Modal({ open, title, onClose, wide, children }: { open: boolean; title: string; onClose: () => void; wide?: boolean; children: React.ReactNode }) {
+export function Modal({ open, title, onClose, wide, dismissible = true, children }: { open: boolean; title: string; onClose: () => void; wide?: boolean; dismissible?: boolean; children: React.ReactNode }) {
   return (
-    <Dialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
+    <Dialog.Root open={open} onOpenChange={(next) => !next && dismissible && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-[#0a0c0e]/70 backdrop-blur-md" />
         <Dialog.Content className={cn("fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto overscroll-contain rounded-lg border border-[var(--field-border)] border-t-2 border-t-brand bg-surface p-4 shadow-panel sm:max-h-[calc(100dvh-4rem)] sm:p-5", wide ? "w-[min(960px,calc(100%-1.5rem))]" : "w-[min(560px,calc(100%-1.5rem))]")}>
           <div className="mb-4 flex items-start justify-between gap-3">
             <Dialog.Title className="min-w-0 flex-1 truncate text-base font-bold uppercase leading-7 tracking-[0.06em] text-[var(--heading)]" title={title}>{title}</Dialog.Title>
-            <Dialog.Close className="-mr-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md hover:bg-secondary sm:h-8 sm:w-8" aria-label="Close">
+            {dismissible ? <Dialog.Close className="-mr-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md hover:bg-secondary sm:h-8 sm:w-8" aria-label="Close">
               <X size={16} />
-            </Dialog.Close>
+            </Dialog.Close> : null}
           </div>
           {children}
         </Dialog.Content>

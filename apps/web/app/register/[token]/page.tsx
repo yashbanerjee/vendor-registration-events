@@ -9,12 +9,14 @@ import { vendorErrorMessage } from "@/lib/errors";
 import { AuthFrame, FloatingInput } from "@/components/auth-frame";
 import { Button, ErrorNote, LoadingState } from "@/components/ui";
 import { useSession } from "@/components/providers";
+import { ContractorDetailsFields } from "@/components/contractor-details-fields";
 
 type Preview = {
   exhibitionName: string;
   formName: string;
   formVersion: number;
   organizationName: string;
+  standOptions: string[];
 };
 
 const MIN_PASSWORD_LENGTH = 7;
@@ -29,6 +31,8 @@ export default function RegisterPage() {
   const [name, setName] = useState("");
   const [companyName, setCompanyName] = useState("");
   const [phone, setPhone] = useState("");
+  const [standNumber, setStandNumber] = useState("");
+  const [sponsorCompanyName, setSponsorCompanyName] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
@@ -56,6 +60,14 @@ export default function RegisterPage() {
       setError("Enter your company name.");
       return;
     }
+    if (!standNumber.trim()) {
+      setError("Choose your stand number.");
+      return;
+    }
+    if (sponsorCompanyName.trim().length < 2) {
+      setError("Enter the sponsor / exhibitor company name.");
+      return;
+    }
     if (password.length <= 6) {
       setError("Password must be more than 6 characters.");
       return;
@@ -75,6 +87,8 @@ export default function RegisterPage() {
           name,
           companyName: companyName.trim(),
           phone,
+          standNumber: standNumber.trim(),
+          sponsorCompanyName: sponsorCompanyName.trim(),
           password,
           confirmPassword,
         }),
@@ -124,6 +138,14 @@ export default function RegisterPage() {
           <FloatingInput label="Your name" required value={name} onChange={(event) => setName(event.target.value)} disabled={pending} autoComplete="name" />
           <FloatingInput label="Company name" required value={companyName} onChange={(event) => setCompanyName(event.target.value)} disabled={pending} autoComplete="organization" />
           <FloatingInput label="Mobile number" type="tel" required value={phone} onChange={(event) => setPhone(event.target.value)} disabled={pending} autoComplete="tel" />
+          <ContractorDetailsFields
+            standNumber={standNumber}
+            sponsorCompanyName={sponsorCompanyName}
+            standOptions={preview.standOptions ?? []}
+            disabled={pending}
+            onStandNumber={setStandNumber}
+            onSponsorCompanyName={setSponsorCompanyName}
+          />
           <FloatingInput
             label="Password"
             type="password"

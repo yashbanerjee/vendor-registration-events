@@ -7,6 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { api } from "@/lib/api";
 import { vendorErrorMessage } from "@/lib/errors";
+import { ContractorDetailsPopup } from "@/components/contractor-details-popup";
 import { DeadlineCountdown } from "@/components/deadline-countdown";
 import type { VendorAssignment } from "@/components/vendor-assignment-form";
 import { Button, EmptyState, ErrorNote, LoadingState, Notice, StatusBadge } from "@/components/ui";
@@ -35,6 +36,7 @@ function MasterForm() {
         <p className="text-sm leading-6 text-muted">Each form shows how many questions are finished. Press Continue to fill one in, then Send when it is ready.</p>
       </header>
 
+      <ContractorDetailsPopup />
       <Notice message={submitted ? "Your form was submitted." : ""} />
       <ErrorNote
         message={

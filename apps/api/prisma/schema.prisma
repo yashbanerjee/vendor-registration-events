@@ -272,6 +272,9 @@ model Vendor {
   postalCode       String       @default("") @map("postal_code")
   country          String       @default("")
   category         String       @default("")
+  /// Collected at registration (or from a dashboard popup for older accounts). Empty means "not provided yet".
+  standNumber        String     @default("") @map("stand_number")
+  sponsorCompanyName String     @default("") @map("sponsor_company_name")
   status           VendorStatus @default(INVITED)
   source           VendorSource @default(MANUAL)
   /// Demo/test contractors are hidden from every admin list, count, export and email.
