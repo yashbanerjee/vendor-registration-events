@@ -55,12 +55,6 @@ type ImportResult = { id: string; filename: string; createdCount: number; skippe
 const emptyVendor = { companyName: "", contactName: "", email: "", phone: "", exhibitionId: "", formVersionId: "" };
 const helper = createColumnHelper<Vendor>();
 
-function formLabel(vendor: Vendor) {
-  const assignment = vendor.assignments[0];
-  if (!assignment) return "None";
-  return `${assignment.formVersion.template.name} v${assignment.formVersion.versionNumber}`;
-}
-
 const CLOSED_ASSIGNMENT = new Set(["APPROVED", "REVOKED", "REJECTED"]);
 /** Must match API INVITE_RESEND_COOLDOWN_MS — no Send again within 30 minutes of the last send. */
 const INVITE_RESEND_COOLDOWN_MS = 30 * 60 * 1000;
@@ -572,7 +566,6 @@ export default function VendorsPage() {
           : <span className="text-xs text-muted">—</span>;
       },
     }),
-    helper.display({ id: "form", header: "Form", cell: (info) => formLabel(info.row.original) }),
     helper.display({
       id: "mail",
       header: "Mail",
