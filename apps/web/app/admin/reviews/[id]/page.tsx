@@ -369,7 +369,7 @@ function AttachButton({ label, disabled, onPick }: { label: string; disabled: bo
         ref={input}
         type="file"
         multiple
-        hidden
+        className="hidden"
         tabIndex={-1}
         onChange={(event) => {
           const chosen = Array.from(event.target.files ?? []);
