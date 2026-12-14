@@ -8,6 +8,7 @@ import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, LoadingState, Modal, PageHeader, StatusBadge, inputClass } from "@/components/ui";
 import { formatBrandName } from "@/lib/utils";
 import { useCan } from "@/lib/permissions";
+import { ShareLinkDialog } from "@/components/share-link-dialog";
 
 type QueueItem = { id: string; status: string; vendor: { companyName: string }; exhibition: { name: string }; form: { name: string }; submittedAt: string | null };
 type Option = { id: string; name?: string; companyName?: string; code?: string; versions?: { id: string; versionNumber: number }[] };
@@ -23,6 +24,7 @@ export default function ReviewsPage() {
   const [exportError, setExportError] = useState("");
 
   const [zippingId, setZippingId] = useState("");
+  const [sharing, setSharing] = useState<QueueItem | null>(null);
   async function exportContractor(row: QueueItem) {
     setExportError("");
     setZippingId(row.id);
@@ -79,6 +81,7 @@ export default function ReviewsPage() {
         ) : undefined}
       />
       <ErrorNote message={exportError} className="mb-3" />
+      {sharing ? <ShareLinkDialog open assignmentId={sharing.id} companyName={sharing.vendor.companyName} onClose={() => setSharing(null)} /> : null}
       <div className="table-wrap">
         <table className="data">
           <thead><tr><th>Vendor</th><th>Event</th><th>Form</th><th>Status</th>{canExport ? <th aria-label="Zip" /> : null}</tr></thead>
@@ -91,6 +94,7 @@ export default function ReviewsPage() {
                 <td data-label="Status"><StatusBadge status={row.status} /></td>
                 {canExport ? (
                   <td data-label="Download" className="sm:text-right">
+                    <Button size="sm" className="mr-2" onClick={() => setSharing(row)} title={`Create a view-only link to ${row.vendor.companyName}'s submitted form`}>Share link</Button>
                     <Button size="sm" disabled={zippingId === row.id} onClick={() => void exportContractor(row)} title={`Download ${row.vendor.companyName}'s answers and files as a zip`}>
                       {zippingId === row.id ? "Preparing…" : "Download zip"}
                     </Button>

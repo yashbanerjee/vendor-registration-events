@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link2 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
@@ -10,7 +11,9 @@ import { useCan } from "@/lib/permissions";
 import { InlineFilePreview, RemoteFileLink } from "@/components/file-preview";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, LoadingState, Modal, ModalActions, Notice, PageHeader, StatusBadge, textareaClass } from "@/components/ui";
-import { COUNTRIES, isFieldVisible, type FormField, type FormSchemaDefinition } from "@vmp/shared";
+import { isFieldVisible, type FormField, type FormSchemaDefinition } from "@vmp/shared";
+import { displayAnswer, fileEntries } from "@/lib/answer-text";
+import { ShareLinkDialog } from "@/components/share-link-dialog";
 
 type Review = {
   data: {
@@ -38,6 +41,7 @@ export default function ReviewDetailPage() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [confirmCorrection, setConfirmCorrection] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const review = query.data?.data;
   const markedIds = Object.entries(marked).filter(([, on]) => on).map(([fieldId]) => fieldId);
   const readyFields = markedIds
@@ -96,7 +100,13 @@ export default function ReviewDetailPage() {
   const reviewable = canReview && (review.status === "SUBMITTED_PENDING_REVIEW" || review.status === "RESUBMITTED_PENDING_REVIEW");
   return (
     <div>
-      <PageHeader title={review.vendor.companyName} description={`${review.form.name} v${review.form.versionNumber} · ${review.exhibition.name}`} actions={<StatusBadge status={review.status} />} />
+      <PageHeader title={review.vendor.companyName} description={`${review.form.name} v${review.form.versionNumber} · ${review.exhibition.name}`} actions={(
+        <div className="flex flex-wrap items-center gap-2">
+          {can("reports.export") ? <Button size="sm" onClick={() => setShareOpen(true)}><Link2 size={14} aria-hidden /> Share link</Button> : null}
+          <StatusBadge status={review.status} />
+        </div>
+      )} />
+      <ShareLinkDialog open={shareOpen} assignmentId={review.id} companyName={review.vendor.companyName} onClose={() => setShareOpen(false)} />
       <p className="mb-4 break-words text-sm text-muted">{[review.vendor.contactName, review.vendor.email, review.exhibition.venue].filter(Boolean).join(" · ")}</p>
       <ErrorNote className="mb-3" message={error} />
       <Notice message={message} />
@@ -276,40 +286,4 @@ function Answer({ field, value }: { field: FormField; value: unknown }) {
     );
   }
   return <p className="whitespace-pre-wrap break-words text-sm">{text}</p>;
-}
-
-function displayAnswer(field: FormField, value: unknown): string {
-  if (value == null || value === "") return "";
-  if (field.type === "toggle") return value ? "Yes" : "No";
-  if (field.type === "country" && typeof value === "string") return COUNTRIES.find((country) => country.code === value)?.name ?? value;
-  if ((field.type === "select" || field.type === "radio") && typeof value === "string") {
-    return field.options?.find((option) => option.value === value)?.label ?? value;
-  }
-  if ((field.type === "multiselect" || field.type === "checkbox") && Array.isArray(value)) {
-    return value.map((item) => field.options?.find((option) => option.value === String(item))?.label ?? String(item)).join(", ");
-  }
-  if (Array.isArray(value)) return value.map((item) => (typeof item === "object" ? fileName(item) : String(item))).filter(Boolean).join(", ");
-  if (typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    if ("filename" in record) return fileName(record);
-    return Object.values(record).filter((item) => item != null && item !== "").map(String).join(", ");
-  }
-  return String(value);
-}
-
-function fileEntries(value: unknown): { documentId: string; filename: string }[] {
-  const items = Array.isArray(value) ? value : value ? [value] : [];
-  return items.flatMap((item) => {
-    if (!item || typeof item !== "object") return [];
-    const record = item as { documentId?: unknown; filename?: unknown };
-    const filename = typeof record.filename === "string" && record.filename ? record.filename : "Uploaded file";
-    const documentId = typeof record.documentId === "string" ? record.documentId : "";
-    return [{ documentId, filename }];
-  });
-}
-
-function fileName(value: unknown) {
-  if (!value || typeof value !== "object" || !("filename" in value)) return "";
-  const name = (value as { filename?: unknown }).filename;
-  return typeof name === "string" ? name : "Uploaded file";
 }

@@ -15,6 +15,7 @@ import { JobsModule } from "./jobs/jobs.module";
 import { ErrorsModule } from "./platform/errors.module";
 import { PlatformModule } from "./platform/platform.module";
 import { PrismaModule } from "./prisma/prisma.module";
+import { ShareModule } from "./share/share.module";
 import { StorageModule } from "./storage/storage.module";
 import { TeamModule } from "./team/team.module";
 import { WorkflowModule } from "./workflow/workflow.module";
@@ -51,6 +52,7 @@ import { WorkflowModule } from "./workflow/workflow.module";
     PacketsModule,
     ImportsModule,
     TeamModule,
+    ShareModule,
     ErrorsModule,
     PlatformModule,
   ],

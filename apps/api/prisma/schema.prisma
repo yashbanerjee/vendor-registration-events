@@ -120,61 +120,62 @@ model Organization {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  users        User[]
-  vendors      Vendor[]
-  exhibitions  Exhibition[]
-  templates    FormTemplate[]
-  formAssets   FormAsset[]
-  versions     FormVersion[]
-  assignments  FormAssignment[]
-  invitations  Invitation[]
-  submissions  Submission[]
-  revisions    SubmissionRevision[]
-  corrections  CorrectionRequest[]
-  documents    Document[]
-  notifications Notification[]
-  emails       EmailMessage[]
-  outbox       OutboxEvent[]
-  audits       AuditLog[]
-  imports      ImportJob[]
-  reviewNotes  ReviewNote[]
-  vendorCategories VendorCategory[]
-  exhibitionForms ExhibitionForm[]
+  users                 User[]
+  vendors               Vendor[]
+  exhibitions           Exhibition[]
+  templates             FormTemplate[]
+  formAssets            FormAsset[]
+  versions              FormVersion[]
+  assignments           FormAssignment[]
+  invitations           Invitation[]
+  submissions           Submission[]
+  revisions             SubmissionRevision[]
+  corrections           CorrectionRequest[]
+  documents             Document[]
+  notifications         Notification[]
+  emails                EmailMessage[]
+  outbox                OutboxEvent[]
+  audits                AuditLog[]
+  imports               ImportJob[]
+  reviewNotes           ReviewNote[]
+  vendorCategories      VendorCategory[]
+  exhibitionForms       ExhibitionForm[]
   exhibitionFormReturns ExhibitionFormReturn[]
-  exhibitionFormFiles ExhibitionFormFile[]
-  clientErrors ClientErrorEvent[]
-  registrationLinks RegistrationLink[]
+  exhibitionFormFiles   ExhibitionFormFile[]
+  clientErrors          ClientErrorEvent[]
+  registrationLinks     RegistrationLink[]
+  shareLinks            ShareLink[]
 
   @@map("organizations")
 }
 
 model Permission {
-  id    String @id @default(uuid()) @db.Uuid
-  key   String @unique
+  id    String           @id @default(uuid()) @db.Uuid
+  key   String           @unique
   roles RolePermission[]
 
   @@map("permissions")
 }
 
 model Role {
-  id          String           @id @default(uuid()) @db.Uuid
-  name        String           @unique
-  description String           @default("")
-  isSystem    Boolean          @default(false) @map("is_system")
-  organizationId String?       @map("organization_id") @db.Uuid
-  createdById String?          @map("created_by_id") @db.Uuid
-  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  users       UserRole[]
-  permissions RolePermission[]
+  id             String           @id @default(uuid()) @db.Uuid
+  name           String           @unique
+  description    String           @default("")
+  isSystem       Boolean          @default(false) @map("is_system")
+  organizationId String?          @map("organization_id") @db.Uuid
+  createdById    String?          @map("created_by_id") @db.Uuid
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  users          UserRole[]
+  permissions    RolePermission[]
 
   @@index([organizationId])
   @@map("roles")
 }
 
 model RolePermission {
-  roleId       String @map("role_id") @db.Uuid
-  permissionId String @map("permission_id") @db.Uuid
+  roleId       String     @map("role_id") @db.Uuid
+  permissionId String     @map("permission_id") @db.Uuid
   role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
   permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
 
@@ -183,23 +184,23 @@ model RolePermission {
 }
 
 model User {
-  id             String     @id @default(uuid()) @db.Uuid
-  organizationId String     @map("organization_id") @db.Uuid
-  email          String
-  name           String
-  passwordHash   String?    @map("password_hash")
+  id                 String     @id @default(uuid()) @db.Uuid
+  organizationId     String     @map("organization_id") @db.Uuid
+  email              String
+  name               String
+  passwordHash       String?    @map("password_hash")
   status             UserStatus @default(INVITED)
   mustChangePassword Boolean    @default(false) @map("must_change_password")
   vendorId           String?    @map("vendor_id") @db.Uuid
-  mfaEnabled     Boolean    @default(false) @map("mfa_enabled")
-  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  mfaEnabled         Boolean    @default(false) @map("mfa_enabled")
+  createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  organization Organization @relation(fields: [organizationId], references: [id])
-  vendor       Vendor?      @relation(fields: [vendorId], references: [id])
-  roles        UserRole[]
-  sessions     Session[]
-  mfa          MfaSecret?
+  organization  Organization   @relation(fields: [organizationId], references: [id])
+  vendor        Vendor?        @relation(fields: [vendorId], references: [id])
+  roles         UserRole[]
+  sessions      Session[]
+  mfa           MfaSecret?
   mfaChallenges MfaChallenge[]
   notifications Notification[]
 
@@ -212,8 +213,8 @@ model User {
 model UserRole {
   userId String @map("user_id") @db.Uuid
   roleId String @map("role_id") @db.Uuid
-  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
-  role   Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
 
   @@id([userId, roleId])
   @@map("user_roles")
@@ -257,33 +258,33 @@ model MfaChallenge {
 }
 
 model Vendor {
-  id               String       @id @default(uuid()) @db.Uuid
-  organizationId   String       @map("organization_id") @db.Uuid
-  reference        String
-  companyName      String       @map("company_name")
-  contactName      String       @map("contact_name")
-  email            String
-  additionalEmails String[]     @default([]) @map("additional_emails")
-  phone            String       @default("")
-  addressLine1     String       @default("") @map("address_line1")
-  addressLine2     String       @default("") @map("address_line2")
-  city             String       @default("")
-  region           String       @default("")
-  postalCode       String       @default("") @map("postal_code")
-  country          String       @default("")
-  category         String       @default("")
+  id                 String       @id @default(uuid()) @db.Uuid
+  organizationId     String       @map("organization_id") @db.Uuid
+  reference          String
+  companyName        String       @map("company_name")
+  contactName        String       @map("contact_name")
+  email              String
+  additionalEmails   String[]     @default([]) @map("additional_emails")
+  phone              String       @default("")
+  addressLine1       String       @default("") @map("address_line1")
+  addressLine2       String       @default("") @map("address_line2")
+  city               String       @default("")
+  region             String       @default("")
+  postalCode         String       @default("") @map("postal_code")
+  country            String       @default("")
+  category           String       @default("")
   /// Collected at registration (or from a dashboard popup for older accounts). Empty means "not provided yet".
-  standNumber        String     @default("") @map("stand_number")
-  sponsorCompanyName String     @default("") @map("sponsor_company_name")
-  status           VendorStatus @default(INVITED)
-  source           VendorSource @default(MANUAL)
+  standNumber        String       @default("") @map("stand_number")
+  sponsorCompanyName String       @default("") @map("sponsor_company_name")
+  status             VendorStatus @default(INVITED)
+  source             VendorSource @default(MANUAL)
   /// Demo/test contractors are hidden from every admin list, count, export and email.
-  hidden           Boolean      @default(false)
-  archivedAt       DateTime?    @map("archived_at") @db.Timestamptz(6)
-  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  hidden             Boolean      @default(false)
+  archivedAt         DateTime?    @map("archived_at") @db.Timestamptz(6)
+  createdAt          DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  organization Organization      @relation(fields: [organizationId], references: [id])
+  organization Organization           @relation(fields: [organizationId], references: [id])
   users        User[]
   exhibitions  VendorExhibition[]
   assignments  FormAssignment[]
@@ -344,12 +345,12 @@ model Exhibition {
   createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  organization Organization       @relation(fields: [organizationId], references: [id])
-  vendors      VendorExhibition[]
-  assignments  FormAssignment[]
-  templates    FormTemplate[]
-  documents    Document[]
-  pdfForms     ExhibitionForm[]
+  organization      Organization       @relation(fields: [organizationId], references: [id])
+  vendors           VendorExhibition[]
+  assignments       FormAssignment[]
+  templates         FormTemplate[]
+  documents         Document[]
+  pdfForms          ExhibitionForm[]
   registrationLinks RegistrationLink[]
 
   @@unique([organizationId, id])
@@ -398,9 +399,9 @@ model ExhibitionFormReturn {
   createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  organization Organization        @relation(fields: [organizationId], references: [id])
-  form         ExhibitionForm      @relation(fields: [organizationId, exhibitionFormId], references: [organizationId, id], onDelete: Cascade)
-  vendor       Vendor              @relation(fields: [organizationId, vendorId], references: [organizationId, id], onDelete: Cascade)
+  organization Organization         @relation(fields: [organizationId], references: [id])
+  form         ExhibitionForm       @relation(fields: [organizationId, exhibitionFormId], references: [organizationId, id], onDelete: Cascade)
+  vendor       Vendor               @relation(fields: [organizationId, vendorId], references: [organizationId, id], onDelete: Cascade)
   files        ExhibitionFormFile[]
 
   @@unique([organizationId, id])
@@ -463,9 +464,9 @@ model FormTemplate {
   updatedAt      DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
   archivedAt     DateTime?          @map("archived_at") @db.Timestamptz(6)
 
-  organization Organization @relation(fields: [organizationId], references: [id])
-  exhibition   Exhibition?  @relation(fields: [exhibitionId], references: [id])
-  vendor       Vendor?      @relation(fields: [vendorId], references: [id])
+  organization Organization  @relation(fields: [organizationId], references: [id])
+  exhibition   Exhibition?   @relation(fields: [exhibitionId], references: [id])
+  vendor       Vendor?       @relation(fields: [vendorId], references: [id])
   versions     FormVersion[]
   assets       FormAsset[]
 
@@ -504,10 +505,10 @@ model FormVersion {
   publishedById  String   @map("published_by_id") @db.Uuid
   publishedAt    DateTime @default(now()) @map("published_at") @db.Timestamptz(6)
 
-  organization Organization     @relation(fields: [organizationId], references: [id])
-  template     FormTemplate     @relation(fields: [organizationId, templateId], references: [organizationId, id])
-  assignments  FormAssignment[]
-  revisions    SubmissionRevision[]
+  organization      Organization         @relation(fields: [organizationId], references: [id])
+  template          FormTemplate         @relation(fields: [organizationId, templateId], references: [organizationId, id])
+  assignments       FormAssignment[]
+  revisions         SubmissionRevision[]
   registrationLinks RegistrationLink[]
 
   @@unique([organizationId, id])
@@ -515,7 +516,9 @@ model FormVersion {
   @@map("form_versions")
 }
 
-/** One shared public link for an event + form. Vendors self-register and get that form assigned. */
+/**
+ * One shared public link for an event + form. Vendors self-register and get that form assigned.
+ */
 model RegistrationLink {
   id             String    @id @default(uuid()) @db.Uuid
   organizationId String    @map("organization_id") @db.Uuid
@@ -538,23 +541,46 @@ model RegistrationLink {
   @@map("registration_links")
 }
 
+/// A read-only link to one submitted form, shared with people who have no account.
+model ShareLink {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  assignmentId   String    @map("assignment_id") @db.Uuid
+  tokenHash      String    @unique @map("token_hash")
+  /// The link itself, encrypted, so an admin can copy it again later.
+  tokenCipher    String    @map("token_cipher")
+  label          String    @default("")
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt      DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdById    String?   @map("created_by_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastViewedAt   DateTime? @map("last_viewed_at") @db.Timestamptz(6)
+  viewCount      Int       @default(0) @map("view_count")
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  assignment   FormAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, assignmentId])
+  @@map("share_links")
+}
+
 model FormAssignment {
-  id              String           @id @default(uuid()) @db.Uuid
-  organizationId  String           @map("organization_id") @db.Uuid
-  vendorId        String           @map("vendor_id") @db.Uuid
-  exhibitionId    String           @map("exhibition_id") @db.Uuid
-  formVersionId   String           @map("form_version_id") @db.Uuid
-  status          AssignmentStatus @default(INVITED)
-  deadline        DateTime?        @db.Timestamptz(6)
-  invitationSentAt DateTime?       @map("invitation_sent_at") @db.Timestamptz(6)
-  lockVersion     Int              @default(0) @map("lock_version")
-  submittedAt     DateTime?        @map("submitted_at") @db.Timestamptz(6)
-  approvedAt      DateTime?        @map("approved_at") @db.Timestamptz(6)
-  approvedById    String?          @map("approved_by_id") @db.Uuid
-  approvedRevisionId String?       @map("approved_revision_id") @db.Uuid
-  createdById     String           @map("created_by_id") @db.Uuid
-  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                 String           @id @default(uuid()) @db.Uuid
+  organizationId     String           @map("organization_id") @db.Uuid
+  vendorId           String           @map("vendor_id") @db.Uuid
+  exhibitionId       String           @map("exhibition_id") @db.Uuid
+  formVersionId      String           @map("form_version_id") @db.Uuid
+  status             AssignmentStatus @default(INVITED)
+  deadline           DateTime?        @db.Timestamptz(6)
+  invitationSentAt   DateTime?        @map("invitation_sent_at") @db.Timestamptz(6)
+  lockVersion        Int              @default(0) @map("lock_version")
+  submittedAt        DateTime?        @map("submitted_at") @db.Timestamptz(6)
+  approvedAt         DateTime?        @map("approved_at") @db.Timestamptz(6)
+  approvedById       String?          @map("approved_by_id") @db.Uuid
+  approvedRevisionId String?          @map("approved_revision_id") @db.Uuid
+  createdById        String           @map("created_by_id") @db.Uuid
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   organization Organization @relation(fields: [organizationId], references: [id])
   vendor       Vendor       @relation(fields: [organizationId, vendorId], references: [organizationId, id])
@@ -563,6 +589,7 @@ model FormAssignment {
   invitations  Invitation[]
   submission   Submission?
   documents    Document[]
+  shareLinks   ShareLink[]
 
   @@unique([organizationId, id])
   @@unique([vendorId, exhibitionId, formVersionId])
@@ -572,19 +599,19 @@ model FormAssignment {
 }
 
 model Invitation {
-  id             String             @id @default(uuid()) @db.Uuid
-  organizationId String             @map("organization_id") @db.Uuid
+  id             String            @id @default(uuid()) @db.Uuid
+  organizationId String            @map("organization_id") @db.Uuid
   purpose        InvitationPurpose
   email          String
-  tokenHash      String             @unique @map("token_hash")
-  vendorId       String?            @map("vendor_id") @db.Uuid
-  assignmentId   String?            @map("assignment_id") @db.Uuid
-  userId         String?            @map("user_id") @db.Uuid
-  expiresAt      DateTime           @map("expires_at") @db.Timestamptz(6)
-  usedAt         DateTime?          @map("used_at") @db.Timestamptz(6)
-  revokedAt      DateTime?          @map("revoked_at") @db.Timestamptz(6)
-  createdById    String?            @map("created_by_id") @db.Uuid
-  createdAt      DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  tokenHash      String            @unique @map("token_hash")
+  vendorId       String?           @map("vendor_id") @db.Uuid
+  assignmentId   String?           @map("assignment_id") @db.Uuid
+  userId         String?           @map("user_id") @db.Uuid
+  expiresAt      DateTime          @map("expires_at") @db.Timestamptz(6)
+  usedAt         DateTime?         @map("used_at") @db.Timestamptz(6)
+  revokedAt      DateTime?         @map("revoked_at") @db.Timestamptz(6)
+  createdById    String?           @map("created_by_id") @db.Uuid
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
 
   organization Organization    @relation(fields: [organizationId], references: [id])
   assignment   FormAssignment? @relation(fields: [assignmentId], references: [id])
@@ -642,8 +669,8 @@ model CorrectionRequest {
   createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   resolvedAt     DateTime?        @map("resolved_at") @db.Timestamptz(6)
 
-  organization Organization @relation(fields: [organizationId], references: [id])
-  submission   Submission   @relation(fields: [organizationId, submissionId], references: [organizationId, id])
+  organization Organization             @relation(fields: [organizationId], references: [id])
+  submission   Submission               @relation(fields: [organizationId, submissionId], references: [organizationId, id])
   fields       CorrectionRequestField[]
 
   @@index([organizationId, status])
@@ -708,19 +735,19 @@ model Document {
 }
 
 model DocumentVersion {
-  id           String   @id @default(uuid()) @db.Uuid
-  organizationId String @map("organization_id") @db.Uuid
-  documentId   String   @map("document_id") @db.Uuid
-  versionNumber Int     @map("version_number")
-  storageKey   String   @map("storage_key")
-  filename     String
-  mimeType     String   @map("mime_type")
-  sizeBytes    Int      @map("size_bytes")
-  checksum     String
-  uploadedById String   @map("uploaded_by_id") @db.Uuid
-  scanStatus   String   @default("pending") @map("scan_status")
-  scanDetails  String   @default("") @map("scan_details")
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  documentId     String   @map("document_id") @db.Uuid
+  versionNumber  Int      @map("version_number")
+  storageKey     String   @map("storage_key")
+  filename       String
+  mimeType       String   @map("mime_type")
+  sizeBytes      Int      @map("size_bytes")
+  checksum       String
+  uploadedById   String   @map("uploaded_by_id") @db.Uuid
+  scanStatus     String   @default("pending") @map("scan_status")
+  scanDetails    String   @default("") @map("scan_details")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
 
@@ -747,24 +774,24 @@ model Notification {
 }
 
 model ClientErrorEvent {
-  id             String   @id @default(uuid()) @db.Uuid
-  organizationId String   @map("organization_id") @db.Uuid
-  userId         String?  @map("user_id") @db.Uuid
-  vendorId       String?  @map("vendor_id") @db.Uuid
-  userEmail      String   @default("") @map("user_email")
-  userName       String   @default("") @map("user_name")
-  companyName    String   @default("") @map("company_name")
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  userId         String?   @map("user_id") @db.Uuid
+  vendorId       String?   @map("vendor_id") @db.Uuid
+  userEmail      String    @default("") @map("user_email")
+  userName       String    @default("") @map("user_name")
+  companyName    String    @default("") @map("company_name")
   source         String
-  method         String   @default("")
+  method         String    @default("")
   path           String
-  statusCode     Int?     @map("status_code")
-  code           String   @default("")
+  statusCode     Int?      @map("status_code")
+  code           String    @default("")
   message        String
   details        Json?
-  correlationId  String   @default("") @map("correlation_id")
-  userAgent      String   @default("") @map("user_agent")
+  correlationId  String    @default("") @map("correlation_id")
+  userAgent      String    @default("") @map("user_agent")
   alertedAt      DateTime? @map("alerted_at") @db.Timestamptz(6)
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   organization Organization @relation(fields: [organizationId], references: [id])
 
@@ -866,7 +893,7 @@ model ImportJob {
   createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   completedAt    DateTime?    @map("completed_at") @db.Timestamptz(6)
 
-  organization Organization  @relation(fields: [organizationId], references: [id])
+  organization Organization   @relation(fields: [organizationId], references: [id])
   rows         ImportJobRow[]
 
   @@index([organizationId, createdAt])

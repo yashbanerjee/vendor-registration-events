@@ -1,7 +1,7 @@
 "use client";
 
 import { Lock } from "lucide-react";
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { COUNTRIES, isFieldVisible, type FormField, type FormSchemaDefinition } from "@vmp/shared";
 import { FileLink, RemoteFileLink } from "./file-preview";
 import { SEARCHABLE_SELECT_MIN_OPTIONS, SearchableSelect } from "./searchable-select";
@@ -11,6 +11,13 @@ import { UploadStatus, UploadTick, inputClass } from "@/components/ui";
 import { cn } from "@/lib/utils";
 
 type Upload = (field: FormField, file: File) => Promise<{ documentId: string; filename: string }>;
+
+/**
+ * Read-only presentation of a finished form (the shared-link page). The form looks exactly the same,
+ * but there are no upload boxes or "Locked" tags, and tapping a document name calls `onOpenFile`.
+ */
+export type FormView = { onOpenFile: (documentId: string, filename: string) => void };
+const FormViewContext = createContext<FormView | null>(null);
 
 /**
  * Draws a form the way the parent registration site does: a centered section title with the
@@ -34,6 +41,7 @@ export function FormRenderer({
   visibleSectionId,
   documentTable,
   bare,
+  view,
 }: {
   schema: FormSchemaDefinition;
   values: Record<string, unknown>;
@@ -51,10 +59,13 @@ export function FormRenderer({
   visibleSectionId?: string | null;
   documentTable?: boolean;
   bare?: boolean;
+  /** Turns the form into a read-only view. See `FormView`. */
+  view?: FormView;
 }) {
   const byId = new Map(schema.fields.map((field) => [field.id, field]));
   const sections = [...schema.sections].sort((a, b) => a.order - b.order).filter((section) => !visibleSectionId || section.id === visibleSectionId);
   return (
+    <FormViewContext.Provider value={view ?? null}>
     <div className={cn("grid min-w-0 grid-cols-1", bare ? "" : "gap-4")}>
       {sections.map((section) => {
         const visible = schema.fields
@@ -63,7 +74,7 @@ export function FormRenderer({
           .filter((field) => isFieldVisible(field, values, byId));
         const groups = groupFields(visible, Boolean(documentTable), section.title);
         const hasRequired = visible.some((field) => field.required);
-        const showMandatoryLegend = hasRequired && !/mandatory/i.test(section.description || "");
+        const showMandatoryLegend = hasRequired && !view && !/mandatory/i.test(section.description || "");
         const sectionSelected = selectedSectionId === section.id && !selectedFieldId;
         return (
           <section key={section.id} className={bare ? "min-w-0" : "panel min-w-0 px-4 pb-6 sm:px-6 sm:pb-8"}>
@@ -141,6 +152,7 @@ export function FormRenderer({
         );
       })}
     </div>
+    </FormViewContext.Provider>
   );
 }
 
@@ -195,10 +207,13 @@ function isWide(field: FormField) {
 }
 
 function RequiredMark({ field }: { field: FormField }) {
-  return field.required ? <span className="req"> *</span> : null;
+  const view = useContext(FormViewContext);
+  return field.required && !view ? <span className="req"> *</span> : null;
 }
 
 function LockedTag() {
+  const view = useContext(FormViewContext);
+  if (view) return null;
   return <span className="ml-2 whitespace-nowrap text-xs font-medium text-dim">Locked</span>;
 }
 
@@ -307,6 +322,7 @@ function DocumentTable({
   onChange?: (fieldId: string, value: unknown) => void;
   onUpload?: Upload;
 }) {
+  const view = useContext(FormViewContext);
   // grid-cols-1 is minmax(0, 1fr): a long file name must truncate, not widen the card past the screen.
   return (
     <div className="grid min-w-0 grid-cols-1 gap-4">
@@ -329,7 +345,7 @@ function DocumentTable({
               selectedFieldId === field.id ? "outline outline-2 outline-offset-2 outline-[var(--brand)]" : "",
             )}
           >
-            <p className="eyebrow">{field.required ? "Document required" : "Optional"}</p>
+            <p className="eyebrow">{view ? "Document" : field.required ? "Document required" : "Optional"}</p>
             <h3 className="mt-1.5 break-words text-base font-semibold leading-6 text-[var(--heading)]">
               {field.label}
               <RequiredMark field={field} />
@@ -338,7 +354,7 @@ function DocumentTable({
 
             {field.description ? <p className="form-help">{field.description}</p> : null}
 
-            {template?.assetId && template.filename ? (
+            {!view && template?.assetId && template.filename ? (
               <div className="mt-3 min-w-0 rounded-md border border-border bg-[var(--tint)] px-3 py-2.5">
                 <p className="eyebrow">Template</p>
                 <div className="mt-1 min-w-0">
@@ -390,6 +406,7 @@ function FieldControl({
   onChange?: (fieldId: string, value: unknown) => void;
   onUpload?: Upload;
 }) {
+  const view = useContext(FormViewContext);
   if (field.type === "heading") return <h3 className="form-subhead">{field.label}</h3>;
   if (field.type === "info") return <UndertakingCopy text={field.description || field.label} />;
 
@@ -443,7 +460,7 @@ function FieldControl({
     return (
       <>
         {hideLabel ? null : <label htmlFor={id} className="field-label field-label--file">{heading}</label>}
-        {template?.assetId && template.filename ? (
+        {!view && template?.assetId && template.filename ? (
           <div className="mb-3 min-w-0 rounded-md border border-border bg-[var(--tint)] px-3 py-2.5">
             <p className="eyebrow">Template</p>
             <div className="mt-1 min-w-0">
@@ -660,6 +677,7 @@ function FileField({
   onChange: (value: unknown) => void;
   onUpload?: Upload;
 }) {
+  const view = useContext(FormViewContext);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [localPreview, setLocalPreview] = useState<Record<string, string>>({});
@@ -699,6 +717,37 @@ function FileField({
     } finally {
       setPending(false);
     }
+  }
+
+  if (view) {
+    // Read-only: only the uploaded files, each name opens the document.
+    if (files.length === 0) return <p className="file-drop-text text-sm text-[var(--muted)]">No file uploaded</p>;
+    return (
+      <ul className="grid min-w-0 grid-cols-1 gap-2">
+        {files.map((file) => (
+          <li key={file.documentId || file.filename} className="file-current grid min-w-0 grid-cols-1 gap-2">
+            <span className="flex min-w-0 items-center gap-2">
+              <UploadTick />
+              <span className="min-w-0 flex-1">
+                {file.documentId && isStoredDocument(file.documentId) ? (
+                  <button
+                    type="button"
+                    className="block max-w-full truncate text-left text-sm font-semibold text-[var(--link)] underline underline-offset-2"
+                    title={`Open ${file.filename}`}
+                    onClick={() => view.onOpenFile(file.documentId, file.filename)}
+                  >
+                    {file.filename}
+                  </button>
+                ) : (
+                  <span className="block truncate text-sm font-medium" title={file.filename}>{file.filename}</span>
+                )}
+                <span className="mt-0.5 block text-xs text-[var(--muted)]">Tap the name to open</span>
+              </span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    );
   }
 
   const buttonLabel = pending ? "Uploading…" : hasFiles ? (multiple ? "Add file" : "Replace file") : "Choose file";

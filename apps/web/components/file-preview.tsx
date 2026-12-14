@@ -73,7 +73,7 @@ function DocumentView({ documentId, filename, tall }: { documentId: string; file
   return <PreviewPane src={contentUrl(documentId, "inline")} filename={filename} tall={tall} downloadHref={contentUrl(documentId, "attachment")} />;
 }
 
-function PreviewPane({ src, filename, tall, downloadHref }: { src: string; filename: string; tall?: boolean; downloadHref: string }) {
+export function PreviewPane({ src, filename, tall, downloadHref, hideDownload }: { src: string; filename: string; tall?: boolean; downloadHref: string; hideDownload?: boolean }) {
   const kind = previewKind(filename);
   return (
     <div className="grid gap-2">
@@ -83,9 +83,11 @@ function PreviewPane({ src, filename, tall, downloadHref }: { src: string; filen
       {kind === "audio" ? <MediaView src={src} kind="audio" /> : null}
       {kind === "model" ? <ModelView src={src} filename={filename} tall={tall} /> : null}
       {kind === "text" || kind === "other" ? <FileBody src={src} filename={filename} tall={tall} /> : null}
-      <a className="text-sm underline" href={downloadHref} download={filename}>
-        Download
-      </a>
+      {hideDownload ? null : (
+        <a className="text-sm underline" href={downloadHref} download={filename}>
+          Download
+        </a>
+      )}
     </div>
   );
 }
