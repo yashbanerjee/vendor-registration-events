@@ -18,6 +18,14 @@ const createSchema = z.object({
 
 const SHAREABLE = ["AVAILABLE", "REPLACED"] as const;
 
+/** The name of a shared link: "Sponsor_Stand number_Contractor name". */
+export function shareLinkName(vendor: { sponsorCompanyName: string; standNumber: string; contactName: string; companyName: string }) {
+  const parts = [vendor.sponsorCompanyName, vendor.standNumber, vendor.contactName || vendor.companyName]
+    .map((part) => part.replace(/[\\/\r\n]+/g, " ").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  return parts.join("_");
+}
+
 /**
  * Read-only links to one submitted form for people who have no account (clients, partners, managers).
  * The link shows the latest submitted answers and the uploaded files, and nothing else.
@@ -34,7 +42,7 @@ export class ShareService {
     return `${env().WEB_ORIGIN.replace(/\/$/, "")}/shared/${token}`;
   }
 
-  private present(link: { id: string; label: string; expiresAt: Date; revokedAt: Date | null; createdAt: Date; lastViewedAt: Date | null; viewCount: number; tokenCipher: string }) {
+  private present(link: { id: string; label: string; expiresAt: Date; revokedAt: Date | null; createdAt: Date; lastViewedAt: Date | null; viewCount: number; tokenCipher: string }, name: string) {
     const expired = link.expiresAt.getTime() <= Date.now();
     const status = link.revokedAt ? "REVOKED" : expired ? "EXPIRED" : "ACTIVE";
     let url = "";
@@ -47,6 +55,7 @@ export class ShareService {
     }
     return {
       id: link.id,
+      name,
       label: link.label,
       status,
       url,
@@ -63,7 +72,12 @@ export class ShareService {
     return this.tenant.transaction(user.organizationId, async (tx) => {
       const assignment = await tx.formAssignment.findFirst({
         where: { id, organizationId: user.organizationId, status: { not: "REVOKED" }, vendor: { hidden: false } },
-        select: { id: true, vendorId: true, submission: { select: { revisions: { take: 1, select: { id: true } } } } },
+        select: {
+          id: true,
+          vendorId: true,
+          vendor: { select: { companyName: true, contactName: true, standNumber: true, sponsorCompanyName: true } },
+          submission: { select: { revisions: { take: 1, select: { id: true } } } },
+        },
       });
       if (!assignment) throw new NotFoundException("That form was not found.");
       if (!assignment.submission?.revisions.length) {
@@ -91,19 +105,26 @@ export class ShareService {
         vendorId: assignment.vendorId,
         newValue: { assignmentId: assignment.id, days: input.days, label: input.label },
       });
-      return { data: this.present(link) };
+      return { data: this.present(link, shareLinkName(assignment.vendor)) };
     });
   }
 
   async list(user: AuthContext, assignmentId: string) {
     const id = z.string().uuid().parse(assignmentId);
     return this.tenant.transaction(user.organizationId, async (tx) => {
-      const links = await tx.shareLink.findMany({
-        where: { organizationId: user.organizationId, assignmentId: id },
-        orderBy: { createdAt: "desc" },
-        take: 25,
-      });
-      return { data: links.map((link) => this.present(link)) };
+      const [links, assignment] = await Promise.all([
+        tx.shareLink.findMany({
+          where: { organizationId: user.organizationId, assignmentId: id },
+          orderBy: { createdAt: "desc" },
+          take: 25,
+        }),
+        tx.formAssignment.findFirst({
+          where: { id, organizationId: user.organizationId },
+          select: { vendor: { select: { companyName: true, contactName: true, standNumber: true, sponsorCompanyName: true } } },
+        }),
+      ]);
+      const name = assignment ? shareLinkName(assignment.vendor) : "";
+      return { data: links.map((link) => this.present(link, name)) };
     });
   }
 
@@ -112,7 +133,7 @@ export class ShareService {
     return this.tenant.transaction(user.organizationId, async (tx) => {
       const link = await tx.shareLink.findFirst({
         where: { id, organizationId: user.organizationId },
-        include: { assignment: { select: { vendorId: true } } },
+        include: { assignment: { select: { vendorId: true, vendor: { select: { companyName: true, contactName: true, standNumber: true, sponsorCompanyName: true } } } } },
       });
       if (!link) throw new NotFoundException("That link was not found.");
       const updated = link.revokedAt ? link : await tx.shareLink.update({ where: { id }, data: { revokedAt: new Date() } });
@@ -127,7 +148,7 @@ export class ShareService {
           vendorId: link.assignment.vendorId,
         });
       }
-      return { data: this.present(updated) };
+      return { data: this.present(updated, shareLinkName(link.assignment.vendor)) };
     });
   }
 
@@ -149,7 +170,7 @@ export class ShareService {
     const assignment = await tx.formAssignment.findFirst({
       where: { id: assignmentId, organizationId, status: { not: "REVOKED" } },
       include: {
-        vendor: { select: { companyName: true, contactName: true, reference: true, standNumber: true, sponsorCompanyName: true } },
+        vendor: { select: { companyName: true, contactName: true, email: true, phone: true, reference: true, standNumber: true, sponsorCompanyName: true } },
         exhibition: { select: { name: true, venue: true } },
         formVersion: { select: { versionNumber: true, schema: true, template: { select: { name: true } } } },
         submission: { select: { revisions: { orderBy: { revisionNumber: "desc" }, take: 1, select: { data: true, createdAt: true, revisionNumber: true } } } },
@@ -186,12 +207,15 @@ export class ShareService {
       return {
         data: {
           expiresAt: link.expiresAt,
+          name: shareLinkName(assignment.vendor),
           note: link.label,
           status: assignment.status,
           submittedAt: assignment.submittedAt ?? revision.createdAt,
           contractor: {
             companyName: assignment.vendor.companyName,
             contactName: assignment.vendor.contactName,
+            email: assignment.vendor.email,
+            phone: assignment.vendor.phone,
             reference: assignment.vendor.reference,
             standNumber: assignment.vendor.standNumber,
             sponsorCompanyName: assignment.vendor.sponsorCompanyName,

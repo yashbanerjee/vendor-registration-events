@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, ClipboardList, Download, LinkIcon, Lock, Store } from "lucide-react";
 import { useParams } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ApiError, api } from "@/lib/api";
 import { fileEntries } from "@/lib/answer-text";
 import { formatBrandName, formatDate } from "@/lib/utils";
@@ -17,10 +17,12 @@ type SharedFile = { filename: string; mimeType: string; sizeBytes: number };
 type Shared = {
   data: {
     expiresAt: string;
+    /** "Sponsor_Stand number_Contractor name" */
+    name: string;
     note: string;
     status: string;
     submittedAt: string;
-    contractor: { companyName: string; contactName: string; reference: string; standNumber: string; sponsorCompanyName: string };
+    contractor: { companyName: string; contactName: string; email: string; phone: string; reference: string; standNumber: string; sponsorCompanyName: string };
     event: { name: string; venue: string };
     form: { name: string; versionNumber: number; schema: FormSchemaDefinition };
     values: Record<string, unknown>;
@@ -71,6 +73,9 @@ export default function SharedSubmissionPage() {
     refetchOnWindowFocus: false,
   });
   const shared = query.data?.data;
+  useEffect(() => {
+    if (shared?.name) document.title = shared.name;
+  }, [shared?.name]);
   const documents = useMemo(() => (shared ? collectDocuments(shared.form.schema, shared.values, shared.files) : []), [shared]);
   const fileUrl = (documentId: string, disposition: "inline" | "attachment") => `/api/v1/shared/${encodeURIComponent(token)}/files/${documentId}?disposition=${disposition}`;
   const current = openIndex === null ? null : documents[openIndex] ?? null;
@@ -114,6 +119,7 @@ export default function SharedSubmissionPage() {
                   <span className="brand-name min-w-0 break-words">{formatBrandName(shared.event.name)}</span>
                 </span>
               </div>
+              {shared.name ? <h1 className="mb-3 break-words text-xl font-bold leading-snug text-[var(--heading)] sm:text-2xl">{shared.name}</h1> : null}
               <div className="brand-callout">
                 <span className="brand-callout-icon"><ClipboardList size={20} aria-hidden /></span>
                 <span className="brand-callout-text">
@@ -126,10 +132,14 @@ export default function SharedSubmissionPage() {
                 <StatusBadge status={shared.status} />
               </div>
 
-              <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 rounded-md border border-[var(--field-border)] bg-[var(--tint)] p-3 sm:grid-cols-3 sm:p-4">
+              <h2 className="mt-5 text-xs font-bold uppercase tracking-[0.14em] text-muted">Contractor details</h2>
+              <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-3 rounded-md border border-[var(--field-border)] bg-[var(--tint)] p-3 min-[480px]:grid-cols-2 sm:grid-cols-3 sm:p-4">
                 <Fact label="Sponsor / Exhibitor" value={shared.contractor.sponsorCompanyName} />
                 <Fact label="Stand number" value={shared.contractor.standNumber} />
                 <Fact label="Contractor name" value={shared.contractor.contactName} />
+                <Fact label="Contractor company name" value={shared.contractor.companyName} />
+                <Fact label="Email" value={shared.contractor.email} />
+                <Fact label="Mobile number" value={shared.contractor.phone} />
                 <Fact label="Reference" value={shared.contractor.reference} />
                 <Fact label="Documents" value={String(documents.length)} />
                 <Fact label="Link works until" value={formatDate(shared.expiresAt)} />

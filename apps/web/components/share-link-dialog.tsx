@@ -9,6 +9,8 @@ import { Badge, Button, ErrorNote, Field, LoadingState, Modal, inputClass } from
 
 type ShareLink = {
   id: string;
+  /** "Sponsor_Stand number_Contractor name" */
+  name: string;
   label: string;
   status: "ACTIVE" | "EXPIRED" | "REVOKED";
   url: string;
@@ -129,7 +131,7 @@ export function ShareLinkDialog({ open, assignmentId, companyName, onClose }: { 
           {rows.map((link) => (
             <article key={link.id} className="grid gap-2 rounded-md border border-[var(--field-border)] p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="min-w-0 truncate text-sm font-semibold" title={link.label}>{link.label || "Shared link"}</p>
+                <p className="min-w-0 break-words text-sm font-semibold" title={link.name}>{link.name || "Shared link"}</p>
                 <Badge tone={link.status === "ACTIVE" ? "success" : link.status === "EXPIRED" ? "warning" : "neutral"}>
                   {link.status === "ACTIVE" ? "Active" : link.status === "EXPIRED" ? "Expired" : "Turned off"}
                 </Badge>
@@ -137,6 +139,7 @@ export function ShareLinkDialog({ open, assignmentId, companyName, onClose }: { 
               {link.status === "ACTIVE" && link.url ? (
                 <input readOnly className={`${inputClass} font-mono text-xs`} value={link.url} onFocus={(event) => event.currentTarget.select()} aria-label="Share link" />
               ) : null}
+              {link.label ? <p className="break-words text-xs text-muted">Shared for: <span className="font-medium text-[var(--heading)]">{link.label}</span></p> : null}
               <p className="text-xs leading-5 text-muted">
                 Created {formatDate(link.createdAt)} · {link.status === "ACTIVE" ? "works until" : "worked until"} {formatDate(link.expiresAt)} ·{" "}
                 {link.viewCount === 0 ? "not opened yet" : `opened ${link.viewCount} time${link.viewCount === 1 ? "" : "s"}${link.lastViewedAt ? `, last ${formatDate(link.lastViewedAt)}` : ""}`}
