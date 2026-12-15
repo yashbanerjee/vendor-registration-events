@@ -20,6 +20,7 @@ type Review = {
     id: string;
     status: string;
     lockVersion: number;
+    stand: { id: string | null; standNumber: string; sponsorCompanyName: string } | null;
     vendor: { id: string; companyName: string; email: string; contactName: string };
     exhibition: { name: string; code: string; venue: string };
     form: { name: string; versionNumber: number; schema: FormSchemaDefinition };
@@ -155,7 +156,15 @@ export default function ReviewDetailPage() {
   const reviewable = canReview && (review.status === "SUBMITTED_PENDING_REVIEW" || review.status === "RESUBMITTED_PENDING_REVIEW");
   return (
     <div>
-      <PageHeader title={review.vendor.companyName} description={`${review.form.name} v${review.form.versionNumber} · ${review.exhibition.name}`} actions={(
+      <PageHeader
+        title={review.vendor.companyName}
+        description={[
+          review.stand?.standNumber ? `Stand ${review.stand.standNumber}` : null,
+          review.stand?.sponsorCompanyName || null,
+          `${review.form.name} v${review.form.versionNumber}`,
+          review.exhibition.name,
+        ].filter(Boolean).join(" · ")}
+        actions={(
         <div className="flex flex-wrap items-center gap-2">
           {can("reports.export") ? <Button size="sm" onClick={() => setShareOpen(true)}><Link2 size={14} aria-hidden /> Share link</Button> : null}
           <StatusBadge status={review.status} />

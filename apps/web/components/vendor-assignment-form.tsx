@@ -22,6 +22,7 @@ export type VendorAssignment = {
   lockVersion: number;
   deadline: string | null;
   submittedAt?: string | null;
+  stand: { id: string | null; standNumber: string; sponsorCompanyName: string } | null;
   form: { name: string; versionNumber?: number; schema: FormSchemaDefinition };
   exhibition: { name: string };
   vendor: {
@@ -422,6 +423,9 @@ export function VendorAssignmentForm({
             <strong title={assignment.form.name}>{assignment.form.name}</strong>
             <span>
               <b>{assignment.vendor.companyName}</b>
+              {assignment.stand?.standNumber
+                ? ` – Stand ${assignment.stand.standNumber}${assignment.stand.sponsorCompanyName ? ` (${assignment.stand.sponsorCompanyName})` : ""}`
+                : ""}
               {assignment.deadline ? ` – Due ${formatDate(assignment.deadline)}` : ""}
             </span>
           </span>

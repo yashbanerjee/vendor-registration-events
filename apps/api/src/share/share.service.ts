@@ -19,7 +19,12 @@ const createSchema = z.object({
 const SHAREABLE = ["AVAILABLE", "REPLACED"] as const;
 
 /** The name of a shared link: "Sponsor_Stand number_Contractor name". */
-export function shareLinkName(vendor: { sponsorCompanyName: string; standNumber: string; contactName: string; companyName: string }) {
+export function shareLinkName(vendor: {
+  sponsorCompanyName: string;
+  standNumber: string;
+  contactName: string;
+  companyName: string;
+}) {
   const parts = [vendor.sponsorCompanyName, vendor.standNumber, vendor.contactName || vendor.companyName]
     .map((part) => part.replace(/[\\/\r\n]+/g, " ").replace(/\s+/g, " ").trim())
     .filter(Boolean);
@@ -76,6 +81,7 @@ export class ShareService {
           id: true,
           vendorId: true,
           vendor: { select: { companyName: true, contactName: true, standNumber: true, sponsorCompanyName: true } },
+          vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
           submission: { select: { revisions: { take: 1, select: { id: true } } } },
         },
       });
@@ -105,7 +111,7 @@ export class ShareService {
         vendorId: assignment.vendorId,
         newValue: { assignmentId: assignment.id, days: input.days, label: input.label },
       });
-      return { data: this.present(link, shareLinkName(assignment.vendor)) };
+      return { data: this.present(link, shareLinkName(this.namedVendor(assignment))) };
     });
   }
 
@@ -120,10 +126,13 @@ export class ShareService {
         }),
         tx.formAssignment.findFirst({
           where: { id, organizationId: user.organizationId },
-          select: { vendor: { select: { companyName: true, contactName: true, standNumber: true, sponsorCompanyName: true } } },
+          select: {
+            vendor: { select: { companyName: true, contactName: true, standNumber: true, sponsorCompanyName: true } },
+            vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
+          },
         }),
       ]);
-      const name = assignment ? shareLinkName(assignment.vendor) : "";
+      const name = assignment ? shareLinkName(this.namedVendor(assignment)) : "";
       return { data: links.map((link) => this.present(link, name)) };
     });
   }
@@ -133,7 +142,15 @@ export class ShareService {
     return this.tenant.transaction(user.organizationId, async (tx) => {
       const link = await tx.shareLink.findFirst({
         where: { id, organizationId: user.organizationId },
-        include: { assignment: { select: { vendorId: true, vendor: { select: { companyName: true, contactName: true, standNumber: true, sponsorCompanyName: true } } } } },
+        include: {
+          assignment: {
+            select: {
+              vendorId: true,
+              vendor: { select: { companyName: true, contactName: true, standNumber: true, sponsorCompanyName: true } },
+              vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
+            },
+          },
+        },
       });
       if (!link) throw new NotFoundException("That link was not found.");
       const updated = link.revokedAt ? link : await tx.shareLink.update({ where: { id }, data: { revokedAt: new Date() } });
@@ -148,8 +165,21 @@ export class ShareService {
           vendorId: link.assignment.vendorId,
         });
       }
-      return { data: this.present(updated, shareLinkName(link.assignment.vendor)) };
+      return { data: this.present(updated, shareLinkName(this.namedVendor(link.assignment))) };
     });
+  }
+
+  /** Prefer the stand linked to this form copy; fall back to the joined vendor profile strings. */
+  private namedVendor(assignment: {
+    vendor: { companyName: string; contactName: string; standNumber: string; sponsorCompanyName: string };
+    vendorStand: { standNumber: string; sponsorCompanyName: string } | null;
+  }) {
+    return {
+      companyName: assignment.vendor.companyName,
+      contactName: assignment.vendor.contactName,
+      standNumber: assignment.vendorStand?.standNumber || assignment.vendor.standNumber,
+      sponsorCompanyName: assignment.vendorStand?.sponsorCompanyName || assignment.vendor.sponsorCompanyName,
+    };
   }
 
   /** Finds a link that still works. Anything else gets a plain message that gives nothing away. */
@@ -171,6 +201,7 @@ export class ShareService {
       where: { id: assignmentId, organizationId, status: { not: "REVOKED" } },
       include: {
         vendor: { select: { companyName: true, contactName: true, email: true, phone: true, reference: true, standNumber: true, sponsorCompanyName: true } },
+        vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
         exhibition: { select: { name: true, venue: true } },
         formVersion: { select: { versionNumber: true, schema: true, template: { select: { name: true } } } },
         submission: { select: { revisions: { orderBy: { revisionNumber: "desc" }, take: 1, select: { data: true, createdAt: true, revisionNumber: true } } } },
@@ -204,10 +235,11 @@ export class ShareService {
       }
 
       await tx.shareLink.update({ where: { id: link.id }, data: { viewCount: { increment: 1 }, lastViewedAt: new Date() } });
+      const named = this.namedVendor(assignment);
       return {
         data: {
           expiresAt: link.expiresAt,
-          name: shareLinkName(assignment.vendor),
+          name: shareLinkName(named),
           note: link.label,
           status: assignment.status,
           submittedAt: assignment.submittedAt ?? revision.createdAt,
@@ -217,8 +249,8 @@ export class ShareService {
             email: assignment.vendor.email,
             phone: assignment.vendor.phone,
             reference: assignment.vendor.reference,
-            standNumber: assignment.vendor.standNumber,
-            sponsorCompanyName: assignment.vendor.sponsorCompanyName,
+            standNumber: named.standNumber,
+            sponsorCompanyName: named.sponsorCompanyName,
           },
           event: { name: assignment.exhibition.name, venue: assignment.exhibition.venue },
           form: { name: assignment.formVersion.template.name, versionNumber: assignment.formVersion.versionNumber, schema: schema.data },

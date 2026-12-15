@@ -312,12 +312,13 @@ export default function VendorsPage() {
     mutationFn: () => {
       const assignment = changing?.assignments[0];
       if (!changing) throw new Error("Choose a vendor.");
+      // API resets every stand copy for this exhibition together.
       if (assignment) return api(`/assignments/${assignment.id}/form`, { method: "POST", body: JSON.stringify({ formVersionId: nextFormId }) });
       return api("/assignments", { method: "POST", body: JSON.stringify({ vendorId: changing.id, exhibitionId: nextExhibitionId, formVersionId: nextFormId }) });
     },
     onSuccess: async () => {
       setChanging(null);
-      setNotice("The form was saved. Use Send mail when you are ready to email the invitation.");
+      setNotice("The form was saved for every stand. Use Send mail when you are ready to email the invitation.");
       await refresh();
     },
     onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not change the form."),

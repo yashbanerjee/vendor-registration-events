@@ -26,7 +26,9 @@ import {
   providedDetailFields,
   replaceVendorStands,
   standsFromLegacy,
+  syncStandAssignments,
   withoutProvidedDetails,
+  type StandSponsor,
 } from "../common/vendor-details";
 import { env } from "../config/env";
 import { AuditService } from "../audit/audit.service";
@@ -183,6 +185,13 @@ export class WorkflowService {
       });
     }
     const rows = await this.tenant.transaction(user.organizationId, async (tx) => {
+      if (user.vendorId) {
+        await syncStandAssignments(tx, {
+          organizationId: user.organizationId,
+          vendorId: user.vendorId,
+          createdById: user.id,
+        });
+      }
       const found = await tx.formAssignment.findMany({
         where: {
           organizationId: user.organizationId,
@@ -191,7 +200,11 @@ export class WorkflowService {
           ...(filters.length ? { AND: filters } : {}),
         },
         include: assignmentInclude,
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        orderBy: [
+          { vendorStand: { sortOrder: "asc" } },
+          { createdAt: "desc" },
+          { id: "desc" },
+        ],
         take: limit + 1,
       });
       for (const assignment of found) await this.adoptLatestPublished(tx, assignment);
@@ -318,34 +331,61 @@ export class WorkflowService {
     ]);
     if (!vendor || !exhibition || !version) throw new NotFoundException("Vendor, exhibition, or form version was not found.");
     if (version.template.archivedAt) throw new ConflictException("This form is archived.");
-    const assignment = await tx.formAssignment.create({
-      data: {
-        organizationId: user.organizationId,
-        vendorId: vendor.id,
-        exhibitionId: exhibition.id,
-        formVersionId: version.id,
-        deadline: new Date(input.deadline ?? env().DEFAULT_FORM_DEADLINE),
-        createdById: user.id,
-        status: "INVITED",
-      },
+    const deadline = new Date(input.deadline ?? env().DEFAULT_FORM_DEADLINE);
+    const stands = await tx.vendorStand.findMany({
+      where: { organizationId: user.organizationId, vendorId: vendor.id },
+      orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+      select: { id: true },
     });
+    const standIds = stands.length ? stands.map((stand) => stand.id) : [null];
+    let firstId = "";
+    for (const vendorStandId of standIds) {
+      const existing = await tx.formAssignment.findFirst({
+        where: {
+          organizationId: user.organizationId,
+          vendorId: vendor.id,
+          exhibitionId: exhibition.id,
+          formVersionId: version.id,
+          vendorStandId,
+          status: { not: "REVOKED" },
+        },
+        select: { id: true },
+      });
+      if (existing) {
+        if (!firstId) firstId = existing.id;
+        continue;
+      }
+      const assignment = await tx.formAssignment.create({
+        data: {
+          organizationId: user.organizationId,
+          vendorId: vendor.id,
+          exhibitionId: exhibition.id,
+          formVersionId: version.id,
+          vendorStandId,
+          deadline,
+          createdById: user.id,
+          status: "INVITED",
+        },
+      });
+      if (!firstId) firstId = assignment.id;
+      await this.audit.record(tx, {
+        organizationId: user.organizationId,
+        actorId: user.id,
+        actorRole: user.roles.join(","),
+        action: "assignment.created",
+        resourceType: "assignment",
+        resourceId: assignment.id,
+        vendorId: vendor.id,
+        newValue: { formVersionId: version.id, exhibitionId: exhibition.id, vendorStandId },
+      });
+    }
     await tx.vendorExhibition.upsert({
       where: { vendorId_exhibitionId: { vendorId: vendor.id, exhibitionId: exhibition.id } },
       update: {},
       create: { organizationId: user.organizationId, vendorId: vendor.id, exhibitionId: exhibition.id },
     });
     // Invitation email is sent later from the Vendors list (one-time Send mail button).
-    await this.audit.record(tx, {
-      organizationId: user.organizationId,
-      actorId: user.id,
-      actorRole: user.roles.join(","),
-      action: "assignment.created",
-      resourceType: "assignment",
-      resourceId: assignment.id,
-      vendorId: vendor.id,
-      newValue: { formVersionId: version.id, exhibitionId: exhibition.id },
-    });
-    return assignment.id;
+    return firstId;
   }
 
   /** Queues the combined contractor account + submission invitation email. */
@@ -592,70 +632,96 @@ export class WorkflowService {
         include: { template: true },
       });
       if (!version || version.template.archivedAt) throw new NotFoundException("That published form was not found.");
-      if (assignment.formVersionId === version.id) return assignment.id;
-      const taken = await tx.formAssignment.findFirst({
+
+      // Reset every stand copy for this exhibition so multi-stand contractors stay on the same form.
+      const siblings = await tx.formAssignment.findMany({
         where: {
           organizationId: user.organizationId,
           vendorId: assignment.vendorId,
           exhibitionId: assignment.exhibitionId,
-          formVersionId: version.id,
-          NOT: { id: assignment.id },
+          status: { not: "REVOKED" },
         },
+        include: { submission: { select: { id: true } } },
       });
-      if (taken) {
-        await this.retireAssignment(tx, user, assignment.id, assignment.vendorId, version.id);
-        if (["REVOKED", "REJECTED", "WITHDRAWN", "EXPIRED"].includes(taken.status)) {
-          await tx.formAssignment.update({
-            where: { id: taken.id },
-            data: {
-              status: "INVITED",
-              invitationSentAt: null,
-              submittedAt: null,
-              approvedAt: null,
-              approvedById: null,
-              approvedRevisionId: null,
-              lockVersion: { increment: 1 },
-            },
-          });
-        } else {
-          await tx.formAssignment.update({
-            where: { id: taken.id },
-            data: { invitationSentAt: null },
+      const targets = siblings.length ? siblings : [assignment];
+      let primaryId = assignment.id;
+
+      for (const target of targets) {
+        if (target.formVersionId === version.id) {
+          if (target.id === assignment.id) primaryId = target.id;
+          continue;
+        }
+        const taken = await tx.formAssignment.findFirst({
+          where: {
+            organizationId: user.organizationId,
+            vendorId: target.vendorId,
+            exhibitionId: target.exhibitionId,
+            formVersionId: version.id,
+            vendorStandId: target.vendorStandId,
+            status: { not: "REVOKED" },
+            NOT: { id: target.id },
+          },
+        });
+        if (taken) {
+          await this.retireAssignment(tx, user, target.id, target.vendorId, version.id);
+          if (["REVOKED", "REJECTED", "WITHDRAWN", "EXPIRED"].includes(taken.status)) {
+            await tx.formAssignment.update({
+              where: { id: taken.id },
+              data: {
+                status: "INVITED",
+                invitationSentAt: null,
+                submittedAt: null,
+                approvedAt: null,
+                approvedById: null,
+                approvedRevisionId: null,
+                lockVersion: { increment: 1 },
+              },
+            });
+          } else {
+            await tx.formAssignment.update({
+              where: { id: taken.id },
+              data: { invitationSentAt: null },
+            });
+          }
+          if (target.id === assignment.id) primaryId = taken.id;
+          continue;
+        }
+        if (target.submission) {
+          await tx.correctionRequest.updateMany({
+            where: { submissionId: target.submission.id, status: "OPEN" },
+            data: { status: "RESOLVED", resolvedAt: new Date() },
           });
         }
-        // New form is ready; invitation is sent once from the Vendors list.
-        return taken.id;
-      }
-      if (assignment.submission) {
-        await tx.correctionRequest.updateMany({
-          where: { submissionId: assignment.submission.id, status: "OPEN" },
-          data: { status: "RESOLVED", resolvedAt: new Date() },
+        await tx.formAssignment.update({
+          where: { id: target.id },
+          data: {
+            formVersionId: version.id,
+            status: "INVITED",
+            invitationSentAt: null,
+            submittedAt: null,
+            approvedAt: null,
+            approvedById: null,
+            approvedRevisionId: null,
+            lockVersion: { increment: 1 },
+          },
         });
+        await this.audit.record(tx, {
+          organizationId: user.organizationId,
+          actorId: user.id,
+          actorRole: user.roles.join(","),
+          action: "assignment.form_changed",
+          resourceType: "assignment",
+          resourceId: target.id,
+          vendorId: target.vendorId,
+          newValue: {
+            formVersionId: version.id,
+            previousStatus: target.status,
+            vendorStandId: target.vendorStandId,
+          },
+        });
+        if (target.id === assignment.id) primaryId = target.id;
       }
-      await tx.formAssignment.update({
-        where: { id: assignment.id },
-        data: {
-          formVersionId: version.id,
-          status: "INVITED",
-          invitationSentAt: null,
-          submittedAt: null,
-          approvedAt: null,
-          approvedById: null,
-          approvedRevisionId: null,
-          lockVersion: { increment: 1 },
-        },
-      });
-      await this.audit.record(tx, {
-        organizationId: user.organizationId,
-        actorId: user.id,
-        actorRole: user.roles.join(","),
-        action: "assignment.form_changed",
-        resourceType: "assignment",
-        resourceId: assignment.id,
-        vendorId: assignment.vendorId,
-        newValue: { formVersionId: version.id, previousStatus: assignment.status },
-      });
-      return assignment.id;
+      return primaryId;
     });
     return this.get(user, assignmentId);
   }
@@ -694,7 +760,12 @@ export class WorkflowService {
       if (assignment.status === "INVITED") assertTransition(assignment.status, "IN_PROGRESS");
       const submission = await this.ensureSubmission(tx, assignment.organizationId, assignment.id);
       const draftSchema = formSchemaDefinition.parse(assignment.formVersion.schema);
-      const draftValues = mergeProvidedDetails(draftSchema, { stands: standsFromLegacy(assignment.vendor.standNumber, assignment.vendor.sponsorCompanyName) }, this.currentValues(assignment), input.values);
+      const draftValues = mergeProvidedDetails(
+        draftSchema,
+        { stands: this.assignmentStands(assignment) },
+        this.currentValues(assignment),
+        input.values,
+      );
       await this.appendRevision(tx, assignment, submission.id, draftValues, user.id);
       const updated = await tx.formAssignment.updateMany({
         where: { id, lockVersion: input.lockVersion, status: assignment.status },
@@ -725,8 +796,8 @@ export class WorkflowService {
       assertTransition(assignment.status, next);
       const schema = formSchemaDefinition.parse(assignment.formVersion.schema);
       const previous = this.currentValues(assignment);
-      // Answers the contractor already gave on their profile are filled in here, not asked again.
-      const vendorDetails = { stands: standsFromLegacy(assignment.vendor.standNumber, assignment.vendor.sponsorCompanyName) };
+      // Only this stand's number / sponsor are filled in — each booth has its own form copy.
+      const vendorDetails = { stands: this.assignmentStands(assignment) };
       const values = mergeProvidedDetails(schema, vendorDetails, previous, input.values);
       let storedValues = values;
       if (correcting) {
@@ -773,6 +844,10 @@ export class WorkflowService {
       });
       if (updated.count !== 1) throw new ConflictException("This record was updated by someone else. Reload and try again.");
       // Demo contractors never trigger mail to admins or the extra recipients.
+      const stand = this.assignmentStands(assignment)[0];
+      const standLabel = stand?.standNumber
+        ? `stand ${stand.standNumber}${stand.sponsorCompanyName ? ` (${stand.sponsorCompanyName})` : ""}`
+        : "";
       if (!assignment.vendor.hidden) await this.notifyReviewers(tx, user.organizationId, {
         idempotencyKey: `submission:${revision.id}`,
         link: `/admin/reviews/${assignment.id}`,
@@ -783,14 +858,16 @@ export class WorkflowService {
           companyName: assignment.vendor.companyName,
           formName: assignment.formVersion.template.name,
           exhibitionName: assignment.exhibition.name,
-          subjectLine: correcting ? `Resubmission from ${assignment.vendor.companyName}` : `Submission from ${assignment.vendor.companyName}`,
-          bodyText: `${assignment.vendor.companyName} ${correcting ? "resubmitted" : "submitted"} ${assignment.formVersion.template.name} for ${assignment.exhibition.name}.`,
+          subjectLine: correcting
+            ? `Resubmission from ${assignment.vendor.companyName}${stand?.standNumber ? ` · ${stand.standNumber}` : ""}`
+            : `Submission from ${assignment.vendor.companyName}${stand?.standNumber ? ` · ${stand.standNumber}` : ""}`,
+          bodyText: `${assignment.vendor.companyName} ${correcting ? "resubmitted" : "submitted"} ${assignment.formVersion.template.name} for ${assignment.exhibition.name}${standLabel ? ` · ${standLabel}` : ""}.`,
           vendorSubjectLine: correcting
-            ? `We received your corrections – ${assignment.exhibition.name}`
-            : `We received your submission – ${assignment.exhibition.name}`,
+            ? `We received your corrections – ${assignment.exhibition.name}${stand?.standNumber ? ` · ${stand.standNumber}` : ""}`
+            : `We received your submission – ${assignment.exhibition.name}${stand?.standNumber ? ` · ${stand.standNumber}` : ""}`,
           vendorBodyText: correcting
-            ? `Dear ${assignment.vendor.companyName},\n\nThank you. Your corrections for ${assignment.formVersion.template.name} were received and are waiting for review.\n\nOur team will review them and contact you if anything else is needed. You can follow the status at any time in your contractor portal.`
-            : `Dear ${assignment.vendor.companyName},\n\nThank you. We received your submission for ${assignment.formVersion.template.name} (${assignment.exhibition.name}). It is now waiting for review.\n\nOur team will check your documents and contact you if anything needs to be corrected. You can follow the status at any time in your contractor portal.`,
+            ? `Dear ${assignment.vendor.companyName},\n\nThank you. Your corrections for ${assignment.formVersion.template.name}${standLabel ? ` (${standLabel})` : ""} were received and are waiting for review.\n\nOur team will review them and contact you if anything else is needed. You can follow the status at any time in your contractor portal.`
+            : `Dear ${assignment.vendor.companyName},\n\nThank you. We received your submission for ${assignment.formVersion.template.name}${standLabel ? ` (${standLabel})` : ""} (${assignment.exhibition.name}). It is now waiting for review.\n\nOur team will check your documents and contact you if anything needs to be corrected. You can follow the status at any time in your contractor portal.`,
         },
       });
       await this.audit.record(tx, {
@@ -1575,6 +1652,7 @@ export class WorkflowService {
     vendorId: string;
     exhibitionId: string;
     formVersionId: string;
+    vendorStandId?: string | null;
     formVersion: { id: string; templateId: string };
   }) {
     if (assignment.status !== "INVITED" && assignment.status !== "IN_PROGRESS") return;
@@ -1590,6 +1668,8 @@ export class WorkflowService {
         vendorId: assignment.vendorId,
         exhibitionId: assignment.exhibitionId,
         formVersionId: latest.id,
+        vendorStandId: assignment.vendorStandId ?? null,
+        status: { not: "REVOKED" },
         NOT: { id: assignment.id },
       },
       select: { id: true },
@@ -1598,6 +1678,21 @@ export class WorkflowService {
     await tx.formAssignment.update({ where: { id: assignment.id }, data: { formVersionId: latest.id } });
     assignment.formVersionId = latest.id;
     assignment.formVersion = latest;
+  }
+
+  /** Stand pair for this form copy only (not every stand on the contractor profile). */
+  private assignmentStands(assignment: {
+    vendorStand: { standNumber: string; sponsorCompanyName: string } | null;
+    vendor: { standNumber: string; sponsorCompanyName: string };
+  }): StandSponsor[] {
+    if (assignment.vendorStand) {
+      return [{
+        standNumber: assignment.vendorStand.standNumber,
+        sponsorCompanyName: assignment.vendorStand.sponsorCompanyName,
+      }];
+    }
+    const legacy = standsFromLegacy(assignment.vendor.standNumber, assignment.vendor.sponsorCompanyName);
+    return legacy.slice(0, 1);
   }
 
   private async load(tx: Tx, user: AuthContext, id: string) {
@@ -1630,10 +1725,9 @@ export class WorkflowService {
 
   private present(assignment: Awaited<ReturnType<WorkflowService["load"]>>, vendorView: boolean) {
     const fullSchema = formSchemaDefinition.parse(assignment.formVersion.schema);
-    // Contractors do not see questions they already answered on their profile (stand number, sponsor).
-    const schema = vendorView
-      ? withoutProvidedDetails(fullSchema, { stands: standsFromLegacy(assignment.vendor.standNumber, assignment.vendor.sponsorCompanyName) })
-      : fullSchema;
+    const standDetails = { stands: this.assignmentStands(assignment) };
+    // Contractors do not see stand / sponsor questions again — those come from this stand's registration.
+    const schema = vendorView ? withoutProvidedDetails(fullSchema, standDetails) : fullSchema;
     const latest = assignment.submission?.revisions[0];
     const open = assignment.submission?.corrections.find((correction) => correction.status === "OPEN") ?? assignment.submission?.corrections[0];
     const editableFieldIds =
@@ -1642,6 +1736,7 @@ export class WorkflowService {
         : assignment.status === "INVITED" || assignment.status === "IN_PROGRESS"
           ? schema.fields.filter((field) => field.type !== "heading" && field.type !== "info").map((field) => field.id)
           : [];
+    const stand = standDetails.stands[0] ?? null;
     return {
       id: assignment.id,
       status: assignment.status,
@@ -1650,6 +1745,13 @@ export class WorkflowService {
       submittedAt: assignment.submittedAt,
       approvedAt: assignment.approvedAt,
       approvedRevisionId: assignment.approvedRevisionId,
+      stand: stand
+        ? {
+            id: assignment.vendorStandId,
+            standNumber: stand.standNumber,
+            sponsorCompanyName: stand.sponsorCompanyName,
+          }
+        : null,
       vendor: {
         id: assignment.vendor.id,
         reference: assignment.vendor.reference,
@@ -1711,6 +1813,7 @@ export class WorkflowService {
 
 const assignmentInclude = {
   vendor: { include: { users: { select: { id: true } } } },
+  vendorStand: true,
   exhibition: true,
   formVersion: { include: { template: true } },
   submission: {

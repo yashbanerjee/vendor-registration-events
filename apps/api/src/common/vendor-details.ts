@@ -10,6 +10,7 @@ export const STAND_KEY = "stand_number";
 export const SPONSOR_KEY = "sponsor_exhibitor_company_name";
 
 export type StandSponsor = { standNumber: string; sponsorCompanyName: string };
+export type VendorStandRow = StandSponsor & { id: string };
 export type VendorDetails = { stands: StandSponsor[] };
 
 const LINKS = [
@@ -135,30 +136,146 @@ export async function loadStandOptions(tx: Tx, organizationId: string, preferred
   return [];
 }
 
-/** Replace every stand row for a vendor and refresh the joined display columns. */
+/** Upsert stand rows (keep ids so form assignments stay linked) and refresh joined display columns. */
 export async function replaceVendorStands(
   tx: Tx,
   organizationId: string,
   vendorId: string,
   stands: StandSponsor[],
-) {
+): Promise<VendorStandRow[]> {
   const normalized = normalizeStands(stands);
-  await tx.vendorStand.deleteMany({ where: { organizationId, vendorId } });
-  if (normalized.length) {
-    await tx.vendorStand.createMany({
-      data: normalized.map((stand, index) => ({
+  const existing = await tx.vendorStand.findMany({ where: { organizationId, vendorId } });
+  const kept = new Set<string>();
+  const saved: VendorStandRow[] = [];
+
+  for (let index = 0; index < normalized.length; index += 1) {
+    const stand = normalized[index]!;
+    const match = existing.find(
+      (row) => !kept.has(row.id) && row.standNumber.trim().toLowerCase() === stand.standNumber.toLowerCase(),
+    );
+    if (match) {
+      const updated = await tx.vendorStand.update({
+        where: { id: match.id },
+        data: {
+          standNumber: stand.standNumber,
+          sponsorCompanyName: stand.sponsorCompanyName,
+          sortOrder: index,
+        },
+      });
+      kept.add(updated.id);
+      saved.push({
+        id: updated.id,
+        standNumber: updated.standNumber,
+        sponsorCompanyName: updated.sponsorCompanyName,
+      });
+      continue;
+    }
+    const created = await tx.vendorStand.create({
+      data: {
         organizationId,
         vendorId,
         standNumber: stand.standNumber,
         sponsorCompanyName: stand.sponsorCompanyName,
         sortOrder: index,
-      })),
+      },
+    });
+    kept.add(created.id);
+    saved.push({
+      id: created.id,
+      standNumber: created.standNumber,
+      sponsorCompanyName: created.sponsorCompanyName,
     });
   }
+
+  const removed = existing.filter((row) => !kept.has(row.id));
+  if (removed.length) {
+    const removedIds = removed.map((row) => row.id);
+    // Closing forms for stands that were removed — fresh stands get a new blank form via sync.
+    await tx.formAssignment.updateMany({
+      where: { organizationId, vendorId, vendorStandId: { in: removedIds }, status: { not: "REVOKED" } },
+      data: { status: "REVOKED", lockVersion: { increment: 1 } },
+    });
+    await tx.vendorStand.deleteMany({ where: { id: { in: removedIds } } });
+  }
+
   const flat = flattenedDetails({ stands: normalized });
   await tx.vendor.update({
     where: { id: vendorId },
     data: { standNumber: flat.standNumber, sponsorCompanyName: flat.sponsorCompanyName },
   });
-  return normalized;
+  return saved;
+}
+
+/**
+ * Ensure the contractor has one open form copy per registered stand for every exhibition/form
+ * they already have. New stands get a blank INVITED form (reset); removed stands were revoked above.
+ */
+export async function syncStandAssignments(
+  tx: Tx,
+  params: { organizationId: string; vendorId: string; createdById: string },
+) {
+  const stands = await tx.vendorStand.findMany({
+    where: { organizationId: params.organizationId, vendorId: params.vendorId },
+    orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+    select: { id: true },
+  });
+  if (!stands.length) return;
+
+  const open = await tx.formAssignment.findMany({
+    where: {
+      organizationId: params.organizationId,
+      vendorId: params.vendorId,
+      status: { not: "REVOKED" },
+    },
+    select: {
+      id: true,
+      exhibitionId: true,
+      formVersionId: true,
+      vendorStandId: true,
+      deadline: true,
+      invitationSentAt: true,
+      createdById: true,
+    },
+  });
+  if (!open.length) return;
+
+  const groups = new Map<string, typeof open>();
+  for (const assignment of open) {
+    const key = `${assignment.exhibitionId}:${assignment.formVersionId}`;
+    const list = groups.get(key) ?? [];
+    list.push(assignment);
+    groups.set(key, list);
+  }
+
+  for (const group of groups.values()) {
+    const byStand = new Map(group.filter((row) => row.vendorStandId).map((row) => [row.vendorStandId!, row]));
+    const unscoped = group.filter((row) => !row.vendorStandId);
+    const prototype = group[0]!;
+
+    for (const stand of stands) {
+      if (byStand.has(stand.id)) continue;
+      const free = unscoped.shift();
+      if (free) {
+        await tx.formAssignment.update({
+          where: { id: free.id },
+          data: { vendorStandId: stand.id },
+        });
+        byStand.set(stand.id, free);
+        continue;
+      }
+      await tx.formAssignment.create({
+        data: {
+          organizationId: params.organizationId,
+          vendorId: params.vendorId,
+          exhibitionId: prototype.exhibitionId,
+          formVersionId: prototype.formVersionId,
+          vendorStandId: stand.id,
+          deadline: prototype.deadline,
+          invitationSentAt: prototype.invitationSentAt,
+          createdById: params.createdById || prototype.createdById,
+          status: "INVITED",
+        },
+      });
+    }
+  }
 }

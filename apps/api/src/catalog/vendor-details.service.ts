@@ -12,6 +12,7 @@ import {
   standComplete,
   standOptionsFrom,
   standsFromLegacy,
+  syncStandAssignments,
   type StandSponsor,
   type VendorDetails,
 } from "../common/vendor-details";
@@ -146,15 +147,21 @@ export class VendorDetailsService {
           throw new BadRequestException(`Choose a stand number from the list (${stand.standNumber}).`);
         }
       }
-      const saved = await replaceVendorStands(tx, user.organizationId, this.vendorId(user), stands);
+      const vendorId = this.vendorId(user);
+      const saved = await replaceVendorStands(tx, user.organizationId, vendorId, stands);
+      await syncStandAssignments(tx, {
+        organizationId: user.organizationId,
+        vendorId,
+        createdById: user.id,
+      });
       await this.audit.record(tx, {
         organizationId: user.organizationId,
         actorId: user.id,
         actorRole: user.roles.join(","),
         action: "vendor.details_saved",
         resourceType: "vendor",
-        resourceId: this.vendorId(user),
-        vendorId: this.vendorId(user),
+        resourceId: vendorId,
+        vendorId,
         newValue: { stands: saved },
       });
       return this.view({ stands: saved }, options);

@@ -207,7 +207,14 @@ export class CatalogService {
         include: {
           exhibitions: { include: { exhibition: true } },
           categories: { include: { category: { select: { id: true, name: true } } } },
-          assignments: { include: { exhibition: true, formVersion: { include: { template: true } } }, orderBy: { createdAt: "desc" } },
+          assignments: {
+            include: {
+              exhibition: true,
+              formVersion: { include: { template: true } },
+              vendorStand: { select: { id: true, standNumber: true, sponsorCompanyName: true } },
+            },
+            orderBy: [{ vendorStand: { sortOrder: "asc" } }, { createdAt: "desc" }],
+          },
           documents: { where: { deletedAt: null }, include: { versions: { orderBy: { versionNumber: "desc" }, take: 1 } }, orderBy: { createdAt: "desc" } },
         },
       }),
@@ -827,7 +834,7 @@ export class CatalogService {
           formVersion: { templateId: id },
           NOT: { formVersionId: created.id },
         },
-        select: { id: true, vendorId: true, exhibitionId: true },
+        select: { id: true, vendorId: true, exhibitionId: true, vendorStandId: true },
       });
       for (const assignment of open) {
         const clash = await tx.formAssignment.findFirst({
@@ -836,6 +843,8 @@ export class CatalogService {
             vendorId: assignment.vendorId,
             exhibitionId: assignment.exhibitionId,
             formVersionId: created.id,
+            vendorStandId: assignment.vendorStandId,
+            status: { not: "REVOKED" },
             NOT: { id: assignment.id },
           },
           select: { id: true },

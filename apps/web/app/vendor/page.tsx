@@ -33,8 +33,10 @@ function MasterForm() {
   return (
     <div className="grid gap-5 [&>*]:min-w-0">
       <header className="grid gap-2">
-        <h1 className="brand-page-title">Your form</h1>
-        <p className="text-sm leading-6 text-muted">Each form shows how many questions are finished. Press Continue to fill one in, then Send when it is ready.</p>
+        <h1 className="brand-page-title">Your forms</h1>
+        <p className="text-sm leading-6 text-muted">
+          You get one form per stand you registered. Choose a stand, fill it in, then Send. Each stand is reviewed on its own.
+        </p>
       </header>
 
       <ContractorDetailsPopup />
@@ -96,16 +98,21 @@ function FormCard({ assignment }: { assignment: VendorAssignment }) {
   const canContinue = OPEN_STATUSES.has(assignment.status);
   const overdue = canContinue && assignment.deadline ? new Date(assignment.deadline).getTime() < Date.now() : false;
   const corrections = assignment.correction?.fields.length ?? 0;
+  const standLabel = assignment.stand?.standNumber
+    ? `${assignment.stand.standNumber}${assignment.stand.sponsorCompanyName ? ` · ${assignment.stand.sponsorCompanyName}` : ""}`
+    : null;
   return (
     <section className="brand-list-card">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
+          {standLabel ? <p className="eyebrow text-accent">Stand {assignment.stand?.standNumber}</p> : null}
           <h2 className="brand-list-title">
             {assignment.form.name}
             {assignment.form.versionNumber ? ` v${assignment.form.versionNumber}` : ""}
           </h2>
           <p className="mt-2 text-sm text-muted">
             {formatBrandName(assignment.exhibition.name)}
+            {assignment.stand?.sponsorCompanyName ? ` · ${assignment.stand.sponsorCompanyName}` : ""}
             {assignment.deadline ? ` · Due ${formatDate(assignment.deadline)}` : ""}
             {overdue ? " · Overdue" : ""}
           </p>
@@ -114,6 +121,12 @@ function FormCard({ assignment }: { assignment: VendorAssignment }) {
       </div>
       {canContinue && assignment.deadline ? <DeadlineCountdown className="mt-5" deadline={assignment.deadline} /> : null}
       <dl className="mt-5 grid grid-cols-2 items-start gap-x-4 gap-y-4 border-t border-[var(--border)] pt-5 sm:gap-x-6 lg:grid-cols-3">
+        {assignment.stand ? (
+          <>
+            <Detail label="Stand" value={assignment.stand.standNumber} />
+            <Detail wide label="Sponsor" value={assignment.stand.sponsorCompanyName || "—"} />
+          </>
+        ) : null}
         <div className="col-span-2 min-w-0 lg:col-span-3">
           <dt className="eyebrow">ID</dt>
           <dd className="mt-1 break-all text-xs leading-5 text-muted">{assignment.id}</dd>

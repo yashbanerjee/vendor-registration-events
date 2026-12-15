@@ -94,7 +94,9 @@ export function ContractorStandsEditor() {
             });
           }}
         >
-          <p className="text-sm leading-6 text-muted">Add every stand you are building. Each stand needs its own sponsor / exhibitor company.</p>
+          <p className="text-sm leading-6 text-muted">
+            Add every stand you are building. Each stand needs its own sponsor and gets its own form. Removing a stand closes that stand&apos;s form; adding one opens a fresh blank form.
+          </p>
           <ErrorNote message={error} />
           <ContractorDetailsFields stands={rows} standOptions={data.standOptions} disabled={save.isPending} onChange={setStands} />
           <ModalActions>

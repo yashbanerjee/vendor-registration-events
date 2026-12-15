@@ -23,7 +23,13 @@ type Profile = {
     addressLine1: string;
     city: string;
     country: string;
-    assignments: { id: string; status: string; exhibition: { id: string; name: string }; formVersion: { id: string; template: { name: string }; versionNumber: number } }[];
+    assignments: {
+      id: string;
+      status: string;
+      exhibition: { id: string; name: string };
+      formVersion: { id: string; template: { name: string }; versionNumber: number };
+      vendorStand: { id: string; standNumber: string; sponsorCompanyName: string } | null;
+    }[];
     documents: { id: string; status: string; versions: { filename: string }[] }[];
     audits: { id: string; action: string; createdAt: string; fieldId: string | null }[];
     emails: { id: string; toAddress: string; template: string; subject: string; status: string; createdAt: string }[];
@@ -54,9 +60,10 @@ export default function VendorProfilePage() {
   );
   const changeForm = useMutation({
     mutationFn: () => current
+      // API resets every stand copy for this exhibition together.
       ? api(`/assignments/${current.id}/form`, { method: "POST", body: JSON.stringify({ formVersionId: nextFormId }) })
       : api("/assignments", { method: "POST", body: JSON.stringify({ vendorId: vendor?.id, exhibitionId: nextExhibitionId, formVersionId: nextFormId }) }),
-    onSuccess: async () => { setChanging(false); setNotice("The form was saved. Use Send mail on the Contractors list to email the invitation once."); await client.invalidateQueries({ queryKey: ["vendor", params.id] }); },
+    onSuccess: async () => { setChanging(false); setNotice("The form was saved for every stand. Use Send mail on the Contractors list to email the invitation once."); await client.invalidateQueries({ queryKey: ["vendor", params.id] }); },
     onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not change the form."),
   });
   const assignments = usePagedRows(vendor?.assignments ?? []);
@@ -97,10 +104,15 @@ export default function VendorProfilePage() {
           <h2 className="section-title">Assignments</h2>
           <div className="table-wrap">
             <table className="data">
-              <thead><tr><th>Exhibition</th><th>Form</th><th>Status</th></tr></thead>
+              <thead><tr><th>Stand</th><th>Exhibition</th><th>Form</th><th>Status</th></tr></thead>
               <tbody>
                 {assignments.rows.map((assignment) => (
                   <tr key={assignment.id}>
+                    <td data-label="Stand">
+                      {assignment.vendorStand
+                        ? `${assignment.vendorStand.standNumber}${assignment.vendorStand.sponsorCompanyName ? ` · ${assignment.vendorStand.sponsorCompanyName}` : ""}`
+                        : "—"}
+                    </td>
                     <td>{formatBrandName(assignment.exhibition.name)}</td>
                     <td data-label="Form"><Link className="underline" href={`/admin/reviews/${assignment.id}`}>{assignment.formVersion.template.name} v{assignment.formVersion.versionNumber}</Link></td>
                     <td data-label="Status"><StatusBadge status={assignment.status} /></td>
@@ -164,7 +176,7 @@ export default function VendorProfilePage() {
               </select>
             </Field>
           ) : null}
-          <Field label="Form" hint="This replaces the current form, even after the contractor has sent it. Use Send mail once from the Contractors list.">
+          <Field label="Form" hint="This resets every stand form for this exhibition, even after the contractor has sent it. Use Send mail once from the Contractors list.">
             <select className={inputClass} required value={nextFormId} onChange={(event) => setNextFormId(event.target.value)}>
               <option value="">Select</option>
               {publishedForms.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}

@@ -78,7 +78,7 @@ export function ContractorDetailsPopup() {
             <ClipboardList size={18} />
           </span>
           <p className="min-w-0 text-sm leading-6 text-muted">
-            Add every stand you are building, with the sponsor / exhibitor for that stand. You can add more than one. These details will not be asked again on your forms.
+            Add every stand you are building, with the sponsor / exhibitor for that stand. You get a separate form for each stand, and stand details are filled in automatically.
           </p>
         </div>
         <ErrorNote message={error} />

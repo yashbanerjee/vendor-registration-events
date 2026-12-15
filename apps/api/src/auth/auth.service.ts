@@ -4,7 +4,14 @@ import * as OTPAuth from "otpauth";
 import type { Request, Response } from "express";
 import { z } from "zod";
 import { formSchemaDefinition, passwordSchema } from "@vmp/shared";
-import { flattenedDetails, loadStandOptions, normalizeStands, replaceVendorStands, standComplete } from "../common/vendor-details";
+import {
+  flattenedDetails,
+  loadStandOptions,
+  normalizeStands,
+  replaceVendorStands,
+  standComplete,
+  type VendorStandRow,
+} from "../common/vendor-details";
 import { env } from "../config/env";
 import type { AuthContext } from "../common/auth";
 import { decryptString, encryptString, randomReference, randomToken, sha256 } from "../common/crypto";
@@ -429,6 +436,7 @@ export class AuthService {
       const passwordHash = await argonHash(input.password, argonOptions);
       let vendor;
       let user;
+      let standRows: VendorStandRow[] = [];
       try {
         vendor = await tx.vendor.create({
           data: {
@@ -444,7 +452,7 @@ export class AuthService {
             source: "SELF_REGISTERED",
           },
         });
-        await replaceVendorStands(tx, link.organizationId, vendor.id, stands);
+        standRows = await replaceVendorStands(tx, link.organizationId, vendor.id, stands);
         user = await tx.user.create({
           data: {
             organizationId: link.organizationId,
@@ -472,19 +480,27 @@ export class AuthService {
           exhibitionId: link.exhibitionId,
         },
       });
-      const assignment = await tx.formAssignment.create({
-        data: {
-          organizationId: link.organizationId,
-          vendorId: vendor.id,
-          exhibitionId: link.exhibitionId,
-          formVersionId: link.formVersionId,
-          createdById: user.id,
-          deadline: new Date(env().DEFAULT_FORM_DEADLINE),
-          status: "IN_PROGRESS",
-          // Welcome email is queued below — treat as already notified so admin Mail shows Sent.
-          invitationSentAt: new Date(),
-        },
-      });
+      const deadline = new Date(env().DEFAULT_FORM_DEADLINE);
+      const invitedAt = new Date();
+      let assignment: { id: string } | null = null;
+      for (const stand of standRows) {
+        const created = await tx.formAssignment.create({
+          data: {
+            organizationId: link.organizationId,
+            vendorId: vendor.id,
+            exhibitionId: link.exhibitionId,
+            formVersionId: link.formVersionId,
+            vendorStandId: stand.id,
+            createdById: user.id,
+            deadline,
+            status: "IN_PROGRESS",
+            // Welcome email is queued below — treat as already notified so admin Mail shows Sent.
+            invitationSentAt: invitedAt,
+          },
+        });
+        if (!assignment) assignment = created;
+      }
+      if (!assignment) throw new ConflictException("Could not create a form for your stand.");
       const origin = env().WEB_ORIGIN.replace(/\/$/, "");
       const formLink = `${origin}/vendor/assignments/${assignment.id}`;
       const portal = `${origin}/vendor`;

@@ -10,7 +10,15 @@ import { formatBrandName } from "@/lib/utils";
 import { useCan } from "@/lib/permissions";
 import { ShareLinkDialog } from "@/components/share-link-dialog";
 
-type QueueItem = { id: string; status: string; vendor: { companyName: string }; exhibition: { name: string }; form: { name: string }; submittedAt: string | null };
+type QueueItem = {
+  id: string;
+  status: string;
+  vendor: { companyName: string };
+  exhibition: { name: string };
+  form: { name: string };
+  stand: { standNumber: string; sponsorCompanyName: string } | null;
+  submittedAt: string | null;
+};
 type Option = { id: string; name?: string; companyName?: string; code?: string; versions?: { id: string; versionNumber: number }[] };
 
 export default function ReviewsPage() {
@@ -84,11 +92,16 @@ export default function ReviewsPage() {
       {sharing ? <ShareLinkDialog open assignmentId={sharing.id} companyName={sharing.vendor.companyName} onClose={() => setSharing(null)} /> : null}
       <div className="table-wrap">
         <table className="data">
-          <thead><tr><th>Vendor</th><th>Event</th><th>Form</th><th>Status</th>{canExport ? <th aria-label="Zip" /> : null}</tr></thead>
+          <thead><tr><th>Vendor</th><th>Stand</th><th>Event</th><th>Form</th><th>Status</th>{canExport ? <th aria-label="Zip" /> : null}</tr></thead>
           <tbody>
             {reviews.rows.map((row) => (
               <tr key={row.id}>
                 <td><Link className="font-medium underline" href={`/admin/reviews/${row.id}`}>{row.vendor.companyName}</Link></td>
+                <td data-label="Stand">
+                  {row.stand?.standNumber
+                    ? `${row.stand.standNumber}${row.stand.sponsorCompanyName ? ` · ${row.stand.sponsorCompanyName}` : ""}`
+                    : "—"}
+                </td>
                 <td data-label="Event">{formatBrandName(row.exhibition.name)}</td>
                 <td data-label="Form">{row.form.name}</td>
                 <td data-label="Status"><StatusBadge status={row.status} /></td>

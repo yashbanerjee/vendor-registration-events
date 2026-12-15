@@ -317,8 +317,9 @@ model VendorStand {
   createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  organization Organization @relation(fields: [organizationId], references: [id])
-  vendor       Vendor       @relation(fields: [organizationId, vendorId], references: [organizationId, id], onDelete: Cascade)
+  organization Organization     @relation(fields: [organizationId], references: [id])
+  vendor       Vendor           @relation(fields: [organizationId, vendorId], references: [organizationId, id], onDelete: Cascade)
+  assignments  FormAssignment[]
 
   @@unique([organizationId, vendorId, standNumber])
   @@index([organizationId, vendorId])
@@ -618,6 +619,8 @@ model FormAssignment {
   vendorId           String           @map("vendor_id") @db.Uuid
   exhibitionId       String           @map("exhibition_id") @db.Uuid
   formVersionId      String           @map("form_version_id") @db.Uuid
+  /// Which registered stand this form copy is for. Null only until stands are saved, then sync attaches one.
+  vendorStandId      String?          @map("vendor_stand_id") @db.Uuid
   status             AssignmentStatus @default(INVITED)
   deadline           DateTime?        @db.Timestamptz(6)
   invitationSentAt   DateTime?        @map("invitation_sent_at") @db.Timestamptz(6)
@@ -634,6 +637,7 @@ model FormAssignment {
   vendor       Vendor       @relation(fields: [organizationId, vendorId], references: [organizationId, id])
   exhibition   Exhibition   @relation(fields: [organizationId, exhibitionId], references: [organizationId, id])
   formVersion  FormVersion  @relation(fields: [organizationId, formVersionId], references: [organizationId, id])
+  vendorStand  VendorStand? @relation(fields: [vendorStandId], references: [id], onDelete: SetNull)
   invitations  Invitation[]
   submission   Submission?
   documents    Document[]
@@ -641,9 +645,10 @@ model FormAssignment {
   correctionAttachments CorrectionAttachment[]
 
   @@unique([organizationId, id])
-  @@unique([vendorId, exhibitionId, formVersionId])
   @@index([organizationId, status])
   @@index([organizationId, deadline])
+  @@index([vendorId, exhibitionId, formVersionId])
+  @@index([vendorStandId])
   @@map("form_assignments")
 }
 
