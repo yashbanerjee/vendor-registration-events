@@ -187,7 +187,8 @@ export default function ExportsPage() {
         </div>
 
         <p className="text-sm text-muted">
-          Excel layout: <code className="text-xs">vendor</code>, then each selected field as its own column.
+          Excel layout: basic contractor details first (sponsor, stand, name, company, email, mobile, reference),
+          then each selected form field as its own column.
           File fields include the filename, download URL, and storage path so you can open or download them.
         </p>
       </div>

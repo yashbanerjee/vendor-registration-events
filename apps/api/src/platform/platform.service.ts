@@ -338,8 +338,7 @@ export class PlatformService {
   }
 
   /**
-   * Excel of vendors assigned to a form, with one column per selected field:
-   * vendor | field_1 | field_2 | …
+   * Excel of vendors assigned to a form: basic contractor details first, then one column per selected field.
    */
   async formAnswersExport(user: AuthContext, body: unknown) {
     const input = formAnswersExportBody.parse(body);
@@ -364,10 +363,17 @@ export class PlatformService {
 
       const labelCounts = new Map<string, number>();
       for (const field of selected) labelCounts.set(field.label, (labelCounts.get(field.label) ?? 0) + 1);
-      const columns = [
-        "vendor",
-        ...selected.map((field) => (labelCounts.get(field.label)! > 1 ? `${field.label} (${field.key})` : field.label)),
-      ];
+      const detailColumns = [
+        "Sponsor / Exhibitor",
+        "Stand number",
+        "Contractor name",
+        "Contractor company name",
+        "Email",
+        "Mobile",
+        "Reference",
+      ] as const;
+      const fieldColumns = selected.map((field) => (labelCounts.get(field.label)! > 1 ? `${field.label} (${field.key})` : field.label));
+      const columns = [...detailColumns, ...fieldColumns];
 
       const assignments = await tx.formAssignment.findMany({
         where: {
@@ -376,7 +382,17 @@ export class PlatformService {
           formVersion: { templateId: template.id },
         },
         include: {
-          vendor: { select: { companyName: true, email: true, reference: true } },
+          vendor: {
+            select: {
+              companyName: true,
+              contactName: true,
+              email: true,
+              phone: true,
+              reference: true,
+              standNumber: true,
+              sponsorCompanyName: true,
+            },
+          },
           submission: {
             select: {
               revisions: {
@@ -387,14 +403,14 @@ export class PlatformService {
             },
           },
         },
-        orderBy: { vendor: { companyName: "asc" } },
+        orderBy: [{ vendor: { sponsorCompanyName: "asc" } }, { vendor: { companyName: "asc" } }],
         take: 10_000,
       });
 
       const answerRows = assignments.map((assignment) => {
         const raw = assignment.submission?.revisions[0]?.data;
         const values = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
-        return { vendor: assignment.vendor.companyName, values };
+        return { vendor: assignment.vendor, values };
       });
 
       const documentIds = new Set<string>();
@@ -429,9 +445,17 @@ export class PlatformService {
 
       const origin = env().WEB_ORIGIN.replace(/\/$/, "");
       const rows = answerRows.map((assignment) => {
-        const row: Record<string, unknown> = { vendor: assignment.vendor };
+        const row: Record<string, unknown> = {
+          "Sponsor / Exhibitor": assignment.vendor.sponsorCompanyName,
+          "Stand number": assignment.vendor.standNumber,
+          "Contractor name": assignment.vendor.contactName,
+          "Contractor company name": assignment.vendor.companyName,
+          Email: assignment.vendor.email,
+          Mobile: assignment.vendor.phone,
+          Reference: assignment.vendor.reference,
+        };
         selected.forEach((field, index) => {
-          const column = columns[index + 1]!;
+          const column = fieldColumns[index]!;
           const value = field.id in assignment.values ? assignment.values[field.id] : assignment.values[field.key];
           row[column] = formatExportAnswer(value, origin, fileMeta);
         });
