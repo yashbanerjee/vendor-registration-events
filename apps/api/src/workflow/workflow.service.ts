@@ -1165,7 +1165,7 @@ export class WorkflowService {
           formVersion: { select: { id: true, versionNumber: true, schema: true, template: { select: { name: true } } } },
           submission: { select: { revisions: { orderBy: { revisionNumber: "desc" }, take: 1, select: { data: true } } } },
         },
-        orderBy: [{ vendor: { companyName: "asc" } }, { vendorStand: { sortOrder: "asc" } }, { createdAt: "desc" }],
+        orderBy: [{ submittedAt: "desc" }, { updatedAt: "desc" }, { vendor: { companyName: "asc" } }],
         take: 2000,
       });
       const vendorRows = await tx.vendor.findMany({
@@ -1235,7 +1235,15 @@ export class WorkflowService {
       filledCount: 0,
       fieldCount: 0,
     }));
-    return { data: [...rows, ...waiting] };
+    // Latest submissions first; anything not yet submitted stays below.
+    const data = [...rows, ...waiting].sort((left, right) => {
+      const leftAt = left.submittedAt ? new Date(left.submittedAt).getTime() : 0;
+      const rightAt = right.submittedAt ? new Date(right.submittedAt).getTime() : 0;
+      if (leftAt !== rightAt) return rightAt - leftAt;
+      if (left.submitted !== right.submitted) return left.submitted ? -1 : 1;
+      return left.vendor.companyName.localeCompare(right.vendor.companyName);
+    });
+    return { data };
   }
 
   async reviewQueue(user: AuthContext) {
