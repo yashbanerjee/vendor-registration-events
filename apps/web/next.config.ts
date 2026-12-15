@@ -15,10 +15,9 @@ const nextConfig: NextConfig = {
     // Present in Next 15.5+ standalone proxy; typed loosely until the NextConfig types catch up.
     ...({ proxyClientMaxBodySize: UPLOAD_BODY_LIMIT } as object),
   },
-  async rewrites() {
-    const api = process.env.API_PROXY_URL ?? "http://localhost:3001";
-    return [{ source: "/api/v1/:path*", destination: `${api}/api/v1/:path*` }];
-  },
+  // /api/v1 is handled by app/api/v1/[...path]/route.ts (streams uploads to the Nest API).
+  // Do not also rewrite it here: Next's rewrite proxy was resetting large document uploads
+  // (ECONNRESET / "Load failed") while the file had already been saved.
 };
 
 export default nextConfig;

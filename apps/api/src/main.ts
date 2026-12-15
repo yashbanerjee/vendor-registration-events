@@ -37,7 +37,11 @@ async function bootstrap() {
     SwaggerModule.setup("api/docs", app, document);
   }
   const port = Number(process.env.PORT || config.API_PORT);
-  await app.listen(port, "0.0.0.0");
+  const server = await app.listen(port, "0.0.0.0");
+  // Document uploads can take a while (large PDFs over a slow link). Keep the socket open.
+  server.setTimeout(10 * 60 * 1000);
+  server.headersTimeout = 11 * 60 * 1000;
+  server.requestTimeout = 10 * 60 * 1000;
 }
 
 void bootstrap();

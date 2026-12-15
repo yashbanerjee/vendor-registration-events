@@ -190,7 +190,10 @@ export class DocumentsService {
       });
       return document;
     }, { timeout: 120_000, maxWait: 10_000 });
-    if (env().JOBS_MODE === "inline") await this.processor.flush(5);
+    // Do not wait for the mail/scan queue here. Awaiting it held the upload response open until
+    // emails finished (several seconds), so the browser showed "Load failed" even when the file
+    // was already saved. The 1s outbox timer still processes the jobs.
+    if (env().JOBS_MODE === "inline") void this.processor.flush(5);
     const fresh = await this.tenant.transaction(user.organizationId, (tx) =>
       tx.document.findFirst({ where: { id: saved.id }, include: { versions: true } }),
     );

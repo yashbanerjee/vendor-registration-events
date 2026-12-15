@@ -251,13 +251,27 @@ export function VendorAssignmentForm({
   }, [persistDraft]);
 
   async function upload(field: FormField, file: File) {
-    const body = new FormData();
-    body.set("file", file);
-    body.set("assignmentId", assignment.id);
-    body.set("fieldId", field.id);
-    if (assignment.vendor.id) body.set("vendorId", assignment.vendor.id);
-    const result = await api<{ data: { id: string; versions: { filename: string }[] } }>("/documents", { method: "POST", body });
-    return { documentId: result.data.id, filename: result.data.versions[0]?.filename ?? file.name };
+    // One automatic retry for dropped connections (Safari "Load failed" / proxy reset).
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const body = new FormData();
+      body.set("file", file);
+      body.set("assignmentId", assignment.id);
+      body.set("fieldId", field.id);
+      if (assignment.vendor.id) body.set("vendorId", assignment.vendor.id);
+      try {
+        const result = await api<{ data: { id: string; versions: { filename: string }[] } }>("/documents", { method: "POST", body });
+        return { documentId: result.data.id, filename: result.data.versions[0]?.filename ?? file.name };
+      } catch (caught) {
+        lastError = caught;
+        const retryable =
+          caught instanceof ApiError
+          && (caught.status === 0 || caught.code === "NETWORK" || caught.code === "UPLOAD_ABORTED" || caught.status >= 502);
+        if (!retryable || attempt === 1) throw caught;
+        await new Promise((resolve) => setTimeout(resolve, 600));
+      }
+    }
+    throw lastError;
   }
 
   function handleChange(fieldId: string, value: unknown) {
