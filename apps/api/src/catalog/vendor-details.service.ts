@@ -3,15 +3,43 @@ import { z } from "zod";
 import { formSchemaDefinition } from "@vmp/shared";
 import { AuditService } from "../audit/audit.service";
 import type { AuthContext } from "../common/auth";
-import { detailsComplete, detailsFromValues, hasText, loadStandOptions, standOptionsFrom, type VendorDetails } from "../common/vendor-details";
+import {
+  detailsComplete,
+  detailsFromValues,
+  loadStandOptions,
+  normalizeStands,
+  replaceVendorStands,
+  standComplete,
+  standOptionsFrom,
+  standsFromLegacy,
+  type StandSponsor,
+  type VendorDetails,
+} from "../common/vendor-details";
 import { TenantService, type Tx } from "../prisma/prisma.service";
 
-const saveSchema = z.object({
+const standSchema = z.object({
   standNumber: z.string().trim().min(1, "Choose your stand number.").max(100),
   sponsorCompanyName: z.string().trim().min(2, "Enter the sponsor / exhibitor company name.").max(200),
 });
 
-/** The two details every contractor must give once: stand number and sponsor / exhibitor company. */
+const saveSchema = z
+  .object({
+    stands: z.array(standSchema).min(1, "Add at least one stand.").max(20).optional(),
+    // Older clients still send a single pair.
+    standNumber: z.string().trim().max(100).optional(),
+    sponsorCompanyName: z.string().trim().max(200).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.stands?.length) return;
+    if (!value.standNumber?.trim()) {
+      ctx.addIssue({ code: "custom", path: ["standNumber"], message: "Choose your stand number." });
+    }
+    if (!value.sponsorCompanyName || value.sponsorCompanyName.trim().length < 2) {
+      ctx.addIssue({ code: "custom", path: ["sponsorCompanyName"], message: "Enter the sponsor / exhibitor company name." });
+    }
+  });
+
+/** Stand number and sponsor / exhibitor company — one or more stands per contractor. */
 @Injectable()
 export class VendorDetailsService {
   constructor(
@@ -24,6 +52,21 @@ export class VendorDetailsService {
     return user.vendorId;
   }
 
+  private async readStands(tx: Tx, organizationId: string, vendorId: string): Promise<StandSponsor[]> {
+    const rows = await tx.vendorStand.findMany({
+      where: { organizationId, vendorId },
+      orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+      select: { standNumber: true, sponsorCompanyName: true },
+    });
+    if (rows.length) return rows;
+    const vendor = await tx.vendor.findFirst({
+      where: { id: vendorId, organizationId },
+      select: { standNumber: true, sponsorCompanyName: true },
+    });
+    if (!vendor) return [];
+    return standsFromLegacy(vendor.standNumber, vendor.sponsorCompanyName);
+  }
+
   /**
    * Returns what the contractor has given so far. Older accounts may already have typed these answers into
    * a form (even as a draft), so those are copied to the profile here instead of being asked for again.
@@ -32,9 +75,10 @@ export class VendorDetailsService {
     const vendorId = this.vendorId(user);
     const vendor = await tx.vendor.findFirst({
       where: { id: vendorId, organizationId: user.organizationId },
-      select: { standNumber: true, sponsorCompanyName: true },
+      select: { id: true },
     });
     if (!vendor) throw new NotFoundException();
+    let stands = await this.readStands(tx, user.organizationId, vendorId);
     const assignments = await tx.formAssignment.findMany({
       where: { vendorId, organizationId: user.organizationId },
       orderBy: { createdAt: "desc" },
@@ -45,32 +89,33 @@ export class VendorDetailsService {
         },
       },
     });
-    const details: VendorDetails = { standNumber: vendor.standNumber, sponsorCompanyName: vendor.sponsorCompanyName };
     let options: string[] = [];
     for (const assignment of assignments) {
       const current = formSchemaDefinition.safeParse(assignment.formVersion.schema);
       if (current.success && !options.length) options = standOptionsFrom(current.data);
       const revision = assignment.submission?.revisions[0];
-      if (!revision || detailsComplete(details)) continue;
+      if (!revision || detailsComplete({ stands })) continue;
       const revisionSchema = formSchemaDefinition.safeParse(revision.formVersion.schema);
       const data = revision.data && typeof revision.data === "object" && !Array.isArray(revision.data) ? (revision.data as Record<string, unknown>) : {};
       if (!revisionSchema.success) continue;
       const typed = detailsFromValues(revisionSchema.data, data);
-      if (!hasText(details.standNumber) && typed.standNumber) details.standNumber = typed.standNumber;
-      if (!hasText(details.sponsorCompanyName) && typed.sponsorCompanyName) details.sponsorCompanyName = typed.sponsorCompanyName;
+      if (typed.stands?.length && !stands.length) {
+        stands = typed.stands;
+        await replaceVendorStands(tx, user.organizationId, vendorId, stands);
+      }
     }
     if (!options.length) options = await loadStandOptions(tx, user.organizationId);
-    if (details.standNumber !== vendor.standNumber || details.sponsorCompanyName !== vendor.sponsorCompanyName) {
-      await tx.vendor.update({ where: { id: vendorId }, data: details });
-    }
-    return { details, options };
+    return { details: { stands } satisfies VendorDetails, options };
   }
 
   private view(details: VendorDetails, options: string[]) {
+    const flat = details.stands[0] ?? { standNumber: "", sponsorCompanyName: "" };
     return {
       data: {
-        standNumber: details.standNumber,
-        sponsorCompanyName: details.sponsorCompanyName,
+        stands: details.stands,
+        // Kept for older UI that still reads a single pair.
+        standNumber: flat.standNumber,
+        sponsorCompanyName: flat.sponsorCompanyName,
         complete: detailsComplete(details),
         standOptions: options,
       },
@@ -86,13 +131,22 @@ export class VendorDetailsService {
 
   async save(user: AuthContext, body: unknown) {
     const input = saveSchema.parse(body);
+    const stands = normalizeStands(
+      input.stands?.length
+        ? input.stands
+        : [{ standNumber: input.standNumber ?? "", sponsorCompanyName: input.sponsorCompanyName ?? "" }],
+    );
+    if (!stands.length || !stands.every(standComplete)) {
+      throw new BadRequestException("Add at least one stand with a sponsor / exhibitor company name.");
+    }
     return this.tenant.transaction(user.organizationId, async (tx) => {
       const { options } = await this.load(tx, user);
-      if (options.length && !options.includes(input.standNumber)) throw new BadRequestException("Choose a stand number from the list.");
-      await tx.vendor.update({
-        where: { id: this.vendorId(user) },
-        data: { standNumber: input.standNumber, sponsorCompanyName: input.sponsorCompanyName },
-      });
+      for (const stand of stands) {
+        if (options.length && !options.includes(stand.standNumber)) {
+          throw new BadRequestException(`Choose a stand number from the list (${stand.standNumber}).`);
+        }
+      }
+      const saved = await replaceVendorStands(tx, user.organizationId, this.vendorId(user), stands);
       await this.audit.record(tx, {
         organizationId: user.organizationId,
         actorId: user.id,
@@ -101,9 +155,9 @@ export class VendorDetailsService {
         resourceType: "vendor",
         resourceId: this.vendorId(user),
         vendorId: this.vendorId(user),
-        newValue: { standNumber: input.standNumber, sponsorCompanyName: input.sponsorCompanyName },
+        newValue: { stands: saved },
       });
-      return this.view(input, options);
+      return this.view({ stands: saved }, options);
     });
   }
 }

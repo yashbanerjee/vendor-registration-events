@@ -4,7 +4,7 @@ import * as OTPAuth from "otpauth";
 import type { Request, Response } from "express";
 import { z } from "zod";
 import { formSchemaDefinition, passwordSchema } from "@vmp/shared";
-import { loadStandOptions } from "../common/vendor-details";
+import { flattenedDetails, loadStandOptions, normalizeStands, replaceVendorStands, standComplete } from "../common/vendor-details";
 import { env } from "../config/env";
 import type { AuthContext } from "../common/auth";
 import { decryptString, encryptString, randomReference, randomToken, sha256 } from "../common/crypto";
@@ -45,8 +45,18 @@ const registerSchema = z
     email: z.string().trim().email().max(320),
     name: z.string().trim().min(2, "Enter your name.").max(200),
     companyName: z.string().trim().min(2, "Enter your company name.").max(200),
-    standNumber: z.string().trim().min(1, "Choose your stand number.").max(100),
-    sponsorCompanyName: z.string().trim().min(2, "Enter the sponsor / exhibitor company name.").max(200),
+    stands: z
+      .array(
+        z.object({
+          standNumber: z.string().trim().min(1, "Choose your stand number.").max(100),
+          sponsorCompanyName: z.string().trim().min(2, "Enter the sponsor / exhibitor company name.").max(200),
+        }),
+      )
+      .min(1, "Add at least one stand.")
+      .max(20)
+      .optional(),
+    standNumber: z.string().trim().max(100).optional(),
+    sponsorCompanyName: z.string().trim().max(200).optional(),
     phone: z
       .string()
       .trim()
@@ -62,6 +72,18 @@ const registerSchema = z
         code: "custom",
         path: ["confirmPassword"],
         message: "Password and confirm password must be the same.",
+      });
+    }
+    const stands = value.stands?.length
+      ? value.stands
+      : value.standNumber || value.sponsorCompanyName
+        ? [{ standNumber: value.standNumber ?? "", sponsorCompanyName: value.sponsorCompanyName ?? "" }]
+        : [];
+    if (!stands.length || !stands.every(standComplete)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["stands"],
+        message: "Add at least one stand with a sponsor / exhibitor company name.",
       });
     }
   });
@@ -382,9 +404,20 @@ export class AuthService {
     const result = await this.tenant.unscoped(async (tx) => {
       const link = await this.findOpenRegistrationLink(tx, input.token);
       const standOptions = await loadStandOptions(tx, link.organizationId, formSchemaDefinition.parse(link.formVersion.schema));
-      if (standOptions.length && !standOptions.includes(input.standNumber)) {
-        throw new BadRequestException("Choose a stand number from the list.");
+      const stands = normalizeStands(
+        input.stands?.length
+          ? input.stands
+          : [{ standNumber: input.standNumber ?? "", sponsorCompanyName: input.sponsorCompanyName ?? "" }],
+      );
+      if (!stands.length || !stands.every(standComplete)) {
+        throw new BadRequestException("Add at least one stand with a sponsor / exhibitor company name.");
       }
+      for (const stand of stands) {
+        if (standOptions.length && !standOptions.includes(stand.standNumber)) {
+          throw new BadRequestException(`Choose a stand number from the list (${stand.standNumber}).`);
+        }
+      }
+      const flat = flattenedDetails({ stands });
       const existingUser = await tx.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } } });
       if (existingUser) throw accountExists();
       const existingVendor = await tx.vendor.findFirst({
@@ -405,12 +438,13 @@ export class AuthService {
             contactName,
             email,
             phone: input.phone,
-            standNumber: input.standNumber,
-            sponsorCompanyName: input.sponsorCompanyName,
+            standNumber: flat.standNumber,
+            sponsorCompanyName: flat.sponsorCompanyName,
             status: "ACTIVE",
             source: "SELF_REGISTERED",
           },
         });
+        await replaceVendorStands(tx, link.organizationId, vendor.id, stands);
         user = await tx.user.create({
           data: {
             organizationId: link.organizationId,

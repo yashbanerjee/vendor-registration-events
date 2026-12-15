@@ -8,6 +8,7 @@ import { Suspense } from "react";
 import { api } from "@/lib/api";
 import { vendorErrorMessage } from "@/lib/errors";
 import { ContractorDetailsPopup } from "@/components/contractor-details-popup";
+import { ContractorStandsEditor } from "@/components/contractor-stands-editor";
 import { DeadlineCountdown } from "@/components/deadline-countdown";
 import type { VendorAssignment } from "@/components/vendor-assignment-form";
 import { Button, EmptyState, ErrorNote, LoadingState, Notice, StatusBadge } from "@/components/ui";
@@ -37,6 +38,7 @@ function MasterForm() {
       </header>
 
       <ContractorDetailsPopup />
+      <ContractorStandsEditor />
       <Notice message={submitted ? "Your form was submitted." : ""} />
       <ErrorNote
         message={

@@ -9,7 +9,7 @@ import { vendorErrorMessage } from "@/lib/errors";
 import { AuthFrame, FloatingInput } from "@/components/auth-frame";
 import { Button, ErrorNote, LoadingState } from "@/components/ui";
 import { useSession } from "@/components/providers";
-import { ContractorDetailsFields } from "@/components/contractor-details-fields";
+import { ContractorDetailsFields, type StandSponsor } from "@/components/contractor-details-fields";
 
 type Preview = {
   exhibitionName: string;
@@ -31,8 +31,7 @@ export default function RegisterPage() {
   const [name, setName] = useState("");
   const [companyName, setCompanyName] = useState("");
   const [phone, setPhone] = useState("");
-  const [standNumber, setStandNumber] = useState("");
-  const [sponsorCompanyName, setSponsorCompanyName] = useState("");
+  const [stands, setStands] = useState<StandSponsor[]>([{ standNumber: "", sponsorCompanyName: "" }]);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
@@ -60,13 +59,15 @@ export default function RegisterPage() {
       setError("Enter your contractor company name.");
       return;
     }
-    if (!standNumber.trim()) {
-      setError("Choose your stand number.");
-      return;
-    }
-    if (sponsorCompanyName.trim().length < 2) {
-      setError("Enter the sponsor / exhibitor company name.");
-      return;
+    for (const [index, row] of stands.entries()) {
+      if (!row.standNumber.trim()) {
+        setError(`Choose stand number${stands.length > 1 ? ` for stand ${index + 1}` : ""}.`);
+        return;
+      }
+      if (row.sponsorCompanyName.trim().length < 2) {
+        setError(`Enter the sponsor / exhibitor company name${stands.length > 1 ? ` for stand ${index + 1}` : ""}.`);
+        return;
+      }
     }
     if (password.length <= 6) {
       setError("Password must be more than 6 characters.");
@@ -87,8 +88,10 @@ export default function RegisterPage() {
           name,
           companyName: companyName.trim(),
           phone,
-          standNumber: standNumber.trim(),
-          sponsorCompanyName: sponsorCompanyName.trim(),
+          stands: stands.map((row) => ({
+            standNumber: row.standNumber.trim(),
+            sponsorCompanyName: row.sponsorCompanyName.trim(),
+          })),
           password,
           confirmPassword,
         }),
@@ -139,12 +142,10 @@ export default function RegisterPage() {
           <FloatingInput label="Contractor Company name" required value={companyName} onChange={(event) => setCompanyName(event.target.value)} disabled={pending} autoComplete="organization" />
           <FloatingInput label="Mobile number" type="tel" required value={phone} onChange={(event) => setPhone(event.target.value)} disabled={pending} autoComplete="tel" />
           <ContractorDetailsFields
-            standNumber={standNumber}
-            sponsorCompanyName={sponsorCompanyName}
+            stands={stands}
             standOptions={preview.standOptions ?? []}
             disabled={pending}
-            onStandNumber={setStandNumber}
-            onSponsorCompanyName={setSponsorCompanyName}
+            onChange={setStands}
           />
           <FloatingInput
             label="Password"

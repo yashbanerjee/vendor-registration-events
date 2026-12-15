@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { FormSchemaDefinition } from "@vmp/shared";
-import { detailsFromValues, mergeProvidedDetails, standOptionsFrom, withoutProvidedDetails } from "./vendor-details";
+import {
+  detailsComplete,
+  detailsFromValues,
+  flattenedDetails,
+  mergeProvidedDetails,
+  normalizeStands,
+  standOptionsFrom,
+  standsFromLegacy,
+  withoutProvidedDetails,
+} from "./vendor-details";
 
 const schema = {
   sections: [{ id: "s1", title: "Undertaking", order: 0 }],
@@ -12,28 +21,66 @@ const schema = {
   ],
 } as unknown as FormSchemaDefinition;
 
-const empty = { standNumber: "", sponsorCompanyName: "" };
-const given = { standNumber: "A1", sponsorCompanyName: "Acme" };
+const empty = { stands: [] as { standNumber: string; sponsorCompanyName: string }[] };
+const given = { stands: [{ standNumber: "A1", sponsorCompanyName: "Acme" }] };
+const two = {
+  stands: [
+    { standNumber: "A1", sponsorCompanyName: "Acme" },
+    { standNumber: "B2", sponsorCompanyName: "Beta" },
+  ],
+};
 
 test("both questions stay on the form until the contractor has answered them", () => {
   assert.equal(withoutProvidedDetails(schema, empty).fields.length, 3);
-  assert.deepEqual(withoutProvidedDetails(schema, { standNumber: "A1", sponsorCompanyName: "" }).fields.map((field) => field.key), ["client_name", "sponsor_exhibitor_company_name"]);
+  assert.deepEqual(
+    withoutProvidedDetails(schema, { stands: [{ standNumber: "A1", sponsorCompanyName: "" }] }).fields.map((field) => field.key),
+    ["client_name", "sponsor_exhibitor_company_name"],
+  );
 });
 
 test("answered questions are hidden from the contractor's form", () => {
   assert.deepEqual(withoutProvidedDetails(schema, given).fields.map((field) => field.key), ["client_name"]);
 });
 
-test("saved answers are filled into the stored form, keeping an earlier stored answer", () => {
-  const merged = mergeProvidedDetails(schema, given, {}, { "f-name": "Sam" });
-  assert.equal(merged["f-stand"], "A1");
-  assert.equal(merged["f-sponsor"], "Acme");
+test("saved answers are filled into the stored form, joining every stand and sponsor", () => {
+  const merged = mergeProvidedDetails(schema, two, {}, { "f-name": "Sam" });
+  assert.equal(merged["f-stand"], "A1; B2");
+  assert.equal(merged["f-sponsor"], "Acme; Beta");
   assert.equal(merged["f-name"], "Sam");
   const kept = mergeProvidedDetails(schema, given, { "f-stand": "B2" }, {});
   assert.equal(kept["f-stand"], "B2");
 });
 
 test("answers typed into the form are remembered, and stand options come from the form", () => {
-  assert.deepEqual(detailsFromValues(schema, { "f-stand": " B2 ", "f-sponsor": "Beta Ltd" }), { standNumber: "B2", sponsorCompanyName: "Beta Ltd" });
+  assert.deepEqual(detailsFromValues(schema, { "f-stand": " B2 ", "f-sponsor": "Beta Ltd" }), {
+    stands: [{ standNumber: "B2", sponsorCompanyName: "Beta Ltd" }],
+  });
   assert.deepEqual(standOptionsFrom(schema), ["A1", "B2"]);
+});
+
+test("details are complete only when every stand has a sponsor", () => {
+  assert.equal(detailsComplete(empty), false);
+  assert.equal(detailsComplete(given), true);
+  assert.equal(detailsComplete({ stands: [{ standNumber: "A1", sponsorCompanyName: "" }] }), false);
+  assert.equal(detailsComplete(two), true);
+});
+
+test("normalizeStands drops blanks and duplicate stand numbers", () => {
+  assert.deepEqual(
+    normalizeStands([
+      { standNumber: " A1 ", sponsorCompanyName: " Acme " },
+      { standNumber: "A1", sponsorCompanyName: "Other" },
+      { standNumber: "", sponsorCompanyName: "" },
+      { standNumber: "B2", sponsorCompanyName: "Beta" },
+    ]),
+    [
+      { standNumber: "A1", sponsorCompanyName: "Acme" },
+      { standNumber: "B2", sponsorCompanyName: "Beta" },
+    ],
+  );
+});
+
+test("legacy single fields become stand rows, and flatten joins them for lists", () => {
+  assert.deepEqual(standsFromLegacy("A1; B2", "Acme; Beta"), two.stands);
+  assert.deepEqual(flattenedDetails(two), { standNumber: "A1; B2", sponsorCompanyName: "Acme; Beta" });
 });

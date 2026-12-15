@@ -19,7 +19,15 @@ import { z } from "zod";
 import type { AuthContext } from "../common/auth";
 import { randomToken, sha256 } from "../common/crypto";
 import { decodeCursor, encodeCursor } from "../common/http";
-import { detailsFromValues, hasText, mergeProvidedDetails, providedDetailFields, withoutProvidedDetails, type VendorDetails } from "../common/vendor-details";
+import {
+  detailsFromValues,
+  hasText,
+  mergeProvidedDetails,
+  providedDetailFields,
+  replaceVendorStands,
+  standsFromLegacy,
+  withoutProvidedDetails,
+} from "../common/vendor-details";
 import { env } from "../config/env";
 import { AuditService } from "../audit/audit.service";
 import { catalogKeyFor, composeEmailTemplate, type EmailTemplateKey } from "../jobs/email-catalog";
@@ -686,7 +694,7 @@ export class WorkflowService {
       if (assignment.status === "INVITED") assertTransition(assignment.status, "IN_PROGRESS");
       const submission = await this.ensureSubmission(tx, assignment.organizationId, assignment.id);
       const draftSchema = formSchemaDefinition.parse(assignment.formVersion.schema);
-      const draftValues = mergeProvidedDetails(draftSchema, assignment.vendor, this.currentValues(assignment), input.values);
+      const draftValues = mergeProvidedDetails(draftSchema, { stands: standsFromLegacy(assignment.vendor.standNumber, assignment.vendor.sponsorCompanyName) }, this.currentValues(assignment), input.values);
       await this.appendRevision(tx, assignment, submission.id, draftValues, user.id);
       const updated = await tx.formAssignment.updateMany({
         where: { id, lockVersion: input.lockVersion, status: assignment.status },
@@ -718,13 +726,14 @@ export class WorkflowService {
       const schema = formSchemaDefinition.parse(assignment.formVersion.schema);
       const previous = this.currentValues(assignment);
       // Answers the contractor already gave on their profile are filled in here, not asked again.
-      const values = mergeProvidedDetails(schema, assignment.vendor, previous, input.values);
+      const vendorDetails = { stands: standsFromLegacy(assignment.vendor.standNumber, assignment.vendor.sponsorCompanyName) };
+      const values = mergeProvidedDetails(schema, vendorDetails, previous, input.values);
       let storedValues = values;
       if (correcting) {
         const open = assignment.submission?.corrections[0];
         if (!open) throw new ConflictException("There is no open correction request.");
         const editable = new Set(open.fields.map((field) => field.fieldId));
-        for (const field of providedDetailFields(schema, assignment.vendor)) {
+        for (const field of providedDetailFields(schema, vendorDetails)) {
           if (editable.has(field.id)) continue;
           if (previous[field.id] === undefined) delete values[field.id];
           else values[field.id] = previous[field.id];
@@ -742,12 +751,11 @@ export class WorkflowService {
         }
         validateSubmission({ schema, values });
       }
-      // Remember stand number / sponsor on the profile so they are not asked again.
+      // Remember stand / sponsor on the profile so they are not asked again.
       const typedDetails = detailsFromValues(schema, storedValues);
-      const profileUpdate: Partial<VendorDetails> = {};
-      if (!hasText(assignment.vendor.standNumber) && typedDetails.standNumber) profileUpdate.standNumber = typedDetails.standNumber;
-      if (!hasText(assignment.vendor.sponsorCompanyName) && typedDetails.sponsorCompanyName) profileUpdate.sponsorCompanyName = typedDetails.sponsorCompanyName;
-      if (Object.keys(profileUpdate).length) await tx.vendor.update({ where: { id: assignment.vendorId }, data: profileUpdate });
+      if (!hasText(assignment.vendor.standNumber) && !hasText(assignment.vendor.sponsorCompanyName) && typedDetails.stands?.length) {
+        await replaceVendorStands(tx, assignment.organizationId, assignment.vendorId, typedDetails.stands);
+      }
       await this.assertDocuments(tx, assignment, schema, storedValues);
       const submission = await this.ensureSubmission(tx, assignment.organizationId, assignment.id);
       const revision = await this.appendRevision(tx, assignment, submission.id, storedValues, user.id);
@@ -1623,7 +1631,9 @@ export class WorkflowService {
   private present(assignment: Awaited<ReturnType<WorkflowService["load"]>>, vendorView: boolean) {
     const fullSchema = formSchemaDefinition.parse(assignment.formVersion.schema);
     // Contractors do not see questions they already answered on their profile (stand number, sponsor).
-    const schema = vendorView ? withoutProvidedDetails(fullSchema, assignment.vendor) : fullSchema;
+    const schema = vendorView
+      ? withoutProvidedDetails(fullSchema, { stands: standsFromLegacy(assignment.vendor.standNumber, assignment.vendor.sponsorCompanyName) })
+      : fullSchema;
     const latest = assignment.submission?.revisions[0];
     const open = assignment.submission?.corrections.find((correction) => correction.status === "OPEN") ?? assignment.submission?.corrections[0];
     const editableFieldIds =
