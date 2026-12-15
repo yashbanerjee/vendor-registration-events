@@ -26,18 +26,8 @@ type SubmissionRow = {
   fieldCount: number;
 };
 
-const ELECTRICAL_COLUMNS: { key: string; short: string }[] = [
-  { key: "power_qty_32a_single", short: "32A 1φ" },
-  { key: "power_qty_63a_single", short: "63A 1φ" },
-  { key: "power_qty_32a_380", short: "32A/380" },
-  { key: "power_qty_63a_380", short: "63A/380" },
-  { key: "power_qty_100a_380", short: "100A/380" },
-  { key: "power_qty_200a_380", short: "200A/380" },
-  { key: "power_qty_connection", short: "Connection" },
-];
-
-function electricalValue(row: SubmissionRow, key: string) {
-  return row.electrical?.find((item) => item.key === key)?.value?.trim() || "—";
+function electricalOrderValue(row: SubmissionRow) {
+  return row.electrical?.find((item) => item.key === "electrical_power_order_form" || item.key === "electrical_order_form")?.value?.trim() || "—";
 }
 
 export default function SubmissionsPage() {
@@ -137,11 +127,7 @@ export default function SubmissionsPage() {
               <th>Sponsor</th>
               <th>Status</th>
               <th>Submitted</th>
-              {ELECTRICAL_COLUMNS.map((column) => (
-                <th key={column.key} title={rows.find((row) => row.electrical?.some((item) => item.key === column.key))?.electrical?.find((item) => item.key === column.key)?.label || column.short}>
-                  {column.short}
-                </th>
-              ))}
+              <th title="Electrical Power Order Form">Electrical Power Order</th>
               <th>Fields</th>
             </tr>
           </thead>
@@ -164,11 +150,7 @@ export default function SubmissionsPage() {
                     <StatusBadge status={row.status} />
                   </td>
                   <td data-label="Submitted">{row.submittedAt ? formatDate(row.submittedAt) : "—"}</td>
-                  {ELECTRICAL_COLUMNS.map((column) => (
-                    <td key={column.key} data-label={column.short}>
-                      {electricalValue(row, column.key)}
-                    </td>
-                  ))}
+                  <td data-label="Electrical Power Order">{electricalOrderValue(row)}</td>
                   <td data-label="Fields" data-stack>
                     {row.fieldCount === 0 ? (
                       <span className="text-muted">—</span>

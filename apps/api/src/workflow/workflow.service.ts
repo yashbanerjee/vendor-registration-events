@@ -1133,15 +1133,7 @@ export class WorkflowService {
     this.assertCanRead(user);
     if (user.vendorId) throw new ForbiddenException("Vendors cannot open the submissions list.");
     const submitted = new Set<string>(["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW", "APPROVED", "REJECTED", "CORRECTION_REQUESTED"]);
-    const electricalKeys = new Set([
-      "power_qty_32a_single",
-      "power_qty_63a_single",
-      "power_qty_32a_380",
-      "power_qty_63a_380",
-      "power_qty_100a_380",
-      "power_qty_200a_380",
-      "power_qty_connection",
-    ]);
+    const electricalKeys = new Set(["electrical_power_order_form", "electrical_order_form"]);
     const [assignments, vendors] = await this.tenant.transaction(user.organizationId, async (tx) => {
       const assignmentRows = await tx.formAssignment.findMany({
         where: { organizationId: user.organizationId, vendor: { archivedAt: null, hidden: false } },
