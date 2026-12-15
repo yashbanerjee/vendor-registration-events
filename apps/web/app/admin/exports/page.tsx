@@ -69,7 +69,7 @@ export default function ExportsPage() {
       const safeName = formName.replace(/[^\w.\- ]+/g, "_").trim().slice(0, 60) || "form";
       await download(
         "/reports/form-export",
-        `${safeName}-answers.csv`,
+        `${safeName}-answers.xlsx`,
         {
           method: "POST",
           body: JSON.stringify({ formTemplateId, fieldIds: selectedFieldIds }),
@@ -90,7 +90,7 @@ export default function ExportsPage() {
     <div>
       <PageHeader
         title="Exports"
-        description="Choose a form and the fields to include, then download a CSV with one row per vendor."
+        description="Choose a form and the fields to include, then download an Excel file with one row per vendor."
       />
       <Notice message={notice} />
       <ErrorNote className="mb-3" message={error} />
@@ -182,12 +182,12 @@ export default function ExportsPage() {
             disabled={!formTemplateId || selectedFieldIds.length === 0 || exportCsv.isPending}
             onClick={() => exportCsv.mutate()}
           >
-            {exportCsv.isPending ? "Preparing…" : `Download CSV${selectedFieldIds.length ? ` (${selectedFieldIds.length} fields)` : ""}`}
+            {exportCsv.isPending ? "Preparing…" : `Download Excel${selectedFieldIds.length ? ` (${selectedFieldIds.length} fields)` : ""}`}
           </Button>
         </div>
 
         <p className="text-sm text-muted">
-          CSV layout: <code className="text-xs">vendor</code>, then each selected field as its own column.
+          Excel layout: <code className="text-xs">vendor</code>, then each selected field as its own column.
           File fields include the filename, download URL, and storage path so you can open or download them.
         </p>
       </div>

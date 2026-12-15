@@ -59,10 +59,11 @@ export class PlatformController {
   @Post("reports/form-export")
   @RequirePermissions(PERMISSIONS.reportsExport)
   async formAnswersExport(@Req() request: AuthedRequest, @Body() body: unknown, @Res() response: Response) {
-    const csv = await this.platform.formAnswersExport(request.user!, body);
-    response.setHeader("Content-Type", "text/csv; charset=utf-8");
-    response.setHeader("Content-Disposition", 'attachment; filename="form-answers-export.csv"');
-    response.send(csv);
+    const bytes = await this.platform.formAnswersExport(request.user!, body);
+    response.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    response.setHeader("Content-Disposition", 'attachment; filename="form-answers-export.xlsx"');
+    response.setHeader("Content-Length", String(bytes.length));
+    response.send(bytes);
   }
 
   /** Zip for one contractor's form: their answers in Excel plus the files they uploaded. */
@@ -97,10 +98,11 @@ export class PlatformController {
   @Get("reports/:kind")
   @RequirePermissions(PERMISSIONS.reportsExport)
   async report(@Req() request: AuthedRequest, @Param("kind") kind: "contractors" | "vendors" | "submissions" | "corrections" | "emails" | "documents", @Res() response: Response) {
-    const csv = await this.platform.report(request.user!, kind);
-    response.setHeader("Content-Type", "text/csv; charset=utf-8");
-    response.setHeader("Content-Disposition", `attachment; filename="${kind}-report.csv"`);
-    response.send(csv);
+    const bytes = await this.platform.report(request.user!, kind);
+    response.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    response.setHeader("Content-Disposition", `attachment; filename="${kind}-report.xlsx"`);
+    response.setHeader("Content-Length", String(bytes.length));
+    response.send(bytes);
   }
 
   @Get("jobs")

@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Download, Plus, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { ApiError, api } from "@/lib/api";
+import { downloadXlsx } from "@/lib/xlsx-download";
 import { Button, ErrorNote, LoadingState, PageHeader, inputClass } from "@/components/ui";
 import { useCan } from "@/lib/permissions";
 
@@ -56,10 +57,6 @@ function matches(value: string, filter: Filter) {
   return filter.operator === "equals" ? text === wanted : text.includes(wanted);
 }
 
-function csvCell(value: string) {
-  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
-}
-
 export default function ContractorDataPage() {
   const canExport = useCan()("reports.export");
   const [formId, setFormId] = useState("");
@@ -110,18 +107,10 @@ export default function ContractorDataPage() {
     setFilters([]);
   }
 
-  function downloadCsv() {
-    const lines = [columns.map((column) => csvCell(column.title)).join(",")];
-    for (const row of rows) lines.push(columns.map((column) => csvCell(column.read(row))).join(","));
-    const blob = new Blob([`\uFEFF${lines.join("\r\n")}`], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `contractor-data-${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  async function downloadExcel() {
+    const keys = columns.map((column) => ({ key: column.id, title: column.title }));
+    const data = rows.map((row) => Object.fromEntries(columns.map((column) => [column.id, column.read(row)])));
+    await downloadXlsx(data, keys, `contractor-data-${new Date().toISOString().slice(0, 10)}.xlsx`, "Contractor data");
   }
 
   const error = table.error instanceof ApiError ? table.error.message : table.error ? "Could not load the contractor data." : "";
@@ -132,8 +121,8 @@ export default function ContractorDataPage() {
         title="Contractor data"
         description="Every contractor with the answers they gave. Fields that are not answered yet stay empty. Filter by any column."
         actions={canExport ? (
-          <Button onClick={downloadCsv} disabled={!rows.length} title="Download the rows you see now as a CSV file">
-            <Download size={14} aria-hidden /> Download CSV
+          <Button onClick={() => void downloadExcel()} disabled={!rows.length} title="Download the rows you see now as an Excel file">
+            <Download size={14} aria-hidden /> Download Excel
           </Button>
         ) : undefined}
       />

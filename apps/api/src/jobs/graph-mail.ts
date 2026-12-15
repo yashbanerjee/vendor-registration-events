@@ -1,3 +1,4 @@
+import MailComposer from "nodemailer/lib/mail-composer";
 /**
  * Microsoft Graph mail via OAuth 2.0 client credentials (application permission Mail.Send).
  * Prefer this over SMTP Basic Auth for Microsoft 365 tenants that block password login.
@@ -97,11 +98,6 @@ export async function getGraphAccessToken(config: GraphMailConfig, now = Date.no
 /** A file sent with the message. */
 export type GraphAttachment = { filename: string; contentType: string; content: Buffer };
 
-/** Graph accepts a file inside the JSON of a send / draft request up to about 3 MB; bigger ones need an upload session. */
-const GRAPH_INLINE_FILE_LIMIT = 2.5 * 1024 * 1024;
-/** Upload-session chunks must be a multiple of 320 KiB. */
-const GRAPH_UPLOAD_CHUNK = 320 * 1024 * 10;
-
 function graphFailure(response: Response, payload: { error?: { code?: string; message?: string } }, what: string) {
   const detail = payload.error?.message || payload.error?.code || `HTTP ${response.status}`;
   const kind = response.status === 401 || response.status === 403 ? "auth"
@@ -110,81 +106,45 @@ function graphFailure(response: Response, payload: { error?: { code?: string; me
   return new GraphMailError(`Microsoft Graph ${what} failed: ${detail}`, kind, response.status);
 }
 
-async function graphCall(token: string, url: string, body: unknown, what: string) {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+/**
+ * A message with files goes as raw MIME (Content-Type: text/plain, base64 body). That needs only the Mail.Send
+ * permission and allows large messages; the JSON form is limited to about 3 MB and drafts would need Mail.ReadWrite.
+ */
+async function sendRawMime(config: GraphMailConfig, token: string, input: GraphSendInput) {
+  const composer = new MailComposer({
+    from: input.fromName ? { name: input.fromName, address: config.sender } : config.sender,
+    to: input.to,
+    ...(input.replyTo ? { replyTo: input.replyTo } : {}),
+    subject: input.subject,
+    text: input.text,
+    html: input.html || undefined,
+    attachments: (input.attachments ?? []).map((file) => ({
+      filename: file.filename,
+      contentType: file.contentType || "application/octet-stream",
+      content: file.content,
+    })),
   });
-  if (response.ok) return (await response.json().catch(() => ({}))) as Record<string, unknown>;
-  throw graphFailure(response, await response.json().catch(() => ({})), what);
-}
-
-function fileAttachment(file: GraphAttachment) {
-  return {
-    "@odata.type": "#microsoft.graph.fileAttachment",
-    name: file.filename,
-    contentType: file.contentType || "application/octet-stream",
-    contentBytes: file.content.toString("base64"),
-  };
-}
-
-/** Large files: save a draft, upload each file in pieces, then send the draft. */
-async function sendWithUploads(config: GraphMailConfig, token: string, message: Record<string, unknown>, files: GraphAttachment[]) {
-  const base = `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(config.sender)}`;
-  const draft = await graphCall(token, `${base}/messages`, message, "draft");
-  const id = String(draft.id ?? "");
-  if (!id) throw new GraphMailError("Microsoft Graph did not return a draft id.", "transient");
-  for (const file of files) {
-    if (file.content.length <= GRAPH_INLINE_FILE_LIMIT) {
-      await graphCall(token, `${base}/messages/${encodeURIComponent(id)}/attachments`, fileAttachment(file), "attachment");
-      continue;
-    }
-    const session = await graphCall(
-      token,
-      `${base}/messages/${encodeURIComponent(id)}/attachments/createUploadSession`,
-      { AttachmentItem: { attachmentType: "file", name: file.filename, size: file.content.length, contentType: file.contentType || "application/octet-stream" } },
-      "upload session",
-    );
-    const uploadUrl = String(session.uploadUrl ?? "");
-    if (!uploadUrl) throw new GraphMailError("Microsoft Graph did not return an upload address.", "transient");
-    for (let start = 0; start < file.content.length; start += GRAPH_UPLOAD_CHUNK) {
-      const end = Math.min(start + GRAPH_UPLOAD_CHUNK, file.content.length);
-      const chunk = new Blob([new Uint8Array(file.content.subarray(start, end))]);
-      // The upload address is pre-authorised, so no bearer token is sent to it.
-      const put = await fetch(uploadUrl, {
-        method: "PUT",
-        headers: { "Content-Length": String(chunk.size), "Content-Range": `bytes ${start}-${end - 1}/${file.content.length}`, "Content-Type": "application/octet-stream" },
-        body: chunk,
-      });
-      if (!put.ok) throw graphFailure(put, await put.json().catch(() => ({})), "file upload");
-    }
+  const mime = await new Promise<Buffer>((resolve, reject) => {
+    composer.compile().build((error, message) => (error ? reject(error) : resolve(message)));
+  });
+  const response = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(config.sender)}/sendMail`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "text/plain" },
+    body: mime.toString("base64"),
+  });
+  if (response.status === 202 || response.ok) {
+    return { providerMessageId: `graph:${config.sender}:${Date.now()}`, status: response.status };
   }
-  const sent = await fetch(`${base}/messages/${encodeURIComponent(id)}/send`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
-  if (!sent.ok) throw graphFailure(sent, await sent.json().catch(() => ({})), "send");
-  return { providerMessageId: `graph:${config.sender}:${Date.now()}`, status: sent.status };
+  throw graphFailure(response, await response.json().catch(() => ({})), "send");
 }
 
 /** Sends one message as the configured mailbox. Graph returns 202 with an empty body on success. */
 export async function sendGraphMail(config: GraphMailConfig, input: GraphSendInput) {
   const token = await getGraphAccessToken(config);
+  if (input.attachments?.length) return sendRawMime(config, token, input);
   const from = input.fromName
     ? { emailAddress: { address: config.sender, name: input.fromName } }
     : { emailAddress: { address: config.sender } };
-  const files = input.attachments ?? [];
-  const message: Record<string, unknown> = {
-    subject: input.subject,
-    body: { contentType: "HTML", content: input.html || escapeHtml(input.text) },
-    toRecipients: [{ emailAddress: { address: input.to } }],
-    from,
-    sender: from,
-    ...(input.replyTo ? { replyTo: [{ emailAddress: { address: input.replyTo } }] } : {}),
-  };
-
-  const totalBytes = files.reduce((sum, file) => sum + file.content.length, 0);
-  if (files.length && totalBytes > GRAPH_INLINE_FILE_LIMIT) return sendWithUploads(config, token, message, files);
-  if (files.length) message.attachments = files.map(fileAttachment);
-
   const response = await fetch(
     `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(config.sender)}/sendMail`,
     {
@@ -193,7 +153,17 @@ export async function sendGraphMail(config: GraphMailConfig, input: GraphSendInp
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ message, saveToSentItems: input.saveToSentItems !== false }),
+      body: JSON.stringify({
+        message: {
+          subject: input.subject,
+          body: { contentType: "HTML", content: input.html || escapeHtml(input.text) },
+          toRecipients: [{ emailAddress: { address: input.to } }],
+          from,
+          sender: from,
+          ...(input.replyTo ? { replyTo: [{ emailAddress: { address: input.replyTo } }] } : {}),
+        },
+        saveToSentItems: input.saveToSentItems !== false,
+      }),
     },
   );
 
@@ -203,7 +173,6 @@ export async function sendGraphMail(config: GraphMailConfig, input: GraphSendInp
 
   throw graphFailure(response, await response.json().catch(() => ({})), "send");
 }
-
 export class GraphMailError extends Error {
   constructor(
     message: string,

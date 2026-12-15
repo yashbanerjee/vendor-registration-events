@@ -181,7 +181,7 @@ function VendorActions({
   );
 }
 
-/** Export drop-down: basic contractor details (CSV now) or form answers (choose fields first). */
+/** Export drop-down: basic contractor details (Excel) or form answers (choose fields first). */
 function ExportMenu({ onBasicDetails }: { onBasicDetails: () => void }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -218,7 +218,7 @@ function ExportMenu({ onBasicDetails }: { onBasicDetails: () => void }) {
             onClick={() => { setOpen(false); onBasicDetails(); }}
           >
             <span className="block font-medium">Basic details</span>
-            <span className="block text-xs text-muted">Name, company, email, mobile (CSV)</span>
+            <span className="block text-xs text-muted">Name, company, email, mobile (Excel)</span>
           </button>
           <button
             type="button"
@@ -648,7 +648,7 @@ export default function VendorsPage() {
                 {upload.isPending ? "Uploading…" : "Bulk upload"}
               </Button>
             ) : null}
-            {canExport ? <ExportMenu onBasicDetails={() => void download("/reports/contractors", "contractors.csv").catch(() => setError("Could not export the contractors."))} /> : null}
+            {canExport ? <ExportMenu onBasicDetails={() => void download("/reports/contractors", "contractors.xlsx").catch(() => setError("Could not export the contractors."))} /> : null}
             {canWrite ? (
               <Button onClick={() => { setError(""); setCreatedLink(""); setLinkExhibitionId(""); setLinkFormVersionId(""); setLinkOpen(true); }}>
                 Registration link

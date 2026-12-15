@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
-import { exportableFields, formatAnswerForExport, formatBrandName, formSchemaDefinition, toCsv } from "@vmp/shared";
+import { exportableFields, formatAnswerForExport, formatBrandName, formSchemaDefinition } from "@vmp/shared";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import nodemailer from "nodemailer";
 import { z } from "zod";
 import { StorageService } from "../storage/storage.service";
 import { cellText, columnTitles, fileRefs, safeSegment, sheetTitle, uniqueName } from "./review-export";
+import { rowsToXlsx } from "./xlsx-export";
 import type { AuthContext } from "../common/auth";
 import { decryptString, safeEqualText } from "../common/crypto";
 import { env } from "../config/env";
@@ -202,7 +203,7 @@ export class PlatformService {
   }
 
   async report(user: AuthContext, kind: "contractors" | "vendors" | "submissions" | "corrections" | "emails" | "documents") {
-    const csv = await this.tenant.transaction(user.organizationId, async (tx) => {
+    return this.tenant.transaction(user.organizationId, async (tx) => {
       if (kind === "contractors") {
         const rows = await tx.vendor.findMany({
           where: { organizationId: user.organizationId, archivedAt: null, hidden: false },
@@ -210,7 +211,8 @@ export class PlatformService {
           take: 10_000,
           select: { contactName: true, companyName: true, email: true, phone: true, standNumber: true, sponsorCompanyName: true },
         });
-        return toCsv(
+        const columns = ["Name", "Company name", "Email", "Mobile", "Stand number", "Sponsor / Exhibitor company name"];
+        return rowsToXlsx(
           rows.map((row) => ({
             Name: row.contactName,
             "Company name": row.companyName,
@@ -219,22 +221,14 @@ export class PlatformService {
             "Stand number": row.standNumber,
             "Sponsor / Exhibitor company name": row.sponsorCompanyName,
           })),
-          ["Name", "Company name", "Email", "Mobile", "Stand number", "Sponsor / Exhibitor company name"],
+          columns,
+          "Contractors",
         );
       }
       if (kind === "vendors") {
         const rows = await tx.vendor.findMany({ where: { organizationId: user.organizationId, hidden: false }, orderBy: { companyName: "asc" }, take: 5000 });
-        return toCsv(rows.map((row) => ({ ...row, additionalEmails: row.additionalEmails.join(";") })), [
-          "reference",
-          "companyName",
-          "contactName",
-          "email",
-          "phone",
-          "standNumber",
-          "sponsorCompanyName",
-          "status",
-          "country",
-        ]);
+        const columns = ["reference", "companyName", "contactName", "email", "phone", "standNumber", "sponsorCompanyName", "status", "country"];
+        return rowsToXlsx(rows.map((row) => ({ ...row, additionalEmails: row.additionalEmails.join(";") })), columns, "Vendors");
       }
       if (kind === "submissions") {
         const rows = await tx.formAssignment.findMany({
@@ -242,7 +236,8 @@ export class PlatformService {
           include: { vendor: true, exhibition: true, formVersion: { include: { template: true } } },
           take: 5000,
         });
-        return toCsv(
+        const columns = ["vendor", "email", "exhibition", "form", "version", "status", "deadline", "approvedAt"];
+        return rowsToXlsx(
           rows.map((row) => ({
             vendor: row.vendor.companyName,
             email: row.vendor.email,
@@ -253,7 +248,8 @@ export class PlatformService {
             deadline: row.deadline?.toISOString() ?? "",
             approvedAt: row.approvedAt?.toISOString() ?? "",
           })),
-          ["vendor", "email", "exhibition", "form", "version", "status", "deadline", "approvedAt"],
+          columns,
+          "Submissions",
         );
       }
       if (kind === "corrections") {
@@ -262,7 +258,8 @@ export class PlatformService {
           include: { fields: true, submission: { include: { assignment: { include: { vendor: true } } } } },
           take: 5000,
         });
-        return toCsv(
+        const columns = ["vendor", "status", "fieldId", "note", "createdAt"];
+        return rowsToXlsx(
           rows.flatMap((row) =>
             row.fields.map((field) => ({
               vendor: row.submission.assignment.vendor.companyName,
@@ -272,12 +269,14 @@ export class PlatformService {
               createdAt: row.createdAt.toISOString(),
             })),
           ),
-          ["vendor", "status", "fieldId", "note", "createdAt"],
+          columns,
+          "Corrections",
         );
       }
       if (kind === "emails") {
         const rows = await tx.emailMessage.findMany({ where: { organizationId: user.organizationId }, orderBy: { createdAt: "desc" }, take: 5000 });
-        return toCsv(
+        const columns = ["to", "template", "subject", "status", "attempts", "lastError", "createdAt"];
+        return rowsToXlsx(
           rows.map((row) => ({
             to: row.toAddress,
             template: row.template,
@@ -287,7 +286,8 @@ export class PlatformService {
             lastError: row.lastError,
             createdAt: row.createdAt.toISOString(),
           })),
-          ["to", "template", "subject", "status", "attempts", "lastError", "createdAt"],
+          columns,
+          "Emails",
         );
       }
       const rows = await tx.document.findMany({
@@ -295,7 +295,8 @@ export class PlatformService {
         include: { vendor: true, versions: { orderBy: { versionNumber: "desc" }, take: 1 } },
         take: 5000,
       });
-      return toCsv(
+      const columns = ["vendor", "filename", "status", "size", "createdAt"];
+      return rowsToXlsx(
         rows.map((row) => ({
           vendor: row.vendor.companyName,
           filename: row.versions[0]?.filename ?? "",
@@ -303,10 +304,10 @@ export class PlatformService {
           size: row.versions[0]?.sizeBytes ?? 0,
           createdAt: row.createdAt.toISOString(),
         })),
-        ["vendor", "filename", "status", "size", "createdAt"],
+        columns,
+        "Documents",
       );
     });
-    return csv;
   }
 
   /** Fields available for a form export picker (latest published version, else latest draft). */
@@ -337,12 +338,12 @@ export class PlatformService {
   }
 
   /**
-   * CSV of vendors assigned to a form, with one column per selected field:
+   * Excel of vendors assigned to a form, with one column per selected field:
    * vendor | field_1 | field_2 | …
    */
   async formAnswersExport(user: AuthContext, body: unknown) {
     const input = formAnswersExportBody.parse(body);
-    const csv = await this.tenant.transaction(user.organizationId, async (tx) => {
+    return this.tenant.transaction(user.organizationId, async (tx) => {
       const template = await tx.formTemplate.findFirst({
         where: { id: input.formTemplateId, organizationId: user.organizationId, archivedAt: null },
         include: {
@@ -447,9 +448,8 @@ export class PlatformService {
         newValue: { formName: template.name, fieldCount: selected.length, rowCount: rows.length },
       });
 
-      return toCsv(rows, columns);
+      return rowsToXlsx(rows, columns, "Answers");
     });
-    return csv;
   }
 
   /**

@@ -25,6 +25,7 @@
     "@vmp/shared": "*",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "exceljs": "^4.4.0",
     "lucide-react": "^0.544.0",
     "next": "^15.5.4",
     "pdfjs-dist": "^4.10.38",
