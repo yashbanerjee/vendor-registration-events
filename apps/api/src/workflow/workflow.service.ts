@@ -1133,6 +1133,15 @@ export class WorkflowService {
     this.assertCanRead(user);
     if (user.vendorId) throw new ForbiddenException("Vendors cannot open the submissions list.");
     const submitted = new Set<string>(["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW", "APPROVED", "REJECTED", "CORRECTION_REQUESTED"]);
+    const electricalKeys = new Set([
+      "power_qty_32a_single",
+      "power_qty_63a_single",
+      "power_qty_32a_380",
+      "power_qty_63a_380",
+      "power_qty_100a_380",
+      "power_qty_200a_380",
+      "power_qty_connection",
+    ]);
     const [assignments, vendors] = await this.tenant.transaction(user.organizationId, async (tx) => {
       const assignmentRows = await tx.formAssignment.findMany({
         where: { organizationId: user.organizationId, vendor: { archivedAt: null, hidden: false } },
@@ -1140,17 +1149,36 @@ export class WorkflowService {
           id: true,
           status: true,
           submittedAt: true,
-          vendor: { select: { id: true, reference: true, companyName: true, contactName: true, email: true } },
+          vendor: {
+            select: {
+              id: true,
+              reference: true,
+              companyName: true,
+              contactName: true,
+              email: true,
+              standNumber: true,
+              sponsorCompanyName: true,
+            },
+          },
+          vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
           exhibition: { select: { id: true, name: true } },
           formVersion: { select: { id: true, versionNumber: true, schema: true, template: { select: { name: true } } } },
           submission: { select: { revisions: { orderBy: { revisionNumber: "desc" }, take: 1, select: { data: true } } } },
         },
-        orderBy: [{ vendor: { companyName: "asc" } }, { createdAt: "desc" }],
+        orderBy: [{ vendor: { companyName: "asc" } }, { vendorStand: { sortOrder: "asc" } }, { createdAt: "desc" }],
         take: 2000,
       });
       const vendorRows = await tx.vendor.findMany({
         where: { organizationId: user.organizationId, archivedAt: null, hidden: false, assignments: { none: {} } },
-        select: { id: true, reference: true, companyName: true, contactName: true, email: true },
+        select: {
+          id: true,
+          reference: true,
+          companyName: true,
+          contactName: true,
+          email: true,
+          standNumber: true,
+          sponsorCompanyName: true,
+        },
         orderBy: { companyName: "asc" },
         take: 2000,
       });
@@ -1161,11 +1189,25 @@ export class WorkflowService {
       const values = latest && typeof latest === "object" && !Array.isArray(latest) ? (latest as Record<string, unknown>) : {};
       const parsed = formSchemaDefinition.safeParse(assignment.formVersion.schema);
       const fields = parsed.success ? fieldAnswers(parsed.data, values) : [];
+      const electrical = parsed.success
+        ? parsed.data.fields
+            .filter((field) => electricalKeys.has(field.key))
+            .map((field) => ({
+              key: field.key,
+              label: field.label,
+              value: formatAnswerForExport(values[field.id]),
+            }))
+        : [];
+      const standNumber = assignment.vendorStand?.standNumber || assignment.vendor.standNumber || "";
+      const sponsorCompanyName = assignment.vendorStand?.sponsorCompanyName || assignment.vendor.sponsorCompanyName || "";
       return {
         id: assignment.id,
         status: assignment.status,
         submitted: submitted.has(assignment.status),
         submittedAt: assignment.submittedAt,
+        standNumber,
+        sponsorCompanyName,
+        electrical,
         vendor: assignment.vendor,
         exhibition: assignment.exhibition,
         form: {
@@ -1183,6 +1225,9 @@ export class WorkflowService {
       status: "NOT_ASSIGNED",
       submitted: false,
       submittedAt: null as Date | null,
+      standNumber: vendor.standNumber || "",
+      sponsorCompanyName: vendor.sponsorCompanyName || "",
+      electrical: [] as { key: string; label: string; value: string }[],
       vendor,
       exhibition: null,
       form: null,
