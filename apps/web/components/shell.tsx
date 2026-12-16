@@ -191,6 +191,7 @@ function crumbLabel(crumb: string) {
     exhibitions: "Events",
     vendors: "Vendors",
     reviews: "Check answers",
+    "not-submitted": "Not submitted",
     "power-orders": "Power orders",
     submissions: "All answers",
     documents: "Files",

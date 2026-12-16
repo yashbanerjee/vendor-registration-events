@@ -1,0 +1,91 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
+import { api } from "@/lib/api";
+import { Pager, usePagedRows } from "@/components/pager";
+import { ErrorNote, LoadingState, PageHeader, StatusBadge } from "@/components/ui";
+
+type IncompleteItem = {
+  id: string;
+  status: string;
+  filledCount: number;
+  fieldCount: number;
+  percent: number;
+  form: { name: string };
+  vendor: { companyName: string; contactName: string; email: string };
+  stand: { standNumber: string; sponsorCompanyName: string };
+};
+
+export default function NotSubmittedPage() {
+  const query = useQuery({
+    queryKey: ["reviews", "incomplete"],
+    queryFn: () => api<{ data: IncompleteItem[] }>("/reviews/incomplete"),
+  });
+  const rows = usePagedRows(query.data?.data ?? []);
+
+  return (
+    <div>
+      <PageHeader
+        title="Not submitted"
+        description="Contractors who have not sent their form yet. Progress shows how much of the form they have filled in."
+      />
+      <ErrorNote className="mb-3" message={query.isError ? "Could not load contractors who have not submitted." : ""} />
+      {query.isLoading ? <LoadingState label="Loading contractors…" description="Checking invited and in-progress forms." /> : null}
+      <div className="table-wrap">
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Sponsor name</th>
+              <th>Stand number</th>
+              <th>Contractor name</th>
+              <th>Contractor company name</th>
+              <th>Email</th>
+              <th>Status</th>
+              <th>Progress</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.rows.map((row) => (
+              <tr key={row.id}>
+                <td data-label="Sponsor name">{row.stand.sponsorCompanyName || "—"}</td>
+                <td data-label="Stand number">{row.stand.standNumber || "—"}</td>
+                <td data-label="Contractor name">{row.vendor.contactName || "—"}</td>
+                <td data-label="Contractor company name">
+                  <Link className="font-medium underline" href={`/admin/reviews/${row.id}`}>
+                    {row.vendor.companyName}
+                  </Link>
+                </td>
+                <td data-label="Email">
+                  <span className="block max-w-[16rem] truncate" title={row.vendor.email || undefined}>
+                    {row.vendor.email || "—"}
+                  </span>
+                </td>
+                <td data-label="Status">
+                  <StatusBadge status={row.status} />
+                </td>
+                <td data-label="Progress">
+                  <span className="font-medium tabular-nums">{row.percent}%</span>
+                  <span className="ml-1 text-xs text-muted">
+                    ({row.filledCount}/{row.fieldCount})
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <Pager
+        page={rows.page}
+        pageCount={rows.pageCount}
+        total={rows.total}
+        rangeStart={rows.rangeStart}
+        rangeEnd={rows.rangeEnd}
+        onPage={rows.setPage}
+      />
+      {!query.isLoading && rows.total === 0 ? (
+        <p className="text-sm text-muted sm:mt-3">Every assigned contractor has submitted or finished starting their form.</p>
+      ) : null}
+    </div>
+  );
+}

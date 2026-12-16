@@ -1263,6 +1263,70 @@ export class WorkflowService {
     return { data: rows.map((row) => this.present(row, false)) };
   }
 
+  /** Contractors who were invited or started but have not submitted yet. */
+  async incompleteQueue(user: AuthContext) {
+    const rows = await this.tenant.transaction(user.organizationId, (tx) =>
+      tx.formAssignment.findMany({
+        where: {
+          organizationId: user.organizationId,
+          status: { in: ["INVITED", "IN_PROGRESS"] },
+          vendor: { archivedAt: null, hidden: false, status: { in: ["ACTIVE", "INVITED"] } },
+          exhibition: { status: { not: "ARCHIVED" } },
+        },
+        include: {
+          vendor: {
+            select: {
+              id: true,
+              companyName: true,
+              contactName: true,
+              email: true,
+              standNumber: true,
+              sponsorCompanyName: true,
+            },
+          },
+          vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
+          formVersion: { select: { schema: true, template: { select: { name: true } } } },
+          submission: {
+            select: {
+              revisions: { orderBy: { revisionNumber: "desc" }, take: 1, select: { data: true } },
+            },
+          },
+        },
+        orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
+        take: 300,
+      }),
+    );
+
+    return {
+      data: rows.map((row) => {
+        const latest = row.submission?.revisions[0]?.data;
+        const values = latest && typeof latest === "object" && !Array.isArray(latest) ? (latest as Record<string, unknown>) : {};
+        const parsed = formSchemaDefinition.safeParse(row.formVersion.schema);
+        const fields = parsed.success ? fieldAnswers(parsed.data, values) : [];
+        const filledCount = fields.filter((field) => field.filled).length;
+        const fieldCount = fields.length;
+        const percent = fieldCount ? Math.round((filledCount / fieldCount) * 100) : 0;
+        return {
+          id: row.id,
+          status: row.status,
+          filledCount,
+          fieldCount,
+          percent,
+          form: { name: row.formVersion.template.name },
+          vendor: {
+            companyName: row.vendor.companyName,
+            contactName: row.vendor.contactName,
+            email: row.vendor.email,
+          },
+          stand: {
+            standNumber: row.vendorStand?.standNumber || row.vendor.standNumber || "",
+            sponsorCompanyName: row.vendorStand?.sponsorCompanyName || row.vendor.sponsorCompanyName || "",
+          },
+        };
+      }),
+    };
+  }
+
   private async mailRows(tx: Tx, organizationId: string, vendorIds: string[], expectInvitation: boolean) {
     const vendors = await tx.vendor.findMany({
       where: { id: { in: vendorIds }, organizationId, archivedAt: null },

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { ApiError, api, download } from "@/lib/api";
 import { Pager, usePagedRows } from "@/components/pager";
-import { Button, ErrorNote, Field, LoadingState, Modal, PageHeader, inputClass } from "@/components/ui";
+import { Button, ErrorNote, Field, LoadingState, Modal, PageHeader, StatusBadge, inputClass } from "@/components/ui";
 import { formatBrandName } from "@/lib/utils";
 import { useCan } from "@/lib/permissions";
 import { ShareLinkDialog } from "@/components/share-link-dialog";
@@ -99,6 +99,7 @@ export default function ReviewsPage() {
               <th>Contractor name</th>
               <th>Contractor company name</th>
               <th>Email</th>
+              <th>Status</th>
               {canExport ? <th>Action</th> : null}
             </tr>
           </thead>
@@ -117,6 +118,9 @@ export default function ReviewsPage() {
                   <span className="block max-w-[16rem] truncate" title={row.vendor.email || undefined}>
                     {row.vendor.email || "—"}
                   </span>
+                </td>
+                <td data-label="Status">
+                  <StatusBadge status={row.status} />
                 </td>
                 {canExport ? (
                   <td data-label="Action" className="sm:text-right">
