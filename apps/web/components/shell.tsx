@@ -418,7 +418,7 @@ function ShellMain({
             <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" size={16} />
             <input
               className="h-10 w-full min-w-0 rounded-md border border-[var(--field-border)] bg-field pl-9 pr-3 text-base leading-10 transition-[border-color,box-shadow] placeholder:text-dim focus:border-[#009ef0] focus:shadow-[0_0_0_3px_rgba(0,158,240,0.22)] focus:outline-none sm:text-sm"
-              placeholder={home.startsWith("/vendor") ? "Search" : "Search a vendor or event"}
+              placeholder={home.startsWith("/vendor") ? "Search" : "Search vendor, stand, or event"}
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);

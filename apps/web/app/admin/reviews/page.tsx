@@ -2,11 +2,11 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { contractorZipDownloadFilename } from "@vmp/shared";
 import { ApiError, api, download } from "@/lib/api";
 import { Pager, usePagedRows } from "@/components/pager";
-import { Button, ErrorNote, Field, LoadingState, Modal, PageHeader, StatusBadge, inputClass } from "@/components/ui";
+import { Button, ErrorNote, Field, FilterBar, LoadingState, Modal, PageHeader, StatusBadge, inputClass } from "@/components/ui";
 import { formatBrandName, formatDate, latestActivityAt, wasUpdatedAfter } from "@/lib/utils";
 import { useCan } from "@/lib/permissions";
 import { useSession } from "@/components/providers";
@@ -68,13 +68,35 @@ export default function ReviewsPage() {
       setExporting(false);
     }
   }
+  const [q, setQ] = useState("");
   const [form, setForm] = useState({ vendorId: "", exhibitionId: "", formVersionId: "", deadline: "" });
   const queue = useQuery({
     queryKey: ["reviews", userId],
     queryFn: () => api<{ data: QueueItem[]; unreadCount?: number }>("/reviews"),
     enabled: Boolean(userId),
   });
-  const reviews = usePagedRows(queue.data?.data ?? []);
+  const filtered = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    const rows = queue.data?.data ?? [];
+    if (!needle) return rows;
+    return rows.filter((row) =>
+      [
+        row.vendor.companyName,
+        row.vendor.contactName,
+        row.vendor.email,
+        row.vendor.phone,
+        row.stand?.standNumber,
+        row.stand?.sponsorCompanyName,
+        row.form.name,
+        row.exhibition.name,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase()
+        .includes(needle),
+    );
+  }, [queue.data?.data, q]);
+  const reviews = usePagedRows(filtered, q);
   const unreadCount = queue.data?.unreadCount ?? queue.data?.data.filter((row) => row.unread).length ?? 0;
   const vendors = useQuery({ queryKey: ["vendors", "assign"], queryFn: () => api<{ data: Option[] }>("/vendors?limit=100"), enabled: open });
   const exhibitions = useQuery({ queryKey: ["exhibitions"], queryFn: () => api<{ data: Option[] }>("/exhibitions"), enabled: open });
@@ -110,6 +132,15 @@ export default function ReviewsPage() {
       />
       <ErrorNote message={exportError} className="mb-3" />
       {sharing ? <ShareLinkDialog open assignmentId={sharing.id} companyName={sharing.vendor.companyName} onClose={() => setSharing(null)} /> : null}
+      <FilterBar>
+        <input
+          className={`${inputClass} col-span-2 sm:max-w-sm`}
+          placeholder="Search contractor, stand, sponsor, or email"
+          value={q}
+          onChange={(event) => setQ(event.target.value)}
+          aria-label="Search check answers"
+        />
+      </FilterBar>
       <div className="table-wrap">
         <table className="data">
           <thead>

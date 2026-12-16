@@ -2,10 +2,11 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
+import { useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
 import { Pager, usePagedRows } from "@/components/pager";
-import { ErrorNote, LoadingState, PageHeader, StatusBadge } from "@/components/ui";
+import { ErrorNote, FilterBar, LoadingState, PageHeader, StatusBadge, inputClass } from "@/components/ui";
 
 type IncompleteItem = {
   id: string;
@@ -21,11 +22,32 @@ type IncompleteItem = {
 };
 
 export default function NotSubmittedPage() {
+  const [q, setQ] = useState("");
   const query = useQuery({
     queryKey: ["reviews", "incomplete"],
     queryFn: () => api<{ data: IncompleteItem[] }>("/reviews/incomplete"),
   });
-  const rows = usePagedRows(query.data?.data ?? []);
+  const filtered = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    const rows = query.data?.data ?? [];
+    if (!needle) return rows;
+    return rows.filter((row) =>
+      [
+        row.vendor.companyName,
+        row.vendor.contactName,
+        row.vendor.email,
+        row.vendor.phone,
+        row.stand.standNumber,
+        row.stand.sponsorCompanyName,
+        row.form.name,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase()
+        .includes(needle),
+    );
+  }, [query.data?.data, q]);
+  const rows = usePagedRows(filtered, q);
 
   return (
     <div>
@@ -35,6 +57,15 @@ export default function NotSubmittedPage() {
       />
       <ErrorNote className="mb-3" message={query.isError ? "Could not load contractors who have not submitted." : ""} />
       {query.isLoading ? <LoadingState label="Loading contractors…" description="Checking invited and in-progress forms." /> : null}
+      <FilterBar>
+        <input
+          className={`${inputClass} col-span-2 sm:max-w-sm`}
+          placeholder="Search contractor, stand, sponsor, or email"
+          value={q}
+          onChange={(event) => setQ(event.target.value)}
+          aria-label="Search not submitted"
+        />
+      </FilterBar>
       <div className="table-wrap">
         <table className="data">
           <thead>

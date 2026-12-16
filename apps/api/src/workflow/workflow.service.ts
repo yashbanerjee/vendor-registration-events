@@ -175,6 +175,14 @@ export class WorkflowService {
       filters.push({
         OR: [
           { vendor: { companyName: { contains: query.q, mode: "insensitive" } } },
+          { vendor: { contactName: { contains: query.q, mode: "insensitive" } } },
+          { vendor: { email: { contains: query.q, mode: "insensitive" } } },
+          { vendor: { standNumber: { contains: query.q, mode: "insensitive" } } },
+          { vendor: { sponsorCompanyName: { contains: query.q, mode: "insensitive" } } },
+          { vendor: { stands: { some: { standNumber: { contains: query.q, mode: "insensitive" } } } } },
+          { vendor: { stands: { some: { sponsorCompanyName: { contains: query.q, mode: "insensitive" } } } } },
+          { vendorStand: { standNumber: { contains: query.q, mode: "insensitive" } } },
+          { vendorStand: { sponsorCompanyName: { contains: query.q, mode: "insensitive" } } },
           { exhibition: { name: { contains: query.q, mode: "insensitive" } } },
           { formVersion: { template: { name: { contains: query.q, mode: "insensitive" } } } },
         ],

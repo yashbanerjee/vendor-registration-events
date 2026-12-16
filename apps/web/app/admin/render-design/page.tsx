@@ -2,13 +2,13 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ApiError, api, download } from "@/lib/api";
 import { formatDate, latestActivityAt, wasUpdatedAfter } from "@/lib/utils";
 import { useSession } from "@/components/providers";
 import { Pager, usePagedRows } from "@/components/pager";
 import { FileLink } from "@/components/file-preview";
-import { Button, ErrorNote, LoadingState, PageHeader, StatusBadge } from "@/components/ui";
+import { Button, ErrorNote, FilterBar, LoadingState, PageHeader, StatusBadge, inputClass } from "@/components/ui";
 
 type RenderRow = {
   id: string;
@@ -26,6 +26,7 @@ export default function RenderDesignPage() {
   const client = useQueryClient();
   const { session } = useSession();
   const userId = session?.id;
+  const [q, setQ] = useState("");
   const [downloading, setDownloading] = useState("");
   const [error, setError] = useState("");
   const query = useQuery({
@@ -33,7 +34,28 @@ export default function RenderDesignPage() {
     queryFn: () => api<{ data: RenderRow[]; unreadCount?: number }>("/documents/renders-3d"),
     enabled: Boolean(userId),
   });
-  const rows = usePagedRows(query.data?.data ?? []);
+  const filtered = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    const list = query.data?.data ?? [];
+    if (!needle) return list;
+    return list.filter((row) =>
+      [
+        row.vendor.companyName,
+        row.vendor.contactName,
+        row.vendor.email,
+        row.vendor.phone,
+        row.stand.standNumber,
+        row.stand.sponsorCompanyName,
+        row.filename,
+        row.status,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase()
+        .includes(needle),
+    );
+  }, [query.data?.data, q]);
+  const rows = usePagedRows(filtered, q);
   const unreadCount = query.data?.unreadCount ?? query.data?.data.filter((row) => row.unread).length ?? 0;
 
   async function refreshUnread() {
@@ -77,6 +99,15 @@ export default function RenderDesignPage() {
       />
       <ErrorNote className="mb-3" message={error || (query.isError ? "Could not load design renders." : "")} />
       {query.isLoading ? <LoadingState label="Loading design files…" description="Fetching 3D render uploads." /> : null}
+      <FilterBar>
+        <input
+          className={`${inputClass} col-span-2 sm:max-w-sm`}
+          placeholder="Search contractor, stand, sponsor, or file"
+          value={q}
+          onChange={(event) => setQ(event.target.value)}
+          aria-label="Search render design"
+        />
+      </FilterBar>
       <div className="table-wrap">
         <table className="data">
           <thead>

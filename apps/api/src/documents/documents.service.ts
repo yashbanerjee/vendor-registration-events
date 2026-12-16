@@ -217,7 +217,16 @@ export class DocumentsService {
           ...(user.vendorId ? {} : { vendor: { hidden: false } }),
           ...(query.exhibitionId ? { exhibitionId: query.exhibitionId } : {}),
           ...(query.status ? { status: query.status as "AVAILABLE" } : {}),
-          ...(query.q ? { versions: { some: { filename: { contains: query.q, mode: "insensitive" } } } } : {}),
+          ...(query.q
+            ? {
+                OR: [
+                  { versions: { some: { filename: { contains: query.q, mode: "insensitive" } } } },
+                  { vendor: { companyName: { contains: query.q, mode: "insensitive" } } },
+                  { vendor: { standNumber: { contains: query.q, mode: "insensitive" } } },
+                  { vendor: { stands: { some: { standNumber: { contains: query.q, mode: "insensitive" } } } } },
+                ],
+              }
+            : {}),
           ...(cursor ? { OR: [{ createdAt: { lt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { lt: cursor.id } }] } : {}),
         },
         include: {

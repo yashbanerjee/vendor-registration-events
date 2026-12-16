@@ -194,6 +194,10 @@ export class CatalogService {
                   { reference: { contains: query.q, mode: "insensitive" } },
                   { contactName: { contains: query.q, mode: "insensitive" } },
                   { category: { contains: query.q, mode: "insensitive" } },
+                  { standNumber: { contains: query.q, mode: "insensitive" } },
+                  { sponsorCompanyName: { contains: query.q, mode: "insensitive" } },
+                  { stands: { some: { standNumber: { contains: query.q, mode: "insensitive" } } } },
+                  { stands: { some: { sponsorCompanyName: { contains: query.q, mode: "insensitive" } } } },
                 ],
               }
             : {}),

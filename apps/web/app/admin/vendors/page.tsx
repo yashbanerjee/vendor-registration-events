@@ -726,7 +726,7 @@ export default function VendorsPage() {
         </section>
       ) : null}
       <FilterBar>
-        <input className={`${inputClass} col-span-2 sm:max-w-sm`} placeholder="Search contractor, email, or reference" value={q} onChange={(event) => setQ(event.target.value)} aria-label="Filter contractors" />
+        <input className={`${inputClass} col-span-2 sm:max-w-sm`} placeholder="Search contractor, stand, email, or reference" value={q} onChange={(event) => setQ(event.target.value)} aria-label="Filter contractors" />
         <select className={inputClass} value={sourceFilter} onChange={(event) => setSourceFilter(event.target.value)} aria-label="Filter by source">
           <option value="">All sources</option>
           <option value="MANUAL">Added by admin</option>

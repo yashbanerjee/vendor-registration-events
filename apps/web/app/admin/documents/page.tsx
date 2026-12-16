@@ -18,7 +18,7 @@ export default function DocumentsPage() {
     <div>
       <PageHeader title="Document archive" description="Files stay private. Downloads are authorized on each request." />
       <FilterBar>
-        <input className={`${inputClass} col-span-2 sm:max-w-sm`} aria-label="Search documents" placeholder="Search by filename" value={q} onChange={(event) => setQ(event.target.value)} />
+        <input className={`${inputClass} col-span-2 sm:max-w-sm`} aria-label="Search documents" placeholder="Search by filename, contractor, or stand" value={q} onChange={(event) => setQ(event.target.value)} />
       </FilterBar>
       {query.isLoading ? <LoadingState label="Loading documents…" description="Gathering the file archive." /> : null}
       <div className="table-wrap">

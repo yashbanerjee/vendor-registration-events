@@ -266,9 +266,21 @@ export class PlatformService {
               { companyName: { contains: query, mode: "insensitive" } },
               { email: { contains: query, mode: "insensitive" } },
               { reference: { contains: query, mode: "insensitive" } },
+              { contactName: { contains: query, mode: "insensitive" } },
+              { standNumber: { contains: query, mode: "insensitive" } },
+              { sponsorCompanyName: { contains: query, mode: "insensitive" } },
+              { stands: { some: { standNumber: { contains: query, mode: "insensitive" } } } },
+              { stands: { some: { sponsorCompanyName: { contains: query, mode: "insensitive" } } } },
             ],
           },
           take: 8,
+          select: {
+            id: true,
+            companyName: true,
+            reference: true,
+            standNumber: true,
+            stands: { orderBy: { sortOrder: "asc" }, take: 3, select: { standNumber: true } },
+          },
         }),
         user.vendorId
           ? Promise.resolve([])
@@ -285,7 +297,16 @@ export class PlatformService {
       ]);
       return {
         data: [
-          ...vendors.map((vendor) => ({ type: "vendor", id: vendor.id, label: vendor.companyName, hint: vendor.reference })),
+          ...vendors.map((vendor) => {
+            const stands =
+              vendor.stands.map((stand) => stand.standNumber).filter(Boolean).join(", ") || vendor.standNumber || "";
+            return {
+              type: "vendor",
+              id: vendor.id,
+              label: vendor.companyName,
+              hint: [vendor.reference, stands ? `Stand ${stands}` : ""].filter(Boolean).join(" · "),
+            };
+          }),
           ...exhibitions.map((exhibition) => ({ type: "exhibition", id: exhibition.id, label: exhibition.name, hint: exhibition.code })),
           ...forms.map((form) => ({ type: "form", id: form.id, label: form.name, hint: form.scope })),
         ],
