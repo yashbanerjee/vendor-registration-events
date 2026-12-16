@@ -86,7 +86,7 @@ export default function PowerOrdersPage() {
     <div>
       <PageHeader
         title="Power order PDFs"
-        description="Uploaded Electrical Power Supply Order forms from contractors. Download each filled PDF from the list."
+        description="Filled Electrical Power Supply Order PDFs from contractors whose registration forms are approved."
       />
       <FilterBar>
         <input

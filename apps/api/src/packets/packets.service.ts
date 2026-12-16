@@ -398,37 +398,69 @@ export class PacketsService {
           },
         },
       });
+
+      // Power-order packets: only show contractors who uploaded a PDF and have an APPROVED stand form.
+      const powerFormIds = forms.filter((form) => POWER_ORDER_PACKET_NAME.test(form.name)).map((form) => form.id);
+      const approvedVendorIdsByExhibition = new Map<string, Set<string>>();
+      if (powerFormIds.length) {
+        const exhibitionIds = [...new Set(forms.filter((form) => powerFormIds.includes(form.id)).map((form) => form.exhibition.id))];
+        const approved = await tx.formAssignment.findMany({
+          where: {
+            organizationId: user.organizationId,
+            exhibitionId: { in: exhibitionIds },
+            status: "APPROVED",
+          },
+          select: { exhibitionId: true, vendorId: true },
+        });
+        for (const row of approved) {
+          const set = approvedVendorIdsByExhibition.get(row.exhibitionId) ?? new Set<string>();
+          set.add(row.vendorId);
+          approvedVendorIdsByExhibition.set(row.exhibitionId, set);
+        }
+      }
+
       return {
         data: {
-          forms: forms.map((form) => ({
-            id: form.id,
-            name: form.name,
-            filename: form.filename,
-            createdAt: form.createdAt,
-            exhibition: form.exhibition,
-            returns: form.returns.map((row) => ({
-              id: row.id,
-              status: viewStatus(row.status, row.uploadedAt, row.requestedAt, Boolean(row.filename)),
-              filename: row.filename || "",
-              uploadedAt: row.uploadedAt,
-              submittedAt: row.submittedAt,
-              vendor: {
-                id: row.vendor.id,
-                reference: row.vendor.reference,
-                companyName: row.vendor.companyName,
-                contactName: row.vendor.contactName,
-                email: row.vendor.email,
-                standNumber:
-                  row.vendor.stands.map((stand) => stand.standNumber).filter(Boolean).join(", ") ||
-                  row.vendor.standNumber ||
-                  "",
-                sponsorCompanyName:
-                  row.vendor.stands.map((stand) => stand.sponsorCompanyName).filter(Boolean).join("; ") ||
-                  row.vendor.sponsorCompanyName ||
-                  "",
-              },
-            })),
-          })),
+          forms: forms.map((form) => {
+            const isPowerOrder = POWER_ORDER_PACKET_NAME.test(form.name);
+            const approvedVendors = approvedVendorIdsByExhibition.get(form.exhibition.id) ?? new Set<string>();
+            const returns = form.returns
+              .filter((row) => {
+                if (!isPowerOrder) return true;
+                const uploaded = Boolean(row.filename && row.storageKey);
+                return uploaded && approvedVendors.has(row.vendor.id);
+              })
+              .map((row) => ({
+                id: row.id,
+                status: viewStatus(row.status, row.uploadedAt, row.requestedAt, Boolean(row.filename)),
+                filename: row.filename || "",
+                uploadedAt: row.uploadedAt,
+                submittedAt: row.submittedAt,
+                vendor: {
+                  id: row.vendor.id,
+                  reference: row.vendor.reference,
+                  companyName: row.vendor.companyName,
+                  contactName: row.vendor.contactName,
+                  email: row.vendor.email,
+                  standNumber:
+                    row.vendor.stands.map((stand) => stand.standNumber).filter(Boolean).join(", ") ||
+                    row.vendor.standNumber ||
+                    "",
+                  sponsorCompanyName:
+                    row.vendor.stands.map((stand) => stand.sponsorCompanyName).filter(Boolean).join("; ") ||
+                    row.vendor.sponsorCompanyName ||
+                    "",
+                },
+              }));
+            return {
+              id: form.id,
+              name: form.name,
+              filename: form.filename,
+              createdAt: form.createdAt,
+              exhibition: form.exhibition,
+              returns,
+            };
+          }),
         },
       };
     });

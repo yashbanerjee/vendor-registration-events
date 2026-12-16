@@ -7,6 +7,9 @@
  * Send ONE test email (with PDF attached + upload link):
  *   npx tsx --env-file=.env scripts/setup-power-supply-order.ts --test-to=you@example.com
  *
+ * Send only to contractors who have NOT uploaded the filled power-order PDF yet:
+ *   npx tsx --env-file=.env scripts/setup-power-supply-order.ts --send-missing
+ *
  * Mass send to every active contractor (only when you explicitly ask):
  *   npx tsx --env-file=.env scripts/setup-power-supply-order.ts --send-all
  */
@@ -40,6 +43,7 @@ const PDF_CANDIDATES = [
 
 const testTo = (process.argv.find((arg) => arg.startsWith("--test-to="))?.slice("--test-to=".length) || "").trim();
 const sendAll = process.argv.includes("--send-all");
+const sendMissing = process.argv.includes("--send-missing");
 const rawOrigin = (process.env.SAMPLE_MAIL_ORIGIN || process.env.WEB_ORIGIN || "https://iktva.raa-controldeck.com").replace(/\/$/, "");
 const PUBLIC_ORIGIN = /localhost|127\.0\.0\.1/i.test(rawOrigin) ? "https://iktva.raa-controldeck.com" : rawOrigin;
 
@@ -165,7 +169,19 @@ async function main() {
         });
       }
 
-      return { org, exhibition, form, admin, vendors };
+      const uploadedReturns = await tx.exhibitionFormReturn.findMany({
+        where: {
+          organizationId: org.id,
+          exhibitionFormId: form.id,
+          storageKey: { not: "" },
+          filename: { not: "" },
+        },
+        select: { vendorId: true },
+      });
+      const uploadedVendorIds = new Set(uploadedReturns.map((row) => row.vendorId));
+      const missingVendors = vendors.filter((vendor) => !uploadedVendorIds.has(vendor.id));
+
+      return { org, exhibition, form, admin, vendors, missingVendors, uploadedCount: uploadedVendorIds.size };
     },
     { timeout: 120_000 },
   );
@@ -179,6 +195,7 @@ async function main() {
     formName: FORM_NAME,
   };
   const copy = composeEmailTemplate("packet-urgent", vars, parseStored(setup.org.settings).emailTemplates);
+  const recipients = sendMissing ? setup.missingVendors : setup.vendors;
 
   console.log("\n========== EMAIL PREVIEW (not sent to contractors yet) ==========");
   console.log("Subject:", copy.subject);
@@ -195,17 +212,21 @@ async function main() {
         formId: setup.form.id,
         exhibition: setup.exhibition.name,
         contractorsLinked: setup.vendors.length,
+        alreadyUploaded: setup.uploadedCount,
+        missingUpload: setup.missingVendors.length,
         uploadUrl,
-        mode: sendAll ? "SEND_ALL" : testTo ? `TEST_TO:${testTo}` : "PREVIEW_ONLY",
+        mode: sendMissing ? "SEND_MISSING" : sendAll ? "SEND_ALL" : testTo ? `TEST_TO:${testTo}` : "PREVIEW_ONLY",
       },
       null,
       2,
     ),
   );
 
-  if (!testTo && !sendAll) {
+  if (!testTo && !sendAll && !sendMissing) {
     console.log("\nNo email sent. Review the preview above.");
     console.log("To send a test:  npx tsx --env-file=.env scripts/setup-power-supply-order.ts --test-to=you@example.com");
+    console.log("To email only contractors who have not uploaded yet:");
+    console.log("  npx tsx --env-file=.env scripts/setup-power-supply-order.ts --send-missing");
     return;
   }
 
@@ -238,14 +259,18 @@ async function main() {
     return;
   }
 
-  // --send-all: send urgent mail to every contractor (with blank PDF attached) via Graph.
+  // --send-all / --send-missing: urgent mail with blank PDF attached via Graph.
+  if (!recipients.length) {
+    console.log("\nNo recipients to email (everyone already uploaded, or no contractors).");
+    return;
+  }
   const mail = effectiveSettings(parseStored(setup.org.settings));
   const graph = graphMailFromSettings(mail);
   if (!graph) throw new Error("Microsoft Graph is not configured.");
   const logo = publicAssetUrl(PUBLIC_ORIGIN, EMAIL_LOGO_PATH);
   let sent = 0;
   const failures: { email: string; error: string }[] = [];
-  for (const vendor of setup.vendors) {
+  for (const vendor of recipients) {
     const vendorVars = {
       companyName: vendor.companyName,
       exhibitionName: setup.exhibition.name,
@@ -274,13 +299,13 @@ async function main() {
         attachments: [{ filename: pdf.filename, contentType: "application/pdf", content: pdf.buffer }],
       });
       sent += 1;
-      console.log(`Sent ${sent}/${setup.vendors.length}: ${vendor.email}`);
+      console.log(`Sent ${sent}/${recipients.length}: ${vendor.email}`);
     } catch (error) {
       failures.push({ email: vendor.email, error: error instanceof Error ? error.message : String(error) });
       console.error(`Failed ${vendor.email}:`, error instanceof Error ? error.message : error);
     }
   }
-  console.log(JSON.stringify({ sent, failed: failures.length, failures }, null, 2));
+  console.log(JSON.stringify({ mode: sendMissing ? "SEND_MISSING" : "SEND_ALL", sent, failed: failures.length, failures }, null, 2));
 }
 
 main()
