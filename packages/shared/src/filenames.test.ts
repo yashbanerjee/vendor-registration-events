@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { powerOrderDownloadFilename } from "./filenames";
+import { matchStandFromFilename, powerOrderDownloadFilename } from "./filenames";
 
 test("power order download names follow sponsor_stand_contractor_file.pdf", () => {
   assert.equal(
@@ -24,4 +24,24 @@ test("power order download names skip empty parts and strip unsafe characters", 
     }),
     "A 12_Acme LLC_order.pdf",
   );
+});
+
+test("matchStandFromFilename picks the stand mentioned in the file name", () => {
+  const stands = [
+    { standNumber: "TE P04", sponsorCompanyName: "C.A.T. International" },
+    { standNumber: "TE-P06", sponsorCompanyName: "Delta Corporation" },
+    { standNumber: "H3-D01", sponsorCompanyName: "JANA Marine Services" },
+  ];
+  const matched = matchStandFromFilename("Stand TE P04 - C.A.T. International.pdf", stands);
+  assert.equal(matched?.standNumber, "TE P04");
+  assert.equal(matched?.sponsorCompanyName, "C.A.T. International");
+});
+
+test("matchStandFromFilename falls back to sponsor name when stand code is absent", () => {
+  const stands = [
+    { standNumber: "H3-D01", sponsorCompanyName: "JANA Marine Services Co. LLC." },
+    { standNumber: "TE-P06", sponsorCompanyName: "Delta Corporation" },
+  ];
+  const matched = matchStandFromFilename("Electrical_PowerSupply_Delta.pdf", stands);
+  assert.equal(matched?.standNumber, "TE-P06");
 });

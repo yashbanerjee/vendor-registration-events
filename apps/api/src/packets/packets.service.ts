@@ -1,5 +1,11 @@
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
-import { formSchemaDefinition, powerOrderDownloadFilename } from "@vmp/shared";
+import {
+  filenameMentionsStand,
+  formSchemaDefinition,
+  matchStandFromFilename,
+  normalizeStandKey,
+  powerOrderDownloadFilename,
+} from "@vmp/shared";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { AuthContext } from "../common/auth";
@@ -294,6 +300,84 @@ export class PacketsService {
       const form = await this.vendorForm(tx, user.organizationId, vendorId, formId);
       const current = await this.ensureReturn(tx, user.organizationId, form.id, vendorId);
       if (current.status === "SUBMITTED") throw new ConflictException("This form is already with the reviewer.");
+      if (POWER_ORDER_PACKET_NAME.test(form.name)) {
+        const vendor = await tx.vendor.findFirst({
+          where: { id: vendorId, organizationId: user.organizationId },
+          select: {
+            companyName: true,
+            standNumber: true,
+            sponsorCompanyName: true,
+            stands: {
+              orderBy: { sortOrder: "asc" },
+              select: { standNumber: true, sponsorCompanyName: true },
+            },
+          },
+        });
+        const standOptions =
+          vendor?.stands.length
+            ? vendor.stands.map((stand) => ({
+                standNumber: stand.standNumber || "",
+                sponsorCompanyName: stand.sponsorCompanyName || "",
+              }))
+            : [
+                {
+                  standNumber: vendor?.standNumber || "",
+                  sponsorCompanyName: vendor?.sponsorCompanyName || "",
+                },
+              ];
+        const matchedStand = matchStandFromFilename(stored.filename, standOptions);
+        if (standOptions.length > 1 && !matchedStand) {
+          throw new ConflictException(
+            `Name the Power Order PDF with the stand number (for example: ${standOptions[0]?.standNumber || "TE-P04"}_Electrical_Power_Supply_Order.pdf) so it matches the correct stand.`,
+          );
+        }
+        const standKey = normalizeStandKey(matchedStand?.standNumber || standOptions[0]?.standNumber || "");
+        const existing = await tx.exhibitionFormReturn.findMany({
+          where: {
+            organizationId: user.organizationId,
+            id: { not: current.id },
+            filename: { not: "" },
+            storageKey: { not: "" },
+            form: { name: { contains: "Power", mode: "insensitive" } },
+          },
+          select: {
+            id: true,
+            filename: true,
+            checksum: true,
+            vendor: {
+              select: {
+                companyName: true,
+                standNumber: true,
+                sponsorCompanyName: true,
+                stands: { select: { standNumber: true, sponsorCompanyName: true } },
+              },
+            },
+          },
+        });
+        for (const row of existing) {
+          if (stored.checksum && row.checksum === stored.checksum) {
+            throw new ConflictException(
+              `This Power Order PDF was already uploaded${row.vendor.companyName ? ` by ${row.vendor.companyName}` : ""}. Upload a different filled form.`,
+            );
+          }
+          if (!standKey) continue;
+          const otherStands =
+            row.vendor.stands.length > 0
+              ? row.vendor.stands
+              : [{ standNumber: row.vendor.standNumber, sponsorCompanyName: row.vendor.sponsorCompanyName }];
+          const otherMatch = matchStandFromFilename(row.filename, otherStands);
+          const otherKey = normalizeStandKey(otherMatch?.standNumber || "");
+          const sameStand =
+            otherKey === standKey ||
+            filenameMentionsStand(row.filename, standKey) ||
+            filenameMentionsStand(stored.filename, otherKey);
+          if (sameStand) {
+            throw new ConflictException(
+              `A Power Order for stand ${matchedStand?.standNumber || standKey} was already uploaded${row.vendor.companyName ? ` by ${row.vendor.companyName}` : ""}. Duplicate stand uploads are not allowed.`,
+            );
+          }
+        }
+      }
       await tx.exhibitionFormReturn.update({
         where: { id: current.id },
         data: { ...stored, uploadedAt: new Date() },
@@ -450,7 +534,7 @@ export class PacketsService {
                 return Boolean(row.filename && row.storageKey);
               })
               .map((row) => {
-                const stands =
+                const rawStands =
                   row.vendor.stands.length > 0
                     ? row.vendor.stands.map((stand) => ({
                         standNumber: stand.standNumber || "",
@@ -462,6 +546,13 @@ export class PacketsService {
                           sponsorCompanyName: row.vendor.sponsorCompanyName || "",
                         },
                       ];
+                const seen = new Set<string>();
+                const stands = rawStands.filter((stand) => {
+                  const key = stand.standNumber.trim().toLowerCase() || stand.sponsorCompanyName.trim().toLowerCase();
+                  if (!key || seen.has(key)) return false;
+                  seen.add(key);
+                  return true;
+                });
                 return {
                   id: row.id,
                   status: viewStatus(row.status, row.uploadedAt, row.requestedAt, Boolean(row.filename)),
@@ -657,15 +748,8 @@ export class PacketsService {
       const previous =
         last?.data && typeof last.data === "object" && !Array.isArray(last.data) ? (last.data as Record<string, unknown>) : {};
       const entry = { documentId, filename: file.filename };
-      let nextValue: unknown = entry;
-      if (field.type === "files") {
-        const current = previous[field.id];
-        const list = Array.isArray(current) ? current : current ? [current] : [];
-        nextValue = [
-          ...list.filter((item) => !(item && typeof item === "object" && (item as { documentId?: unknown }).documentId === documentId)),
-          entry,
-        ];
-      }
+      // Always replace the electrical power-order answer — never append duplicates on re-upload.
+      const nextValue: unknown = field.type === "files" ? [entry] : entry;
       const revision = await tx.submissionRevision.create({
         data: {
           organizationId: user.organizationId,

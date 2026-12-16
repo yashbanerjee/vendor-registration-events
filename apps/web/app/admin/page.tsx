@@ -71,17 +71,21 @@ function DashboardView() {
 
   return (
     <div>
-      <PageHeader title="Home" description="Overview of submissions, deadlines, and review work." />
+      <PageHeader title="Home" description="Sponsor and contractor totals, plus recent submissions and deadlines." />
       {query.isLoading ? <LoadingState label="Loading dashboard…" description="Gathering the latest activity." /> : null}
       <ErrorNote className="mb-3" message={query.isError ? "The home page could not be loaded." : exportError} />
       {sharing ? (
         <ShareLinkDialog open assignmentId={sharing.id} companyName={sharing.companyName} onClose={() => setSharing(null)} />
       ) : null}
       <StatGrid>
-        <StatCard label="Waiting for you" value={counts?.pendingReview ?? "—"} />
-        <StatCard label="Not finished" value={counts?.incomplete ?? "—"} />
-        <StatCard label="Late" value={counts?.overdue ?? "—"} />
-        <StatCard label="Accepted" value={counts?.approved ?? "—"} />
+        <StatCard label="Total sponsors" value={counts?.totalSponsors ?? "—"} />
+        <StatCard label="Contractors registered" value={counts?.contractorsRegistered ?? "—"} />
+        <StatCard label="Verified contractors" value={counts?.verifiedContractors ?? "—"} />
+        <StatCard label="Waiting for review" value={counts?.waitingForReview ?? "—"} />
+        <StatCard label="Rerequested" value={counts?.rerequested ?? "—"} />
+        <StatCard label="Form not started" value={counts?.formNotStarted ?? "—"} />
+        <StatCard label="Power forms submitted" value={counts?.powerFormsSubmitted ?? "—"} />
+        <StatCard label="3D render uploaded" value={counts?.renders3dUploaded ?? "—"} />
       </StatGrid>
       <div className="mt-5 grid gap-5">
         <section className="min-w-0">

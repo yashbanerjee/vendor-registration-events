@@ -39,6 +39,8 @@ const storedSchema = z.object({
   storageSecretEnc: z.string().optional(),
   storagePathStyle: z.boolean().optional(),
   emailSendEnabled: z.boolean().optional(),
+  /** Planned total sponsors / exhibitors for the event (set in Admin → Settings). */
+  totalSponsors: z.number().int().min(0).max(100_000).optional(),
   emailTemplates: z.record(z.enum(emailTemplateKeys), emailTemplateCopySchema).optional(),
 });
 
@@ -72,6 +74,7 @@ export const settingsBody = z.object({
   clearStorageSecret: z.boolean().optional().default(false),
   storagePathStyle: z.boolean().default(false),
   emailSendEnabled: z.boolean().optional(),
+  totalSponsors: z.coerce.number().int().min(0).max(100_000).default(0),
 });
 
 export function parseStored(value: Prisma.JsonValue | null | undefined): StoredSettings {
@@ -171,6 +174,7 @@ export function effectiveSettings(stored: StoredSettings) {
     storagePathStyle: stored.storagePathStyle ?? (railway.endpoint ? railway.pathStyle : false),
     // Invitations are sent one-by-one from the Companies list; keep the mail queue open.
     emailSendEnabled: true,
+    totalSponsors: stored.totalSponsors ?? 0,
     emailTemplates: (stored.emailTemplates ?? {}) as EmailTemplateOverrides,
   };
 }
@@ -201,6 +205,7 @@ export function publicSettings(stored: StoredSettings) {
     storagePathStyle: settings.storagePathStyle,
     storageSecretSet: settings.storageSecretSet,
     emailSendEnabled: settings.emailSendEnabled,
+    totalSponsors: settings.totalSponsors,
   };
 }
 
@@ -265,6 +270,7 @@ export function nextStored(current: StoredSettings, input: z.infer<typeof settin
     storageSecretEnc,
     storagePathStyle: input.storagePathStyle,
     emailSendEnabled: input.emailSendEnabled ?? current.emailSendEnabled ?? true,
+    totalSponsors: input.totalSponsors,
     emailTemplates: current.emailTemplates ?? {},
   };
 }

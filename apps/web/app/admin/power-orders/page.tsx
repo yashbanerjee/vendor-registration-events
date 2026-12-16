@@ -3,16 +3,13 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { powerOrderDownloadFilename } from "@vmp/shared";
+import { matchStandFromFilename, normalizeStandKey, powerOrderDownloadFilename } from "@vmp/shared";
 import { api, download } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, FilterBar, LoadingState, PageHeader, StatusBadge, inputClass } from "@/components/ui";
 
-type StandOption = {
-  standNumber: string;
-  sponsorCompanyName: string;
-};
+type StandOption = { standNumber: string; sponsorCompanyName: string };
 
 type ReturnRow = {
   id: string;
@@ -49,33 +46,38 @@ type PowerOrderRow = ReturnRow & {
   rowKey: string;
 };
 
-function standOptionsFor(row: ReturnRow): StandOption[] {
-  const stands = (row.vendor.stands ?? []).filter(
+function vendorStandOptions(row: ReturnRow): StandOption[] {
+  const fromStands = (row.vendor.stands ?? []).filter(
     (stand) => stand.standNumber.trim() || stand.sponsorCompanyName.trim(),
   );
-  if (stands.length) return stands;
-
-  const standParts = (row.vendor.standNumber || "")
-    .split(",")
-    .map((part) => part.trim())
-    .filter(Boolean);
-  const sponsorParts = (row.vendor.sponsorCompanyName || "")
-    .split(";")
-    .map((part) => part.trim())
-    .filter(Boolean);
-  if (standParts.length > 1) {
-    return standParts.map((standNumber, index) => ({
-      standNumber,
-      sponsorCompanyName: sponsorParts[index] || sponsorParts[0] || "",
-    }));
+  if (fromStands.length) {
+    const seen = new Set<string>();
+    return fromStands.filter((stand) => {
+      const key = normalizeStandKey(stand.standNumber) || normalizeStandKey(stand.sponsorCompanyName);
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   }
-
   return [
     {
       standNumber: row.vendor.standNumber || "",
       sponsorCompanyName: row.vendor.sponsorCompanyName || "",
     },
   ];
+}
+
+/** Bind each upload to the stand mentioned in the filename (never show it under other stands). */
+function resolveStand(row: ReturnRow): StandOption {
+  const options = vendorStandOptions(row);
+  const matched = matchStandFromFilename(row.filename || "", options);
+  if (matched) return matched;
+  if (options.length === 1) return options[0];
+  return {
+    standNumber: row.vendor.standNumber || options.map((stand) => stand.standNumber).filter(Boolean).join(", "),
+    sponsorCompanyName:
+      row.vendor.sponsorCompanyName || options.map((stand) => stand.sponsorCompanyName).filter(Boolean).join("; "),
+  };
 }
 
 export default function PowerOrdersPage() {
@@ -89,24 +91,29 @@ export default function PowerOrdersPage() {
   const forms = query.data?.data.forms ?? [];
   const powerForms = forms.filter((form) => /power|electrical/i.test(form.name));
   const activeForms = powerForms.length ? powerForms : forms;
-  const rows = useMemo(
-    () =>
-      activeForms.flatMap((form) =>
-        form.returns.flatMap((row) => {
-          const stands = standOptionsFor(row);
-          return stands.map((stand, index): PowerOrderRow => ({
-            ...row,
-            formId: form.id,
-            formName: form.name,
-            exhibitionName: form.exhibition.name,
-            standNumber: stand.standNumber,
-            sponsorCompanyName: stand.sponsorCompanyName,
-            rowKey: `${row.id}:${stand.standNumber || index}`,
-          }));
-        }),
-      ),
-    [activeForms],
-  );
+  const rows = useMemo(() => {
+    const seenKeys = new Set<string>();
+    const list: PowerOrderRow[] = [];
+    for (const form of activeForms) {
+      for (const row of form.returns) {
+        const stand = resolveStand(row);
+        const standKey = normalizeStandKey(stand.standNumber) || row.id;
+        // One row per stand: keep the newest upload if several files claim the same stand.
+        if (seenKeys.has(standKey)) continue;
+        seenKeys.add(standKey);
+        list.push({
+          ...row,
+          formId: form.id,
+          formName: form.name,
+          exhibitionName: form.exhibition.name,
+          standNumber: stand.standNumber,
+          sponsorCompanyName: stand.sponsorCompanyName,
+          rowKey: `${row.id}:${standKey}`,
+        });
+      }
+    }
+    return list;
+  }, [activeForms]);
   const filtered = rows.filter((row) => {
     const haystack = [
       row.vendor.companyName,
@@ -148,7 +155,7 @@ export default function PowerOrdersPage() {
     <div>
       <PageHeader
         title="Power order PDFs"
-        description="Filled Electrical Power Supply Order PDFs uploaded by contractors. Contractors with several stands appear once per stand. Download each file from the list."
+        description="Filled Electrical Power Supply Order PDFs uploaded by contractors. Each row is matched to the stand number in the file name. Download each file from the list."
       />
       <FilterBar>
         <input

@@ -11,6 +11,7 @@ type Settings = {
   invitationTtlHours: number;
   maxUploadMb: number;
   importMaxRows: number;
+  totalSponsors: number;
   emailFromName: string;
   emailFromAddress: string;
   mailMethod: "smtp" | "microsoft_graph";
@@ -56,6 +57,7 @@ const empty: Settings & { name: string } = {
   invitationTtlHours: 72,
   maxUploadMb: 1024,
   importMaxRows: 5000,
+  totalSponsors: 0,
   emailFromName: "",
   emailFromAddress: "",
   mailMethod: "smtp",
@@ -136,6 +138,7 @@ export default function SettingsPage() {
           invitationTtlHours: Number(form.invitationTtlHours),
           maxUploadMb: Number(form.maxUploadMb),
           importMaxRows: Number(form.importMaxRows),
+          totalSponsors: Number(form.totalSponsors),
           emailFromName: form.emailFromName,
           emailFromAddress: form.emailFromAddress,
           mailMethod: form.mailMethod,
@@ -233,6 +236,9 @@ export default function SettingsPage() {
               </Field>
               <Field label="Import row limit" hint={limits ? `Server ceiling: ${limits.importMaxRows} rows.` : undefined}>
                 <input className={inputClass} type="number" min={1} max={limits?.importMaxRows ?? 50000} value={form.importMaxRows} onChange={(event) => set("importMaxRows", Number(event.target.value))} required />
+              </Field>
+              <Field label="Total sponsors" hint="Shown on the Home dashboard. Set the planned sponsor / exhibitor total for this event.">
+                <input className={inputClass} type="number" min={0} max={100000} value={form.totalSponsors} onChange={(event) => set("totalSponsors", Number(event.target.value))} required />
               </Field>
             </div>
           </Card>

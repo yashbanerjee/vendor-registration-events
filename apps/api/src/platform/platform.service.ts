@@ -44,29 +44,69 @@ export class PlatformService {
   async dashboard(user: AuthContext) {
     return this.tenant.transaction(user.organizationId, async (tx) => {
       const organizationId = user.organizationId;
-      const now = new Date();
-      const [vendors, grouped, overdue, failedEmails, pendingDocuments, recent, deadlines, activity] = await Promise.all([
-        tx.vendor.count({ where: { organizationId, archivedAt: null, hidden: false } }),
-        tx.formAssignment.groupBy({ by: ["status"], where: { organizationId, vendor: { hidden: false } }, _count: { _all: true } }),
-        tx.formAssignment.count({
+      const vendorScope = { archivedAt: null, hidden: false } as const;
+      const assignmentVendor = { vendor: vendorScope };
+
+      const [
+        organization,
+        contractorsRegistered,
+        verifiedVendors,
+        waitingVendors,
+        rerequestedVendors,
+        notStartedVendors,
+        powerFormsSubmitted,
+        formVersions,
+        recent,
+        deadlines,
+        activity,
+        grouped,
+      ] = await Promise.all([
+        tx.organization.findUnique({ where: { id: organizationId }, select: { settings: true } }),
+        tx.vendor.count({ where: { organizationId, ...vendorScope } }),
+        tx.formAssignment.findMany({
+          where: { organizationId, status: "APPROVED", ...assignmentVendor },
+          select: { vendorId: true },
+          distinct: ["vendorId"],
+        }),
+        tx.formAssignment.findMany({
           where: {
             organizationId,
-            vendor: { hidden: false },
-            deadline: { lt: now },
-            status: { in: ["INVITED", "IN_PROGRESS", "CORRECTION_REQUESTED"] },
+            status: { in: ["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW"] },
+            ...assignmentVendor,
+          },
+          select: { vendorId: true },
+          distinct: ["vendorId"],
+        }),
+        tx.formAssignment.findMany({
+          where: { organizationId, status: "CORRECTION_REQUESTED", ...assignmentVendor },
+          select: { vendorId: true },
+          distinct: ["vendorId"],
+        }),
+        tx.formAssignment.findMany({
+          where: { organizationId, status: "INVITED", ...assignmentVendor },
+          select: { vendorId: true },
+          distinct: ["vendorId"],
+        }),
+        tx.exhibitionFormReturn.count({
+          where: {
+            organizationId,
+            status: "SUBMITTED",
+            form: { name: { contains: "Power", mode: "insensitive" } },
+            vendor: vendorScope,
           },
         }),
-        tx.emailMessage.count({ where: { organizationId, status: "FAILED" } }),
-        tx.document.count({ where: { organizationId, status: "QUARANTINED", deletedAt: null } }),
+        tx.formVersion.findMany({
+          where: { organizationId },
+          select: { schema: true },
+        }),
         tx.formAssignment.findMany({
-          // Forms that are really in: replaced, withdrawn, revoked or expired copies are left out.
           where: {
             organizationId,
             submittedAt: { not: null },
             status: {
               in: ["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW", "CORRECTION_REQUESTED", "APPROVED", "REJECTED"],
             },
-            vendor: { archivedAt: null, hidden: false },
+            vendor: vendorScope,
           },
           include: {
             vendor: true,
@@ -76,12 +116,11 @@ export class PlatformService {
           orderBy: { submittedAt: "desc" },
           take: 30,
         }),
-        // Active contractors who have not sent their form yet (not started or still filling it in).
         tx.formAssignment.findMany({
           where: {
             organizationId,
             status: { in: ["INVITED", "IN_PROGRESS"] },
-            vendor: { archivedAt: null, hidden: false, status: { in: ["ACTIVE", "INVITED"] } },
+            vendor: { ...vendorScope, status: { in: ["ACTIVE", "INVITED"] } },
             exhibition: { status: { not: "ARCHIVED" } },
           },
           include: {
@@ -94,26 +133,59 @@ export class PlatformService {
           take: 50,
         }),
         tx.auditLog.findMany({ where: { organizationId, ...(await hiddenAuditFilter(tx, organizationId)) }, orderBy: { createdAt: "desc" }, take: 12 }),
+        tx.formAssignment.groupBy({ by: ["status"], where: { organizationId, vendor: { hidden: false } }, _count: { _all: true } }),
       ]);
+
+      const renderFieldIds = new Set<string>();
+      for (const version of formVersions) {
+        const parsed = formSchemaDefinition.safeParse(version.schema);
+        if (!parsed.success) continue;
+        for (const field of parsed.data.fields) {
+          if (field.key === "renders_3d") renderFieldIds.add(field.id);
+        }
+      }
+      const renderDocs =
+        renderFieldIds.size === 0
+          ? []
+          : await tx.document.findMany({
+              where: {
+                organizationId,
+                deletedAt: null,
+                fieldId: { in: [...renderFieldIds] },
+                assignmentId: { not: null },
+                vendor: vendorScope,
+              },
+              select: { assignmentId: true },
+              distinct: ["assignmentId"],
+            });
+
       const actorIds = [...new Set(activity.flatMap((row) => (row.actorId ? [row.actorId] : [])))];
       const actors = actorIds.length
         ? await tx.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true } })
         : [];
       const actorNames = new Map(actors.map((actor) => [actor.id, actor.name]));
+      const settings = effectiveSettings(parseStored(organization?.settings));
       const count = (status: string) => grouped.find((row) => row.status === status)?._count._all ?? 0;
+
       return {
         data: {
           counts: {
-            vendors,
+            totalSponsors: settings.totalSponsors,
+            contractorsRegistered,
+            verifiedContractors: verifiedVendors.length,
+            waitingForReview: waitingVendors.length,
+            rerequested: rerequestedVendors.length,
+            formNotStarted: notStartedVendors.length,
+            powerFormsSubmitted,
+            renders3dUploaded: renderDocs.length,
+            // Kept for older clients / cards.
+            vendors: contractorsRegistered,
             invited: count("INVITED"),
             incomplete: count("INVITED") + count("IN_PROGRESS") + count("CORRECTION_REQUESTED"),
-            pendingReview: count("SUBMITTED_PENDING_REVIEW"),
+            pendingReview: count("SUBMITTED_PENDING_REVIEW") + count("RESUBMITTED_PENDING_REVIEW"),
             corrections: count("CORRECTION_REQUESTED"),
             resubmissions: count("RESUBMITTED_PENDING_REVIEW"),
             approved: count("APPROVED"),
-            overdue,
-            failedEmails,
-            pendingDocuments,
           },
           byStatus: grouped.map((row) => ({ status: row.status, count: row._count._all })),
           recentSubmissions: recent.map((row) => ({
