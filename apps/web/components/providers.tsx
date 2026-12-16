@@ -26,7 +26,24 @@ export function useSession() {
 }
 
 export function Providers({ children }: { children: React.ReactNode }) {
-  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } }));
+  const [client] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: {
+            // One or two retries for flaky mobile Safari "Load failed" / dropped GETs.
+            retry: (failureCount, error) => {
+              if (failureCount >= 2) return false;
+              const status = typeof error === "object" && error && "status" in error ? Number((error as { status?: number }).status) : 0;
+              const code = typeof error === "object" && error && "code" in error ? String((error as { code?: string }).code || "") : "";
+              return status === 0 || code === "NETWORK" || status >= 502;
+            },
+            retryDelay: (attempt) => 400 * (attempt + 1),
+            refetchOnWindowFocus: false,
+          },
+        },
+      }),
+  );
   return (
     <QueryClientProvider client={client}>
       <FlagProvider>

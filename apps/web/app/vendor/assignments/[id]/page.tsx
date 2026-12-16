@@ -15,14 +15,25 @@ export default function VendorAssignmentPage() {
     queryFn: () => api<{ data: VendorAssignment }>(`/assignments/${params.id}`),
   });
 
-  if (assignment.isLoading) return <LoadingState label="Loading your form…" description="Opening this registration form." />;
+  if (assignment.isLoading || (assignment.isFetching && !assignment.data)) {
+    return <LoadingState label="Loading your form…" description="Opening this registration form." />;
+  }
   if (assignment.isError || !assignment.data?.data) {
     return (
       <div className="grid gap-3">
         <ErrorNote message={vendorErrorMessage(assignment.error, "This form could not be opened. Please go back and try again.")} />
-        <button type="button" className="justify-self-start text-sm font-semibold text-brand underline" onClick={() => router.replace("/vendor")}>
-          Back to My form
-        </button>
+        <div className="flex flex-wrap gap-3">
+          <button
+            type="button"
+            className="justify-self-start text-sm font-semibold text-brand underline"
+            onClick={() => void assignment.refetch()}
+          >
+            Try again
+          </button>
+          <button type="button" className="justify-self-start text-sm font-semibold text-brand underline" onClick={() => router.replace("/vendor")}>
+            Back to My form
+          </button>
+        </div>
       </div>
     );
   }

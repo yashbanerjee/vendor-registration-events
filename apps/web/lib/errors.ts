@@ -16,7 +16,7 @@ export function vendorErrorMessage(error: unknown, fallback = "Something went wr
     const raw = (error.message || "").trim();
     if (code === "NETWORK" || status === 0) {
       if (/aborted|AbortError/i.test(raw)) return "The upload was cancelled. Please try again.";
-      return "Could not reach the server. Check your internet connection and try again.";
+      return "The connection dropped while opening this page. Please tap Try again.";
     }
     if (code === "UPLOAD_ABORTED") return "The upload was cancelled. Please try again.";
     if (status === 401) return "Your session has expired. Please sign in again.";
@@ -79,7 +79,7 @@ function messageForApiError(error: ApiLikeError, fallback: string) {
 
   if (code === "NETWORK" || status === 0) {
     if (/aborted|AbortError/i.test(raw)) return "The upload was cancelled. Please try again.";
-    return "Could not reach the server. Check your internet connection and try again.";
+    return "The connection dropped. Please try again.";
   }
   if (code === "UPLOAD_ABORTED") return "The upload was cancelled. Please try again.";
   if (code === "INVALID_JSON" || looksTechnical(raw) || looksLikeApiPayload(raw) || /^Internal Server Error$/i.test(raw)) {

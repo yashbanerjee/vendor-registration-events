@@ -62,64 +62,96 @@ function shouldReportClientError(input: {
   if (code === "UPLOAD_ABORTED" || /aborted|AbortError/i.test(message)) return false;
   if (code === "CONFLICT" || code === "ACCOUNT_EXISTS" || code === "VALIDATION" || code === "FORM_INVALID" || code === "FIELD_LOCKED" || code === "WORKFLOW") return false;
   if (input.statusCode > 0 && input.statusCode < 500 && code !== "UPLOAD_LIMIT" && code !== "STORAGE") return false;
-  if (code === "NETWORK" && /aborted|Failed to fetch/i.test(message)) return false;
+  // Safari iOS often surfaces dropped connections as "Load failed" / "Failed to fetch".
+  if (code === "NETWORK" && /aborted|Failed to fetch|Load failed|NetworkError|network connection was lost/i.test(message)) {
+    return false;
+  }
   return true;
 }
 
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableNetworkMessage(message: string) {
+  return /Load failed|Failed to fetch|NetworkError|network connection was lost|ECONNRESET|socket hang up/i.test(message);
+}
+
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  const token = csrfToken();
-  if (token) headers.set("x-csrf-token", token);
-  headers.set("x-requested-with", "vendor-portal");
-  if (init.body && !(init.body instanceof FormData) && !headers.has("content-type")) {
-    headers.set("content-type", "application/json");
-  }
   const method = (init.method ?? "GET").toUpperCase();
-  let response: Response;
-  try {
-    response = await fetch(`/api/v1${path}`, { ...init, headers, credentials: "include", cache: "no-store" });
-  } catch (caught) {
-    const message = caught instanceof Error ? caught.message : "Network request failed.";
-    reportClientError({ path, method, statusCode: 0, code: "NETWORK", message });
-    throw toApiError(message, 0, "NETWORK");
-  }
-  const text = await response.text();
-  type ApiPayload = { data?: T; error?: { message?: string; code?: string; details?: unknown; correlationId?: string }; nextCursor?: string | null };
-  let payload: ApiPayload | null = null;
-  if (text) {
+  // Safe to auto-retry idempotent reads; uploads/mutations already retry where needed.
+  const maxAttempts = method === "GET" || method === "HEAD" ? 3 : 1;
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const headers = new Headers(init.headers);
+    const token = csrfToken();
+    if (token) headers.set("x-csrf-token", token);
+    headers.set("x-requested-with", "vendor-portal");
+    if (init.body && !(init.body instanceof FormData) && !headers.has("content-type")) {
+      headers.set("content-type", "application/json");
+    }
+
+    let response: Response;
     try {
-      payload = JSON.parse(text) as ApiPayload;
-    } catch {
-      const message = text.trim().startsWith("<") || /^Internal Server Error/i.test(text)
-        ? "The server had a problem with this request."
-        : text.slice(0, 240) || "The server returned an invalid response.";
-      reportClientError({
-        path,
-        method,
-        statusCode: response.status,
-        code: "INVALID_JSON",
-        message,
-        details: { bodyPreview: text.slice(0, 500) },
-      });
-      throw toApiError(message, response.status, "INVALID_JSON");
+      response = await fetch(`/api/v1${path}`, { ...init, headers, credentials: "include", cache: "no-store" });
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : "Network request failed.";
+      lastError = toApiError(message, 0, "NETWORK");
+      const retryable = isRetryableNetworkMessage(message) || /Network request failed/i.test(message);
+      if (!retryable || attempt === maxAttempts) {
+        reportClientError({ path, method, statusCode: 0, code: "NETWORK", message });
+        throw lastError;
+      }
+      await sleep(400 * attempt);
+      continue;
     }
-  }
-  if (!response.ok) {
-    const message = payload?.error?.message ?? "The request failed.";
-    if (response.status >= 500) {
-      reportClientError({
-        path,
-        method,
-        statusCode: response.status,
-        code: payload?.error?.code,
-        message,
-        details: payload?.error?.details,
-        correlationId: payload?.error?.correlationId,
-      });
+
+    const text = await response.text();
+    type ApiPayload = { data?: T; error?: { message?: string; code?: string; details?: unknown; correlationId?: string }; nextCursor?: string | null };
+    let payload: ApiPayload | null = null;
+    if (text) {
+      try {
+        payload = JSON.parse(text) as ApiPayload;
+      } catch {
+        const message = text.trim().startsWith("<") || /^Internal Server Error/i.test(text)
+          ? "The server had a problem with this request."
+          : text.slice(0, 240) || "The server returned an invalid response.";
+        reportClientError({
+          path,
+          method,
+          statusCode: response.status,
+          code: "INVALID_JSON",
+          message,
+          details: { bodyPreview: text.slice(0, 500) },
+        });
+        throw toApiError(message, response.status, "INVALID_JSON");
+      }
     }
-    throw toApiError(message, response.status, payload?.error?.code, payload?.error?.details, payload?.error?.correlationId);
+    if (!response.ok) {
+      const message = payload?.error?.message ?? "The request failed.";
+      const retryableServer = response.status >= 502 && response.status <= 504;
+      if (retryableServer && attempt < maxAttempts) {
+        await sleep(400 * attempt);
+        continue;
+      }
+      if (response.status >= 500) {
+        reportClientError({
+          path,
+          method,
+          statusCode: response.status,
+          code: payload?.error?.code,
+          message,
+          details: payload?.error?.details,
+          correlationId: payload?.error?.correlationId,
+        });
+      }
+      throw toApiError(message, response.status, payload?.error?.code, payload?.error?.details, payload?.error?.correlationId);
+    }
+    return payload as T;
   }
-  return payload as T;
+
+  throw lastError instanceof Error ? lastError : toApiError("Network request failed.", 0, "NETWORK");
 }
 
 export async function download(path: string, filename: string, init: RequestInit = {}) {
