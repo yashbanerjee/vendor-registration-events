@@ -95,6 +95,20 @@ export class PlatformController {
     response.send(bytes);
   }
 
+  /** Export the contractors currently shown on Check answers (ids from the active filter/search). */
+  @Post("reports/review-queue.zip")
+  @RequirePermissions(PERMISSIONS.reportsExport)
+  async reviewQueueExportFiltered(@Req() request: AuthedRequest, @Body() body: unknown, @Res() response: Response) {
+    const assignmentIds = Array.isArray((body as { assignmentIds?: unknown } | null)?.assignmentIds)
+      ? ((body as { assignmentIds: string[] }).assignmentIds)
+      : undefined;
+    const { filename, bytes } = await this.platform.reviewQueueExport(request.user!, undefined, assignmentIds);
+    response.setHeader("Content-Type", "application/zip");
+    response.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    response.setHeader("Content-Length", String(bytes.length));
+    response.send(bytes);
+  }
+
   @Get("reports/:kind")
   @RequirePermissions(PERMISSIONS.reportsExport)
   async report(@Req() request: AuthedRequest, @Param("kind") kind: "contractors" | "vendors" | "submissions" | "corrections" | "emails" | "documents", @Res() response: Response) {

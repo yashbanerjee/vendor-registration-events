@@ -120,11 +120,21 @@ export default function ReviewsPage() {
     }
   }
 
-  async function exportAnswers() {
+  async function exportAnswers(assignmentIds: string[]) {
     setExportError("");
+    if (!assignmentIds.length) {
+      setExportError("Nothing to export for this filter.");
+      return;
+    }
     setExporting(true);
     try {
-      await download("/reports/review-queue.zip", `check-answers-${new Date().toISOString().slice(0, 10)}.zip`);
+      const stamp = new Date().toISOString().slice(0, 10);
+      const label =
+        statusFilter === "all" ? "all" : statusFilter === "in-progress" ? "incomplete" : "submitted";
+      await download(`/reports/review-queue.zip`, `check-answers-${label}-${stamp}.zip`, {
+        method: "POST",
+        body: JSON.stringify({ assignmentIds }),
+      });
     } catch (caught) {
       setExportError(caught instanceof ApiError ? caught.message : "Could not export the answers. Please try again.");
     } finally {
@@ -165,6 +175,7 @@ export default function ReviewsPage() {
   const reviews = usePagedRows(filtered, `${q}|${statusFilter}`);
   const unreadCount = queue.data?.unreadCount ?? queue.data?.data.filter((row) => row.unread).length ?? 0;
   const showProgress = statusFilter !== "submitted";
+  const showExport = canExport && statusFilter !== "not-started";
   const showActionsColumn = (statusFilter === "submitted" || statusFilter === "all") && canExport;
   const loading =
     statusFilter === "submitted"
@@ -211,13 +222,13 @@ export default function ReviewsPage() {
       <PageHeader
         title="Check answers"
         description={description}
-        actions={canSend || (canExport && statusFilter === "submitted") ? (
+        actions={canSend || showExport ? (
           <div className="flex flex-wrap items-center gap-2">
-            {canExport && statusFilter === "submitted" ? (
+            {showExport ? (
               <Button
-                onClick={() => void exportAnswers()}
-                disabled={exporting || reviews.total === 0}
-                title="Download a zip with one Excel file of all answers and every uploaded file"
+                onClick={() => void exportAnswers(filtered.map((row) => row.id))}
+                disabled={exporting || filtered.length === 0}
+                title="Download a zip of the contractors currently listed: answers.xlsx (empty cells when nothing was uploaded) plus every uploaded file"
               >
                 {exporting ? "Preparing zip…" : "Export"}
               </Button>
@@ -245,7 +256,7 @@ export default function ReviewsPage() {
           <option value="submitted">Submitted</option>
           <option value="all">All contractors</option>
           <option value="not-started">Not started</option>
-          <option value="in-progress">Started · not submitted</option>
+          <option value="in-progress">Started - Incomplete</option>
         </select>
       </FilterBar>
       <div className="table-wrap">

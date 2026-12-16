@@ -785,17 +785,32 @@ export class PlatformService {
    *  - files/<vendor>/<file>: every file the vendors uploaded
    * With an assignment id, only that one contractor's form is exported.
    */
-  async reviewQueueExport(user: AuthContext, assignmentId?: string): Promise<{ filename: string; bytes: Buffer }> {
+  async reviewQueueExport(
+    user: AuthContext,
+    assignmentId?: string,
+    assignmentIds?: string[],
+  ): Promise<{ filename: string; bytes: Buffer }> {
     const single = assignmentId === undefined ? undefined : z.string().uuid().parse(assignmentId);
+    const selectedIds =
+      assignmentIds === undefined
+        ? undefined
+        : z.array(z.string().uuid()).min(1).max(500).parse(assignmentIds);
     const data = await this.tenant.transaction(user.organizationId, async (tx) => {
       const assignments = await tx.formAssignment.findMany({
         where: single
           ? { organizationId: user.organizationId, id: single, status: { not: "REVOKED" }, vendor: { hidden: false } }
-          : {
-              organizationId: user.organizationId,
-              status: { in: ["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW", "CORRECTION_REQUESTED"] },
-              vendor: { archivedAt: null, hidden: false },
-            },
+          : selectedIds
+            ? {
+                organizationId: user.organizationId,
+                id: { in: selectedIds },
+                status: { not: "REVOKED" },
+                vendor: { archivedAt: null, hidden: false },
+              }
+            : {
+                organizationId: user.organizationId,
+                status: { in: ["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW", "CORRECTION_REQUESTED"] },
+                vendor: { archivedAt: null, hidden: false },
+              },
         include: {
           vendor: {
             select: {
@@ -812,18 +827,46 @@ export class PlatformService {
           submission: { select: { revisions: { orderBy: { revisionNumber: "desc" }, take: 1, select: { data: true } } } },
         },
         orderBy: [{ formVersion: { template: { name: "asc" } } }, { vendor: { companyName: "asc" } }],
-        take: 500,
+        take: selectedIds ? Math.min(500, selectedIds.length) : 500,
       });
       if (single && !assignments.length) throw new NotFoundException("That form was not found.");
+      if (selectedIds && !assignments.length) throw new NotFoundException("None of those forms could be exported.");
+      // Prefer the order of the Check Answers list when exporting a selection.
+      const ordered = selectedIds
+        ? selectedIds
+            .map((id) => assignments.find((row) => row.id === id))
+            .filter((row): row is (typeof assignments)[number] => Boolean(row))
+        : assignments;
       const documentIds = new Set<string>();
-      for (const assignment of assignments) {
+      for (const assignment of ordered) {
         const raw = assignment.submission?.revisions[0]?.data;
         for (const ref of fileRefs(raw)) documentIds.add(ref.documentId);
       }
+      // Also include every file uploaded on these forms (even if a field cell is empty).
+      const linkedDocs = ordered.length
+        ? await tx.document.findMany({
+            where: {
+              organizationId: user.organizationId,
+              assignmentId: { in: ordered.map((row) => row.id) },
+              deletedAt: null,
+              status: { in: ["AVAILABLE", "REPLACED"] },
+            },
+            select: {
+              id: true,
+              assignmentId: true,
+              versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true, storageKey: true } },
+            },
+          })
+        : [];
+      for (const document of linkedDocs) documentIds.add(document.id);
       const documents = documentIds.size
         ? await tx.document.findMany({
             where: { organizationId: user.organizationId, id: { in: [...documentIds] }, deletedAt: null, status: { in: ["AVAILABLE", "REPLACED"] } },
-            select: { id: true, versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true, storageKey: true } } },
+            select: {
+              id: true,
+              assignmentId: true,
+              versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true, storageKey: true } },
+            },
           })
         : [];
       await this.audit.record(tx, {
@@ -833,14 +876,21 @@ export class PlatformService {
         action: single ? "report.contractor_exported" : "report.review_queue_exported",
         resourceType: "form_assignment",
         resourceId: single ?? user.organizationId,
-        ...(single ? { vendorId: assignments[0]?.vendorId } : {}),
-        newValue: { submissionCount: assignments.length, fileCount: documents.length },
+        ...(single ? { vendorId: ordered[0]?.vendorId } : {}),
+        newValue: { submissionCount: ordered.length, fileCount: documents.length, filtered: Boolean(selectedIds) },
       });
-      return { assignments, documents };
+      return { assignments: ordered, documents };
     });
 
     // Name every file once, inside a folder per vendor, so the spreadsheet and the zip always agree.
     const stored = new Map(data.documents.map((document) => [document.id, document.versions[0]]));
+    const docsByAssignment = new Map<string, string[]>();
+    for (const document of data.documents) {
+      if (!document.assignmentId) continue;
+      const list = docsByAssignment.get(document.assignmentId) ?? [];
+      list.push(document.id);
+      docsByAssignment.set(document.assignmentId, list);
+    }
     const zipPath = new Map<string, string>();
     const cellNames = new Map<string, string>();
     const usedByVendor = new Map<string, Set<string>>();
@@ -852,12 +902,22 @@ export class PlatformService {
       const used = usedByVendor.get(folder) ?? new Set<string>();
       usedByVendor.set(folder, used);
       const raw = assignment.submission?.revisions[0]?.data;
-      for (const ref of fileRefs(raw)) {
+      const refs = fileRefs(raw);
+      for (const ref of refs) {
         const file = stored.get(ref.documentId);
         if (!file || zipPath.has(ref.documentId)) continue;
         const name = uniqueName(safeSegment(file.filename || ref.filename, "file", 120), used);
         zipPath.set(ref.documentId, `files/${folder}/${name}`);
         cellNames.set(ref.documentId, name);
+      }
+      // Pack any other uploads on this form that are not referenced in a field value.
+      for (const documentId of docsByAssignment.get(assignment.id) ?? []) {
+        if (zipPath.has(documentId)) continue;
+        const file = stored.get(documentId);
+        if (!file) continue;
+        const name = uniqueName(safeSegment(file.filename || "file", "file", 120), used);
+        zipPath.set(documentId, `files/${folder}/${name}`);
+        cellNames.set(documentId, name);
       }
     }
 
@@ -924,7 +984,7 @@ export class PlatformService {
       sheet.views = [{ state: "frozen", xSplit: 1, ySplit: 1 }];
     }
     if (!byForm.size) {
-      workbook.addWorksheet("Check answers").addRow(["Nothing is waiting for review."]);
+      workbook.addWorksheet("Check answers").addRow(["No contractors matched this export."]);
     }
 
     const zip = new JSZip();
