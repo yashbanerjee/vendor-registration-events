@@ -1,4 +1,5 @@
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { formSchemaDefinition } from "@vmp/shared";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { AuthContext } from "../common/auth";
@@ -14,6 +15,9 @@ import { StorageService } from "../storage/storage.service";
 type Upload = { buffer: Buffer; originalname: string; mimetype: string; size: number };
 
 const noteSchema = z.object({ note: z.string().trim().min(1).max(2000) });
+/** Matches the in-form Electrical Power Order / Power Supply Order file field. */
+const ELECTRIC_ORDER_FIELD_KEYS = new Set(["electrical_power_order_form", "electrical_order_form"]);
+const POWER_ORDER_PACKET_NAME = /electric(al)?\s+power(\s+supply)?\s+order/i;
 
 @Injectable()
 export class PacketsService {
@@ -254,6 +258,9 @@ export class PacketsService {
         where: { id: current.id },
         data: { ...stored, uploadedAt: new Date() },
       });
+      if (POWER_ORDER_PACKET_NAME.test(form.name)) {
+        await this.linkFilledToElectricOrderFields(tx, user, vendorId, form.exhibitionId, stored);
+      }
     });
     return this.mine(user);
   }
@@ -322,6 +329,15 @@ export class PacketsService {
         where: { returnId: current.id, status: { in: ["AWAITING", "REUPLOAD"] } },
         data: { status: "SUBMITTED", adminNote: "", requestedAt: null },
       });
+      if (POWER_ORDER_PACKET_NAME.test(form.name)) {
+        await this.linkFilledToElectricOrderFields(tx, user, vendorId, form.exhibitionId, {
+          storageKey: current.storageKey,
+          filename: current.filename,
+          mimeType: current.mimeType,
+          sizeBytes: current.sizeBytes,
+          checksum: current.checksum,
+        });
+      }
       await this.audit.record(tx, {
         organizationId: user.organizationId,
         actorId: user.id,
@@ -498,6 +514,121 @@ export class PacketsService {
     });
     await this.flush();
     return { data: { ok: true } };
+  }
+
+  /**
+   * Mirror a Power Supply Order packet PDF onto each stand form's Electrical Power Order file field
+   * so admin submissions / review see the same upload.
+   */
+  private async linkFilledToElectricOrderFields(
+    tx: Tx,
+    user: AuthContext,
+    vendorId: string,
+    exhibitionId: string,
+    file: { storageKey: string; filename: string; mimeType: string; sizeBytes: number; checksum: string },
+  ) {
+    const assignments = await tx.formAssignment.findMany({
+      where: {
+        organizationId: user.organizationId,
+        vendorId,
+        exhibitionId,
+        status: { not: "REVOKED" },
+      },
+      include: { formVersion: true },
+    });
+
+    for (const assignment of assignments) {
+      const parsed = formSchemaDefinition.safeParse(assignment.formVersion.schema);
+      if (!parsed.success) continue;
+      const field = parsed.data.fields.find(
+        (item) => ELECTRIC_ORDER_FIELD_KEYS.has(item.key) && ["file", "files", "reupload", "image"].includes(item.type),
+      );
+      if (!field) continue;
+
+      await tx.document.updateMany({
+        where: {
+          organizationId: user.organizationId,
+          vendorId,
+          assignmentId: assignment.id,
+          fieldId: field.id,
+          status: "AVAILABLE",
+          deletedAt: null,
+        },
+        data: { status: "REPLACED", archivedAt: new Date() },
+      });
+
+      const documentId = randomUUID();
+      const versionId = randomUUID();
+      await tx.document.create({
+        data: {
+          id: documentId,
+          organizationId: user.organizationId,
+          vendorId,
+          exhibitionId,
+          assignmentId: assignment.id,
+          fieldId: field.id,
+          category: "power-order-packet",
+          status: "AVAILABLE",
+          versions: {
+            create: {
+              id: versionId,
+              organizationId: user.organizationId,
+              versionNumber: 1,
+              storageKey: file.storageKey,
+              filename: file.filename,
+              mimeType: file.mimeType || "application/pdf",
+              sizeBytes: file.sizeBytes,
+              checksum: file.checksum,
+              uploadedById: user.id,
+              scanStatus: "clean",
+              scanDetails: "Linked from power supply order packet",
+            },
+          },
+        },
+      });
+
+      const submission =
+        (await tx.submission.findUnique({ where: { assignmentId: assignment.id } })) ??
+        (await tx.submission.create({ data: { organizationId: user.organizationId, assignmentId: assignment.id } }));
+      const last = await tx.submissionRevision.findFirst({
+        where: { submissionId: submission.id },
+        orderBy: { revisionNumber: "desc" },
+      });
+      const previous =
+        last?.data && typeof last.data === "object" && !Array.isArray(last.data) ? (last.data as Record<string, unknown>) : {};
+      const entry = { documentId, filename: file.filename };
+      let nextValue: unknown = entry;
+      if (field.type === "files") {
+        const current = previous[field.id];
+        const list = Array.isArray(current) ? current : current ? [current] : [];
+        nextValue = [
+          ...list.filter((item) => !(item && typeof item === "object" && (item as { documentId?: unknown }).documentId === documentId)),
+          entry,
+        ];
+      }
+      const revision = await tx.submissionRevision.create({
+        data: {
+          organizationId: user.organizationId,
+          submissionId: submission.id,
+          formVersionId: assignment.formVersionId,
+          revisionNumber: (last?.revisionNumber ?? 0) + 1,
+          data: { ...previous, [field.id]: nextValue } as object,
+          createdById: user.id,
+        },
+      });
+      await tx.submission.update({ where: { id: submission.id }, data: { currentRevisionId: revision.id } });
+      await this.audit.record(tx, {
+        organizationId: user.organizationId,
+        actorId: user.id,
+        actorRole: user.roles.join(","),
+        action: "document.linked_from_packet",
+        resourceType: "document",
+        resourceId: documentId,
+        vendorId,
+        fieldId: field.id,
+        newValue: { filename: file.filename, assignmentId: assignment.id, source: "power-order-packet" },
+      });
+    }
   }
 
   private requireVendor(user: AuthContext) {
