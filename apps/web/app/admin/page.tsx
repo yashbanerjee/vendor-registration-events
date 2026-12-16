@@ -2,18 +2,32 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { api } from "@/lib/api";
+import { useState } from "react";
+import { ApiError, api, download } from "@/lib/api";
 import { useCan } from "@/lib/permissions";
-import { formatDate } from "@/lib/utils";
 import { Pager, usePagedRows } from "@/components/pager";
-import { ErrorNote, LoadingState, PageHeader, StatCard, StatGrid, StatusBadge } from "@/components/ui";
+import { ShareLinkDialog } from "@/components/share-link-dialog";
+import { Button, ErrorNote, LoadingState, PageHeader, StatCard, StatGrid } from "@/components/ui";
+
+type HomeRow = {
+  id: string;
+  vendorId?: string;
+  sponsorCompanyName: string;
+  standNumber: string;
+  contactName: string;
+  companyName: string;
+  email: string;
+  status: string;
+  submittedAt?: string | null;
+  deadline?: string | null;
+};
 
 type Dashboard = {
   data: {
     counts: Record<string, number>;
     byStatus: { status: string; count: number }[];
-    recentSubmissions: { id: string; vendor: string; form: string; status: string; submittedAt: string | null }[];
-    deadlines: { id: string; vendorId: string; vendor: string; exhibition: string; form: string; deadline: string | null; status: string }[];
+    recentSubmissions: HomeRow[];
+    deadlines: HomeRow[];
     activity: { id: string; action: string; createdAt: string; actorName: string }[];
   };
 };
@@ -31,37 +45,97 @@ export default function DashboardPage() {
 }
 
 function DashboardView() {
+  const can = useCan();
+  const canExport = can("reports.export");
   const query = useQuery({ queryKey: ["dashboard"], queryFn: () => api<Dashboard>("/dashboard") });
   const data = query.data?.data;
   const submissions = usePagedRows(data?.recentSubmissions ?? []);
   const deadlines = usePagedRows(data?.deadlines ?? []);
   const counts = data?.counts;
+  const [zippingId, setZippingId] = useState("");
+  const [exportError, setExportError] = useState("");
+  const [sharing, setSharing] = useState<HomeRow | null>(null);
+
+  async function exportContractor(row: HomeRow) {
+    setExportError("");
+    setZippingId(row.id);
+    try {
+      const name = row.companyName.replace(/[^\w.\- ]+/g, "_").trim().slice(0, 60) || "contractor";
+      await download(`/reports/assignment/${row.id}/zip`, `${name}-${new Date().toISOString().slice(0, 10)}.zip`);
+    } catch (caught) {
+      setExportError(caught instanceof ApiError ? caught.message : "Could not export this contractor. Please try again.");
+    } finally {
+      setZippingId("");
+    }
+  }
+
   return (
     <div>
       <PageHeader title="Home" description="Overview of submissions, deadlines, and review work." />
       {query.isLoading ? <LoadingState label="Loading dashboard…" description="Gathering the latest activity." /> : null}
-      <ErrorNote className="mb-3" message={query.isError ? "The home page could not be loaded." : ""} />
+      <ErrorNote className="mb-3" message={query.isError ? "The home page could not be loaded." : exportError} />
+      {sharing ? (
+        <ShareLinkDialog open assignmentId={sharing.id} companyName={sharing.companyName} onClose={() => setSharing(null)} />
+      ) : null}
       <StatGrid>
         <StatCard label="Waiting for you" value={counts?.pendingReview ?? "—"} />
         <StatCard label="Not finished" value={counts?.incomplete ?? "—"} />
         <StatCard label="Late" value={counts?.overdue ?? "—"} />
         <StatCard label="Accepted" value={counts?.approved ?? "—"} />
       </StatGrid>
-      <div className="mt-5 grid gap-5 lg:grid-cols-2">
+      <div className="mt-5 grid gap-5">
         <section className="min-w-0">
           <h2 className="section-title">Just sent in</h2>
           <div className="table-wrap">
             <table className="data">
-              <thead><tr><th>Company</th><th>Form</th><th>Sent</th><th>Status</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>Sponsor name</th>
+                  <th>Stand number</th>
+                  <th>Contractor name</th>
+                  <th>Contractor company name</th>
+                  <th>Email</th>
+                  {canExport ? <th>Action</th> : null}
+                </tr>
+              </thead>
               <tbody>
                 {submissions.rows.map((row) => {
                   const waiting = row.status === "SUBMITTED_PENDING_REVIEW" || row.status === "RESUBMITTED_PENDING_REVIEW";
                   return (
                     <tr key={row.id} className={waiting ? "bg-[var(--badge-warning-bg)]" : undefined}>
-                      <td><Link className="font-medium underline" href={`/admin/reviews/${row.id}`}>{row.vendor}</Link></td>
-                      <td data-label="Form">{row.form}</td>
-                      <td data-label="Sent">{row.submittedAt ? formatDate(row.submittedAt) : "—"}</td>
-                      <td data-label="Status"><StatusBadge status={row.status} /></td>
+                      <td data-label="Sponsor name">{row.sponsorCompanyName || "—"}</td>
+                      <td data-label="Stand number">{row.standNumber || "—"}</td>
+                      <td data-label="Contractor name">{row.contactName || "—"}</td>
+                      <td data-label="Contractor company name">
+                        <Link className="font-medium underline" href={`/admin/reviews/${row.id}`}>
+                          {row.companyName}
+                        </Link>
+                      </td>
+                      <td data-label="Email">
+                        <span className="block max-w-[16rem] truncate" title={row.email || undefined}>
+                          {row.email || "—"}
+                        </span>
+                      </td>
+                      {canExport ? (
+                        <td data-label="Action" className="sm:text-right">
+                          <Button
+                            size="sm"
+                            className="mr-2"
+                            onClick={() => setSharing(row)}
+                            title={`Create a view-only link to ${row.companyName}'s submitted form`}
+                          >
+                            Share link
+                          </Button>
+                          <Button
+                            size="sm"
+                            disabled={zippingId === row.id}
+                            onClick={() => void exportContractor(row)}
+                            title={`Download ${row.companyName}'s answers and files as a zip`}
+                          >
+                            {zippingId === row.id ? "Preparing…" : "Download zip"}
+                          </Button>
+                        </td>
+                      ) : null}
                     </tr>
                   );
                 })}
@@ -69,28 +143,59 @@ function DashboardView() {
             </table>
           </div>
           {data && submissions.total === 0 ? <p className="text-sm text-muted sm:mt-3">Nothing has been sent in yet.</p> : null}
-          <Pager page={submissions.page} pageCount={submissions.pageCount} total={submissions.total} rangeStart={submissions.rangeStart} rangeEnd={submissions.rangeEnd} onPage={submissions.setPage} />
+          <Pager
+            page={submissions.page}
+            pageCount={submissions.pageCount}
+            total={submissions.total}
+            rangeStart={submissions.rangeStart}
+            rangeEnd={submissions.rangeEnd}
+            onPage={submissions.setPage}
+          />
         </section>
         <section className="min-w-0">
           <h2 className="section-title">Due soon</h2>
           <p className="mb-2 text-xs text-muted">Active contractors who have not sent their form yet.</p>
           <div className="table-wrap">
             <table className="data">
-              <thead><tr><th>Company</th><th>Event</th><th>Progress</th><th>Due</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>Sponsor name</th>
+                  <th>Stand number</th>
+                  <th>Contractor name</th>
+                  <th>Contractor company name</th>
+                  <th>Email</th>
+                </tr>
+              </thead>
               <tbody>
                 {deadlines.rows.map((row) => (
                   <tr key={row.id}>
-                    <td><Link className="font-medium underline" href={`/admin/vendors/${row.vendorId}`}>{row.vendor}</Link></td>
-                    <td data-label="Event">{row.exhibition}</td>
-                    <td data-label="Progress">{row.status === "IN_PROGRESS" ? "Filling in" : "Not started"}</td>
-                    <td data-label="Due">{row.deadline ? formatDate(row.deadline) : "No deadline"}</td>
+                    <td data-label="Sponsor name">{row.sponsorCompanyName || "—"}</td>
+                    <td data-label="Stand number">{row.standNumber || "—"}</td>
+                    <td data-label="Contractor name">{row.contactName || "—"}</td>
+                    <td data-label="Contractor company name">
+                      <Link className="font-medium underline" href={`/admin/vendors/${row.vendorId}`}>
+                        {row.companyName}
+                      </Link>
+                    </td>
+                    <td data-label="Email">
+                      <span className="block max-w-[16rem] truncate" title={row.email || undefined}>
+                        {row.email || "—"}
+                      </span>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
           {data && deadlines.total === 0 ? <p className="text-sm text-muted sm:mt-3">Every active contractor has sent their form.</p> : null}
-          <Pager page={deadlines.page} pageCount={deadlines.pageCount} total={deadlines.total} rangeStart={deadlines.rangeStart} rangeEnd={deadlines.rangeEnd} onPage={deadlines.setPage} />
+          <Pager
+            page={deadlines.page}
+            pageCount={deadlines.pageCount}
+            total={deadlines.total}
+            rangeStart={deadlines.rangeStart}
+            rangeEnd={deadlines.rangeEnd}
+            onPage={deadlines.setPage}
+          />
         </section>
       </div>
     </div>

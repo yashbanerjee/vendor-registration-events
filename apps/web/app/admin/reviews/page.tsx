@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { ApiError, api, download } from "@/lib/api";
 import { Pager, usePagedRows } from "@/components/pager";
-import { Button, ErrorNote, Field, LoadingState, Modal, PageHeader, StatusBadge, inputClass } from "@/components/ui";
+import { Button, ErrorNote, Field, LoadingState, Modal, PageHeader, inputClass } from "@/components/ui";
 import { formatBrandName } from "@/lib/utils";
 import { useCan } from "@/lib/permissions";
 import { ShareLinkDialog } from "@/components/share-link-dialog";
@@ -13,7 +13,7 @@ import { ShareLinkDialog } from "@/components/share-link-dialog";
 type QueueItem = {
   id: string;
   status: string;
-  vendor: { companyName: string };
+  vendor: { companyName: string; contactName: string; email: string };
   exhibition: { name: string };
   form: { name: string };
   stand: { standNumber: string; sponsorCompanyName: string } | null;
@@ -92,23 +92,48 @@ export default function ReviewsPage() {
       {sharing ? <ShareLinkDialog open assignmentId={sharing.id} companyName={sharing.vendor.companyName} onClose={() => setSharing(null)} /> : null}
       <div className="table-wrap">
         <table className="data">
-          <thead><tr><th>Vendor</th><th>Stand</th><th>Event</th><th>Form</th><th>Status</th>{canExport ? <th aria-label="Zip" /> : null}</tr></thead>
+          <thead>
+            <tr>
+              <th>Sponsor name</th>
+              <th>Stand number</th>
+              <th>Contractor name</th>
+              <th>Contractor company name</th>
+              <th>Email</th>
+              {canExport ? <th>Action</th> : null}
+            </tr>
+          </thead>
           <tbody>
             {reviews.rows.map((row) => (
               <tr key={row.id}>
-                <td><Link className="font-medium underline" href={`/admin/reviews/${row.id}`}>{row.vendor.companyName}</Link></td>
-                <td data-label="Stand">
-                  {row.stand?.standNumber
-                    ? `${row.stand.standNumber}${row.stand.sponsorCompanyName ? ` · ${row.stand.sponsorCompanyName}` : ""}`
-                    : "—"}
+                <td data-label="Sponsor name">{row.stand?.sponsorCompanyName || "—"}</td>
+                <td data-label="Stand number">{row.stand?.standNumber || "—"}</td>
+                <td data-label="Contractor name">{row.vendor.contactName || "—"}</td>
+                <td data-label="Contractor company name">
+                  <Link className="font-medium underline" href={`/admin/reviews/${row.id}`}>
+                    {row.vendor.companyName}
+                  </Link>
                 </td>
-                <td data-label="Event">{formatBrandName(row.exhibition.name)}</td>
-                <td data-label="Form">{row.form.name}</td>
-                <td data-label="Status"><StatusBadge status={row.status} /></td>
+                <td data-label="Email">
+                  <span className="block max-w-[16rem] truncate" title={row.vendor.email || undefined}>
+                    {row.vendor.email || "—"}
+                  </span>
+                </td>
                 {canExport ? (
-                  <td data-label="Download" className="sm:text-right">
-                    <Button size="sm" className="mr-2" onClick={() => setSharing(row)} title={`Create a view-only link to ${row.vendor.companyName}'s submitted form`}>Share link</Button>
-                    <Button size="sm" disabled={zippingId === row.id} onClick={() => void exportContractor(row)} title={`Download ${row.vendor.companyName}'s answers and files as a zip`}>
+                  <td data-label="Action" className="sm:text-right">
+                    <Button
+                      size="sm"
+                      className="mr-2"
+                      onClick={() => setSharing(row)}
+                      title={`Create a view-only link to ${row.vendor.companyName}'s submitted form`}
+                    >
+                      Share link
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={zippingId === row.id}
+                      onClick={() => void exportContractor(row)}
+                      title={`Download ${row.vendor.companyName}'s answers and files as a zip`}
+                    >
                       {zippingId === row.id ? "Preparing…" : "Download zip"}
                     </Button>
                   </td>
