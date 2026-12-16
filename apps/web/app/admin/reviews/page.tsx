@@ -154,7 +154,7 @@ export default function ReviewsPage() {
     const byId = new Map<string, QueueItem>();
     for (const row of [...incompleteRows, ...submitted]) byId.set(row.id, row);
     return [...byId.values()].sort(
-      (a, b) => new Date(latestActivityAt(b)).getTime() - new Date(latestActivityAt(a)).getTime(),
+      (a, b) => (latestActivityAt(b)?.getTime() ?? 0) - (latestActivityAt(a)?.getTime() ?? 0),
     );
   }, [statusFilter, queue.data?.data, incomplete.data?.data]);
 
