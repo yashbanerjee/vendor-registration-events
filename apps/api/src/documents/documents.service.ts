@@ -64,8 +64,11 @@ export class DocumentsService {
           include: { formVersion: true, submission: { include: { corrections: { where: { status: "OPEN" }, include: { fields: true } } } } },
         });
         if (!assignment) throw new NotFoundException();
+        // Past deadline (EXPIRED) must still allow uploads — same rule as draft/submit.
+        const openForUpload =
+          assignment.status === "INVITED" || assignment.status === "IN_PROGRESS" || assignment.status === "EXPIRED";
         const editable =
-          assignment.status === "INVITED" || assignment.status === "IN_PROGRESS"
+          openForUpload
             ? true
             : assignment.status === "CORRECTION_REQUESTED" &&
               !!fields.fieldId &&
@@ -84,7 +87,7 @@ export class DocumentsService {
             throw new ConflictException(`${field.label} must be ${megabytes} MB or smaller.`);
           }
           replacesSingleFile = field.type === "file" || field.type === "image" || field.type === "reupload";
-          if (user.vendorId && (assignment.status === "INVITED" || assignment.status === "IN_PROGRESS")) {
+          if (user.vendorId && openForUpload) {
             draftTarget = { fieldType: field.type, formVersionId: assignment.formVersionId };
           }
         }
