@@ -8,7 +8,7 @@ import { env } from "../config/env";
 import { AuditService } from "../audit/audit.service";
 import { OutboxProcessor, OutboxService } from "../jobs/jobs.service";
 import { effectiveSettings, parseStored } from "../platform/org-settings";
-import { TenantService } from "../prisma/prisma.service";
+import { TenantService, type Tx } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
 import { fileMatchesAccept, isPreviewableMime, mimeForFilename, scanBuffer } from "./scan";
 
@@ -262,6 +262,116 @@ export class DocumentsService {
     return { data };
   }
 
+  /** Admin list of 3D / design render uploads (Check Answers–style rows). */
+  async listRenders3d(user: AuthContext) {
+    if (user.vendorId) throw new ForbiddenException("Vendors cannot open the design render list.");
+    return this.tenant.transaction(user.organizationId, async (tx) => {
+      const fieldIds = await this.renderFieldIds(tx, user.organizationId);
+      if (!fieldIds.length) return { data: [], unreadCount: 0 };
+
+      const documents = await tx.document.findMany({
+        where: {
+          organizationId: user.organizationId,
+          deletedAt: null,
+          status: { in: ["AVAILABLE", "REPLACED"] },
+          fieldId: { in: fieldIds },
+          vendor: { archivedAt: null, hidden: false },
+        },
+        include: {
+          vendor: {
+            select: {
+              id: true,
+              companyName: true,
+              contactName: true,
+              email: true,
+              phone: true,
+              standNumber: true,
+              sponsorCompanyName: true,
+            },
+          },
+          assignment: {
+            select: {
+              id: true,
+              status: true,
+              vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
+            },
+          },
+          versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true, mimeType: true, sizeBytes: true, createdAt: true } },
+        },
+        orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
+        take: 500,
+      });
+
+      const reads = documents.length
+        ? await tx.documentRead.findMany({
+            where: {
+              organizationId: user.organizationId,
+              userId: user.id,
+              documentId: { in: documents.map((row) => row.id) },
+            },
+            select: { documentId: true, readAt: true },
+          })
+        : [];
+      const readAt = new Map(reads.map((row) => [row.documentId, row.readAt.getTime()] as const));
+
+      const data = documents.map((row) => {
+        const seen = readAt.get(row.id);
+        const unread = seen === undefined || seen < row.updatedAt.getTime();
+        const standNumber = row.assignment?.vendorStand?.standNumber || row.vendor.standNumber || "";
+        const sponsorCompanyName = row.assignment?.vendorStand?.sponsorCompanyName || row.vendor.sponsorCompanyName || "";
+        return {
+          id: row.id,
+          unread,
+          status: row.assignment?.status || row.status,
+          filename: row.versions[0]?.filename || "design-file",
+          mimeType: row.versions[0]?.mimeType || "",
+          sizeBytes: row.versions[0]?.sizeBytes ?? 0,
+          createdAt: row.createdAt,
+          updatedAt: row.updatedAt,
+          vendor: {
+            id: row.vendor.id,
+            companyName: row.vendor.companyName,
+            contactName: row.vendor.contactName,
+            email: row.vendor.email,
+            phone: row.vendor.phone,
+          },
+          stand: { standNumber, sponsorCompanyName },
+          assignmentId: row.assignmentId,
+        };
+      });
+      return { data, unreadCount: data.filter((row) => row.unread).length };
+    });
+  }
+
+  async renders3dUnreadCount(user: AuthContext) {
+    if (user.vendorId) return { data: { unreadCount: 0 } };
+    const listed = await this.listRenders3d(user);
+    return { data: { unreadCount: listed.unreadCount } };
+  }
+
+  async markDocumentRead(user: AuthContext, id: string) {
+    if (user.vendorId) return { data: { ok: true } };
+    await this.tenant.transaction(user.organizationId, async (tx) => {
+      const document = await tx.document.findFirst({
+        where: { id, organizationId: user.organizationId, deletedAt: null },
+        select: { id: true, updatedAt: true },
+      });
+      if (!document) throw new NotFoundException();
+      const readAt = document.updatedAt.getTime() > Date.now() ? document.updatedAt : new Date();
+      await tx.documentRead.upsert({
+        where: { documentId_userId: { documentId: id, userId: user.id } },
+        create: {
+          organizationId: user.organizationId,
+          documentId: id,
+          userId: user.id,
+          readAt,
+        },
+        update: { readAt },
+      });
+    });
+    return { data: { ok: true } };
+  }
+
   async read(user: AuthContext, id: string, disposition?: string) {
     const document = await this.tenant.transaction(user.organizationId, async (tx) => {
       const found = await tx.document.findFirst({
@@ -275,6 +385,19 @@ export class DocumentsService {
       }
       if (found.status === "QUARANTINED" || found.status === "REJECTED") {
         throw new ConflictException("This file is not available for download.");
+      }
+      if (!user.vendorId) {
+        const readAt = found.updatedAt.getTime() > Date.now() ? found.updatedAt : new Date();
+        await tx.documentRead.upsert({
+          where: { documentId_userId: { documentId: id, userId: user.id } },
+          create: {
+            organizationId: user.organizationId,
+            documentId: id,
+            userId: user.id,
+            readAt,
+          },
+          update: { readAt },
+        });
       }
       await this.audit.record(tx, {
         organizationId: user.organizationId,
@@ -294,6 +417,22 @@ export class DocumentsService {
     const inline = disposition !== "attachment" && isPreviewableMime(safeMime);
     const filename = version.filename.replace(/["\r\n]/g, "");
     return { bytes, mimeType: inline ? safeMime : "application/octet-stream", filename, inline };
+  }
+
+  private async renderFieldIds(tx: Tx, organizationId: string) {
+    const versions = await tx.formVersion.findMany({
+      where: { organizationId },
+      select: { schema: true },
+    });
+    const ids = new Set<string>();
+    for (const version of versions) {
+      const parsed = formSchemaDefinition.safeParse(version.schema);
+      if (!parsed.success) continue;
+      for (const field of parsed.data.fields) {
+        if (field.key === "renders_3d") ids.add(field.id);
+      }
+    }
+    return [...ids];
   }
 
   async presign(user: AuthContext, id: string) {

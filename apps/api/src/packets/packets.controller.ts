@@ -43,6 +43,18 @@ export class PacketsController {
     return this.packets.listReturns(request.user!, formId);
   }
 
+  @Get("pdf-form-returns/unread-count")
+  @RequirePermissions(PERMISSIONS.submissionsReview)
+  returnsUnreadCount(@Req() request: AuthedRequest) {
+    return this.packets.powerOrdersUnreadCount(request.user!);
+  }
+
+  @Post("pdf-returns/:id/read")
+  @RequirePermissions(PERMISSIONS.submissionsReview)
+  markReturnOpened(@Req() request: AuthedRequest, @Param("id") id: string) {
+    return this.packets.markReturnOpened(request.user!, id);
+  }
+
   @Get("my/pdf-forms")
   mine(@Req() request: AuthedRequest) {
     return this.packets.mine(request.user!);

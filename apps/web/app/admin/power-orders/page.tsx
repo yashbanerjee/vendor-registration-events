@@ -1,11 +1,11 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { matchStandFromFilename, normalizeStandKey, powerOrderDownloadFilename } from "@vmp/shared";
 import { api, download } from "@/lib/api";
-import { formatDate } from "@/lib/utils";
+import { formatDate, latestActivityAt, wasUpdatedAfter } from "@/lib/utils";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, FilterBar, LoadingState, PageHeader, StatusBadge, inputClass } from "@/components/ui";
 
@@ -13,10 +13,12 @@ type StandOption = { standNumber: string; sponsorCompanyName: string };
 
 type ReturnRow = {
   id: string;
+  unread?: boolean;
   status: string;
   filename: string;
   uploadedAt: string | null;
   submittedAt: string | null;
+  updatedAt?: string | null;
   vendor: {
     id: string;
     reference: string;
@@ -81,12 +83,14 @@ function resolveStand(row: ReturnRow): StandOption {
 }
 
 export default function PowerOrdersPage() {
+  const client = useQueryClient();
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("");
+  const [opened, setOpened] = useState("");
   const [downloading, setDownloading] = useState("");
   const query = useQuery({
     queryKey: ["pdf-form-returns"],
-    queryFn: () => api<{ data: { forms: FormBlock[] } }>("/pdf-form-returns"),
+    queryFn: () => api<{ data: { forms: FormBlock[]; unreadCount?: number } }>("/pdf-form-returns"),
   });
   const forms = query.data?.data.forms ?? [];
   const powerForms = forms.filter((form) => /power|electrical/i.test(form.name));
@@ -113,8 +117,8 @@ export default function PowerOrdersPage() {
       }
     }
     return list.sort((left, right) => {
-      const leftAt = new Date(left.submittedAt || left.uploadedAt || 0).getTime();
-      const rightAt = new Date(right.submittedAt || right.uploadedAt || 0).getTime();
+      const leftAt = latestActivityAt(left)?.getTime() ?? 0;
+      const rightAt = latestActivityAt(right)?.getTime() ?? 0;
       return rightAt - leftAt;
     });
   }, [activeForms]);
@@ -134,10 +138,20 @@ export default function PowerOrdersPage() {
       .toLowerCase();
     if (q.trim() && !haystack.includes(q.trim().toLowerCase())) return false;
     if (status && row.status !== status) return false;
+    if (opened === "opened" && row.unread) return false;
+    if (opened === "not-opened" && !row.unread) return false;
     return true;
   });
-  const page = usePagedRows(filtered, `${q}|${status}`);
+  const page = usePagedRows(filtered, `${q}|${status}|${opened}`);
   const sentCount = filtered.filter((row) => row.status === "SUBMITTED").length;
+  const notOpenedCount = filtered.filter((row) => row.unread).length;
+
+  async function refreshOpened() {
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ["pdf-form-returns"] }),
+      client.invalidateQueries({ queryKey: ["pdf-form-returns", "unread-count"] }),
+    ]);
+  }
 
   async function downloadPdf(row: PowerOrderRow) {
     if (!row.filename) return;
@@ -150,6 +164,7 @@ export default function PowerOrdersPage() {
         filename: row.filename,
       });
       await download(`/pdf-returns/${row.id}/file?disposition=attachment`, filename);
+      await refreshOpened();
     } finally {
       setDownloading("");
     }
@@ -159,7 +174,11 @@ export default function PowerOrdersPage() {
     <div>
       <PageHeader
         title="Power order PDFs"
-        description="Filled Electrical Power Supply Order PDFs uploaded by contractors. Each row is matched to the stand number in the file name. Download each file from the list."
+        description={
+          notOpenedCount
+            ? `${notOpenedCount} not opened · Filled Electrical Power Supply Order PDFs. Download marks a file opened for you.`
+            : "Filled Electrical Power Supply Order PDFs uploaded by contractors. Each row is matched to the stand number in the file name."
+        }
       />
       <FilterBar>
         <input
@@ -181,9 +200,19 @@ export default function PowerOrdersPage() {
           <option value="REUPLOAD">Please upload again</option>
           <option value="READY">Ready to send</option>
         </select>
+        <select
+          className={`${inputClass} sm:max-w-[180px]`}
+          aria-label="Opened"
+          value={opened}
+          onChange={(event) => setOpened(event.target.value)}
+        >
+          <option value="">All opened states</option>
+          <option value="not-opened">Not opened</option>
+          <option value="opened">Opened</option>
+        </select>
       </FilterBar>
       <p className="mb-3 text-sm text-muted">
-        {sentCount} sent · {filtered.length - sentCount} not sent · {filtered.length} total
+        {sentCount} sent · {notOpenedCount} not opened · {filtered.length} total
       </p>
       <ErrorNote className="mb-3" message={query.isError ? "Could not load uploaded PDFs." : ""} />
       {query.isLoading ? <LoadingState label="Loading uploaded PDFs…" description="Fetching contractor returns." /> : null}
@@ -195,32 +224,48 @@ export default function PowerOrdersPage() {
               <th>Stand</th>
               <th>Sponsor</th>
               <th>Status</th>
-              <th>Created</th>
+              <th>Uploaded</th>
+              <th>Opened</th>
               <th>File</th>
               <th aria-label="Download" />
             </tr>
           </thead>
           <tbody>
             {page.rows.map((row) => (
-              <tr key={row.rowKey}>
+              <tr key={row.rowKey} className={row.unread ? "bg-[var(--badge-info-bg)] font-semibold" : undefined}>
                 <td>
-                  <Link className="font-medium underline" href={`/admin/vendors/${row.vendor.id}`}>
-                    {row.vendor.companyName}
-                  </Link>
-                  <p
-                    className="truncate text-xs font-normal text-muted sm:max-w-xs"
-                    title={`${row.vendor.contactName} · ${row.vendor.email}`}
-                  >
-                    {row.vendor.contactName} · {row.vendor.email}
-                  </p>
+                  <span className="inline-flex items-center gap-2">
+                    {row.unread ? <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-brand" aria-label="Not opened" /> : null}
+                    <span>
+                      <Link className="font-medium underline" href={`/admin/vendors/${row.vendor.id}`}>
+                        {row.vendor.companyName}
+                      </Link>
+                      <p
+                        className="truncate text-xs font-normal text-muted sm:max-w-xs"
+                        title={`${row.vendor.contactName} · ${row.vendor.email}`}
+                      >
+                        {row.vendor.contactName} · {row.vendor.email}
+                      </p>
+                    </span>
+                  </span>
                 </td>
                 <td data-label="Stand">{row.standNumber || "—"}</td>
                 <td data-label="Sponsor">{row.sponsorCompanyName || "—"}</td>
                 <td data-label="Status">
                   <StatusBadge status={row.status} />
                 </td>
-                <td data-label="Created" className="whitespace-nowrap">
-                  {formatDate(row.submittedAt || row.uploadedAt)}
+                <td data-label="Uploaded" className="whitespace-nowrap">
+                  <span className="block">{formatDate(row.uploadedAt || latestActivityAt(row))}</span>
+                  {wasUpdatedAfter(row.uploadedAt || row.submittedAt, row.updatedAt) ? (
+                    <span className="block text-xs font-normal text-muted">Updated</span>
+                  ) : null}
+                </td>
+                <td data-label="Opened">
+                  {row.unread ? (
+                    <span className="text-sm font-semibold text-[var(--badge-warning-fg,inherit)]">Not opened</span>
+                  ) : (
+                    <span className="text-sm text-muted">Opened</span>
+                  )}
                 </td>
                 <td data-label="File">
                   <span className="block max-w-[14rem] truncate text-sm" title={row.filename || undefined}>

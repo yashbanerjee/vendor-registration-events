@@ -257,6 +257,9 @@ export class PacketsService {
       });
       if (!found || !found.storageKey) throw new NotFoundException();
       if (user.vendorId && found.vendorId !== user.vendorId) throw new NotFoundException();
+      if (!user.vendorId) {
+        await this.markPacketReturnRead(tx, user, found.id, found.uploadedAt || found.updatedAt);
+      }
       return found;
     });
     const stand =
@@ -523,65 +526,121 @@ export class PacketsService {
         },
       });
 
+      const returnIds = forms.flatMap((form) => form.returns.map((row) => row.id));
+      const reads = !user.vendorId && returnIds.length
+        ? await tx.packetReturnRead.findMany({
+            where: {
+              organizationId: user.organizationId,
+              userId: user.id,
+              returnId: { in: returnIds },
+            },
+            select: { returnId: true, readAt: true },
+          })
+        : [];
+      const readAt = new Map(reads.map((row) => [row.returnId, row.readAt.getTime()] as const));
+
+      let unreadCount = 0;
+      const mapped = forms.map((form) => {
+        const isPowerOrder = POWER_ORDER_PACKET_NAME.test(form.name);
+        const returns = form.returns
+          .filter((row) => {
+            // Power Orders: show every contractor who uploaded a filled PDF (Send optional).
+            if (!isPowerOrder) return true;
+            return Boolean(row.filename && row.storageKey);
+          })
+          .map((row) => {
+            const rawStands =
+              row.vendor.stands.length > 0
+                ? row.vendor.stands.map((stand) => ({
+                    standNumber: stand.standNumber || "",
+                    sponsorCompanyName: stand.sponsorCompanyName || "",
+                  }))
+                : [
+                    {
+                      standNumber: row.vendor.standNumber || "",
+                      sponsorCompanyName: row.vendor.sponsorCompanyName || "",
+                    },
+                  ];
+            const seen = new Set<string>();
+            const stands = rawStands.filter((stand) => {
+              const key = stand.standNumber.trim().toLowerCase() || stand.sponsorCompanyName.trim().toLowerCase();
+              if (!key || seen.has(key)) return false;
+              seen.add(key);
+              return true;
+            });
+            const activityAt = (row.uploadedAt || row.updatedAt || row.createdAt).getTime();
+            const seenAt = readAt.get(row.id);
+            const unread = Boolean(row.filename) && !user.vendorId && (seenAt === undefined || seenAt < activityAt);
+            if (unread) unreadCount += 1;
+            return {
+              id: row.id,
+              unread,
+              status: viewStatus(row.status, row.uploadedAt, row.requestedAt, Boolean(row.filename)),
+              filename: row.filename || "",
+              uploadedAt: row.uploadedAt,
+              submittedAt: row.submittedAt,
+              updatedAt: row.updatedAt,
+              vendor: {
+                id: row.vendor.id,
+                reference: row.vendor.reference,
+                companyName: row.vendor.companyName,
+                contactName: row.vendor.contactName,
+                email: row.vendor.email,
+                standNumber: stands.map((stand) => stand.standNumber).filter(Boolean).join(", "),
+                sponsorCompanyName: stands.map((stand) => stand.sponsorCompanyName).filter(Boolean).join("; "),
+                stands,
+              },
+            };
+          });
+        return {
+          id: form.id,
+          name: form.name,
+          filename: form.filename,
+          createdAt: form.createdAt,
+          exhibition: form.exhibition,
+          returns,
+        };
+      });
+
       return {
         data: {
-          forms: forms.map((form) => {
-            const isPowerOrder = POWER_ORDER_PACKET_NAME.test(form.name);
-            const returns = form.returns
-              .filter((row) => {
-                // Power Orders: show every contractor who uploaded a filled PDF (Send optional).
-                if (!isPowerOrder) return true;
-                return Boolean(row.filename && row.storageKey);
-              })
-              .map((row) => {
-                const rawStands =
-                  row.vendor.stands.length > 0
-                    ? row.vendor.stands.map((stand) => ({
-                        standNumber: stand.standNumber || "",
-                        sponsorCompanyName: stand.sponsorCompanyName || "",
-                      }))
-                    : [
-                        {
-                          standNumber: row.vendor.standNumber || "",
-                          sponsorCompanyName: row.vendor.sponsorCompanyName || "",
-                        },
-                      ];
-                const seen = new Set<string>();
-                const stands = rawStands.filter((stand) => {
-                  const key = stand.standNumber.trim().toLowerCase() || stand.sponsorCompanyName.trim().toLowerCase();
-                  if (!key || seen.has(key)) return false;
-                  seen.add(key);
-                  return true;
-                });
-                return {
-                  id: row.id,
-                  status: viewStatus(row.status, row.uploadedAt, row.requestedAt, Boolean(row.filename)),
-                  filename: row.filename || "",
-                  uploadedAt: row.uploadedAt,
-                  submittedAt: row.submittedAt,
-                  vendor: {
-                    id: row.vendor.id,
-                    reference: row.vendor.reference,
-                    companyName: row.vendor.companyName,
-                    contactName: row.vendor.contactName,
-                    email: row.vendor.email,
-                    standNumber: stands.map((stand) => stand.standNumber).filter(Boolean).join(", "),
-                    sponsorCompanyName: stands.map((stand) => stand.sponsorCompanyName).filter(Boolean).join("; "),
-                    stands,
-                  },
-                };
-              });
-            return {
-              id: form.id,
-              name: form.name,
-              filename: form.filename,
-              createdAt: form.createdAt,
-              exhibition: form.exhibition,
-              returns,
-            };
-          }),
+          forms: mapped,
+          unreadCount,
         },
       };
+    });
+  }
+
+  async markReturnOpened(user: AuthContext, returnId: string) {
+    if (user.vendorId) return { data: { ok: true } };
+    await this.tenant.transaction(user.organizationId, async (tx) => {
+      const row = await tx.exhibitionFormReturn.findFirst({
+        where: { id: returnId, organizationId: user.organizationId },
+        select: { id: true, uploadedAt: true, updatedAt: true },
+      });
+      if (!row) throw new NotFoundException();
+      await this.markPacketReturnRead(tx, user, row.id, row.uploadedAt || row.updatedAt);
+    });
+    return { data: { ok: true } };
+  }
+
+  async powerOrdersUnreadCount(user: AuthContext) {
+    if (user.vendorId) return { data: { unreadCount: 0 } };
+    const listed = await this.listReturns(user);
+    return { data: { unreadCount: listed.data.unreadCount ?? 0 } };
+  }
+
+  private async markPacketReturnRead(tx: Tx, user: AuthContext, returnId: string, activityAt: Date) {
+    const readAt = activityAt.getTime() > Date.now() ? activityAt : new Date();
+    await tx.packetReturnRead.upsert({
+      where: { returnId_userId: { returnId, userId: user.id } },
+      create: {
+        organizationId: user.organizationId,
+        returnId,
+        userId: user.id,
+        readAt,
+      },
+      update: { readAt },
     });
   }
 

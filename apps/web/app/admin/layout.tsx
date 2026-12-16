@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ClipboardCheck, ClipboardList, Clock3, Download, FilePenLine, Files, History, LayoutDashboard, Lock, Mail, Settings, Store, Table2, Tickets, UsersRound, Workflow, Zap } from "lucide-react";
+import { AlertTriangle, Box, ClipboardCheck, ClipboardList, Clock3, Download, FilePenLine, Files, History, LayoutDashboard, Lock, Mail, Settings, Store, Table2, Tickets, UsersRound, Workflow, Zap } from "lucide-react";
 import { useMemo } from "react";
 import { usePathname } from "next/navigation";
 import { api } from "@/lib/api";
@@ -17,6 +17,7 @@ const BASE_ITEMS: NavItem[] = [
   { href: "/admin/reviews", label: "Check answers", icon: <ClipboardCheck size={16} />, permission: ["submissions.review"] },
   { href: "/admin/not-submitted", label: "Not submitted", icon: <Clock3 size={16} />, permission: ["submissions.review"] },
   { href: "/admin/power-orders", label: "Power orders", icon: <Zap size={16} />, permission: ["submissions.review"] },
+  { href: "/admin/render-design", label: "Render design", icon: <Box size={16} />, permission: ["submissions.review"] },
   { href: "/admin/documents", label: "Files", icon: <Files size={16} />, secondary: true, permission: ["documents.read"] },
   { href: "/admin/submissions", label: "All answers", icon: <ClipboardList size={16} />, secondary: true, permission: ["submissions.read"] },
   { href: "/admin/contractor-data", label: "Contractor data", icon: <Table2 size={16} />, secondary: true, permission: ["submissions.read"] },
@@ -38,6 +39,7 @@ const ROUTE_ACCESS: { prefix: string; permission: string[] }[] = [
   { prefix: "/admin/reviews", permission: ["submissions.review", "submissions.read"] },
   { prefix: "/admin/not-submitted", permission: ["submissions.review", "submissions.read"] },
   { prefix: "/admin/power-orders", permission: ["submissions.review", "submissions.read"] },
+  { prefix: "/admin/render-design", permission: ["submissions.review", "submissions.read"] },
   { prefix: "/admin/documents", permission: ["documents.read"] },
   { prefix: "/admin/submissions", permission: ["submissions.read"] },
   { prefix: "/admin/contractor-data", permission: ["submissions.read"] },
@@ -78,14 +80,27 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     enabled: canReview,
     refetchInterval: 60_000,
   });
+  const renderUnread = useQuery({
+    queryKey: ["renders-3d", "unread-count"],
+    queryFn: () => api<{ data: { unreadCount: number } }>("/documents/renders-3d/unread-count"),
+    enabled: canReview,
+    refetchInterval: 60_000,
+  });
+  const powerUnread = useQuery({
+    queryKey: ["pdf-form-returns", "unread-count"],
+    queryFn: () => api<{ data: { unreadCount: number } }>("/pdf-form-returns/unread-count"),
+    enabled: canReview,
+    refetchInterval: 60_000,
+  });
   const items = useMemo(
     () =>
-      BASE_ITEMS.map((item) =>
-        item.href === "/admin/reviews"
-          ? { ...item, badge: unread.data?.data.unreadCount ?? 0 }
-          : item,
-      ),
-    [unread.data?.data.unreadCount],
+      BASE_ITEMS.map((item) => {
+        if (item.href === "/admin/reviews") return { ...item, badge: unread.data?.data.unreadCount ?? 0 };
+        if (item.href === "/admin/render-design") return { ...item, badge: renderUnread.data?.data.unreadCount ?? 0 };
+        if (item.href === "/admin/power-orders") return { ...item, badge: powerUnread.data?.data.unreadCount ?? 0 };
+        return item;
+      }),
+    [unread.data?.data.unreadCount, renderUnread.data?.data.unreadCount, powerUnread.data?.data.unreadCount],
   );
 
   return (

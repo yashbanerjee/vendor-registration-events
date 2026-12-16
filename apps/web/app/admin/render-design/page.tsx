@@ -1,0 +1,158 @@
+"use client";
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
+import { useState } from "react";
+import { ApiError, api, download } from "@/lib/api";
+import { formatDate, latestActivityAt, wasUpdatedAfter } from "@/lib/utils";
+import { Pager, usePagedRows } from "@/components/pager";
+import { FileLink } from "@/components/file-preview";
+import { Button, ErrorNote, LoadingState, PageHeader, StatusBadge } from "@/components/ui";
+
+type RenderRow = {
+  id: string;
+  unread?: boolean;
+  status: string;
+  filename: string;
+  createdAt: string;
+  updatedAt: string;
+  assignmentId: string | null;
+  vendor: { id: string; companyName: string; contactName: string; email: string; phone: string };
+  stand: { standNumber: string; sponsorCompanyName: string };
+};
+
+export default function RenderDesignPage() {
+  const client = useQueryClient();
+  const [downloading, setDownloading] = useState("");
+  const [error, setError] = useState("");
+  const query = useQuery({
+    queryKey: ["renders-3d"],
+    queryFn: () => api<{ data: RenderRow[]; unreadCount?: number }>("/documents/renders-3d"),
+  });
+  const rows = usePagedRows(query.data?.data ?? []);
+  const unreadCount = query.data?.unreadCount ?? query.data?.data.filter((row) => row.unread).length ?? 0;
+
+  async function refreshUnread() {
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ["renders-3d"] }),
+      client.invalidateQueries({ queryKey: ["renders-3d", "unread-count"] }),
+    ]);
+  }
+
+  async function markOpened(documentId: string) {
+    try {
+      await api(`/documents/${documentId}/read`, { method: "POST" });
+      await refreshUnread();
+    } catch {
+      // Viewing still works even if the read receipt fails.
+    }
+  }
+
+  async function downloadFile(row: RenderRow) {
+    setError("");
+    setDownloading(row.id);
+    try {
+      await download(`/documents/${row.id}/content?disposition=attachment`, row.filename || "design-file");
+      await refreshUnread();
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : "Could not download this design file.");
+    } finally {
+      setDownloading("");
+    }
+  }
+
+  return (
+    <div>
+      <PageHeader
+        title="Render design"
+        description={
+          unreadCount
+            ? `${unreadCount} unread · 3D / design files uploaded by contractors. Open or download to mark checked for you.`
+            : "3D / design files uploaded by contractors. View or download each file."
+        }
+      />
+      <ErrorNote className="mb-3" message={error || (query.isError ? "Could not load design renders." : "")} />
+      {query.isLoading ? <LoadingState label="Loading design files…" description="Fetching 3D render uploads." /> : null}
+      <div className="table-wrap">
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Sponsor name</th>
+              <th>Stand number</th>
+              <th>Contractor company name</th>
+              <th>Contractor name</th>
+              <th>Email</th>
+              <th>Mobile number</th>
+              <th>Status</th>
+              <th>Created</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.rows.map((row) => (
+              <tr key={row.id} className={row.unread ? "bg-[var(--badge-info-bg)] font-semibold" : undefined}>
+                <td data-label="Sponsor name">
+                  <span className="inline-flex items-center gap-2">
+                    {row.unread ? <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-brand" aria-label="Unread" /> : null}
+                    {row.stand.sponsorCompanyName || "—"}
+                  </span>
+                </td>
+                <td data-label="Stand number">{row.stand.standNumber || "—"}</td>
+                <td data-label="Contractor company name">
+                  {row.assignmentId ? (
+                    <Link className="font-medium underline" href={`/admin/reviews/${row.assignmentId}`}>
+                      {row.vendor.companyName}
+                    </Link>
+                  ) : (
+                    <Link className="font-medium underline" href={`/admin/vendors/${row.vendor.id}`}>
+                      {row.vendor.companyName}
+                    </Link>
+                  )}
+                </td>
+                <td data-label="Contractor name">{row.vendor.contactName || "—"}</td>
+                <td data-label="Email">
+                  <span className="block max-w-[16rem] truncate" title={row.vendor.email || undefined}>
+                    {row.vendor.email || "—"}
+                  </span>
+                </td>
+                <td data-label="Mobile number">
+                  <span className="block max-w-[12rem] truncate" title={row.vendor.phone || undefined}>
+                    {row.vendor.phone || "—"}
+                  </span>
+                </td>
+                <td data-label="Status">
+                  <StatusBadge status={row.status} />
+                </td>
+                <td data-label="Created" className="whitespace-nowrap">
+                  <span className="block">{formatDate(latestActivityAt(row))}</span>
+                  {wasUpdatedAfter(row.createdAt, row.updatedAt) ? (
+                    <span className="block text-xs font-normal text-muted">Updated</span>
+                  ) : null}
+                </td>
+                <td data-label="Action" className="sm:text-right">
+                  <span className="mr-3 inline-block align-middle">
+                    <FileLink documentId={row.id} filename="View" onOpen={() => void markOpened(row.id)} />
+                  </span>
+                  <Button size="sm" disabled={downloading === row.id} onClick={() => void downloadFile(row)}>
+                    {downloading === row.id ? "Preparing…" : "Download"}
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <Pager
+        page={rows.page}
+        pageCount={rows.pageCount}
+        total={rows.total}
+        rangeStart={rows.rangeStart}
+        rangeEnd={rows.rangeEnd}
+        onPage={rows.setPage}
+      />
+      {!query.isLoading && rows.total === 0 ? (
+        <p className="text-sm text-muted sm:mt-3">No 3D / design render files have been uploaded yet.</p>
+      ) : null}
+    </div>
+  );
+}

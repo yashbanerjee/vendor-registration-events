@@ -75,3 +75,32 @@ export function formatDate(value?: string | Date | null) {
   if (hours === 0) hours = 12;
   return `${day}/${month}/${year} ${hours}.${minutes} ${period}`;
 }
+
+function toTime(value?: string | Date | null) {
+  if (!value) return 0;
+  const date = typeof value === "string" ? new Date(value) : value;
+  const time = date.getTime();
+  return Number.isNaN(time) ? 0 : time;
+}
+
+/** Prefer the latest of updated / submitted / uploaded / created for list columns. */
+export function latestActivityAt(row: {
+  updatedAt?: string | Date | null;
+  submittedAt?: string | Date | null;
+  uploadedAt?: string | Date | null;
+  createdAt?: string | Date | null;
+}) {
+  const times = [row.updatedAt, row.submittedAt, row.uploadedAt, row.createdAt]
+    .map((value) => toTime(value))
+    .filter((time) => time > 0);
+  if (!times.length) return null;
+  return new Date(Math.max(...times));
+}
+
+/** True when updatedAt is meaningfully after the first submit/create time. */
+export function wasUpdatedAfter(base?: string | Date | null, updated?: string | Date | null) {
+  const baseTime = toTime(base);
+  const updatedTime = toTime(updated);
+  if (!baseTime || !updatedTime) return false;
+  return updatedTime > baseTime + 2000;
+}

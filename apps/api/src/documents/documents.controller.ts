@@ -25,6 +25,18 @@ export class DocumentsController {
     return this.documents.list(user, query);
   }
 
+  @Get("renders-3d")
+  @RequirePermissions(PERMISSIONS.submissionsReview)
+  listRenders3d(@Req() request: AuthedRequest) {
+    return this.documents.listRenders3d(request.user!);
+  }
+
+  @Get("renders-3d/unread-count")
+  @RequirePermissions(PERMISSIONS.submissionsReview)
+  renders3dUnreadCount(@Req() request: AuthedRequest) {
+    return this.documents.renders3dUnreadCount(request.user!);
+  }
+
   @Post()
   @UseInterceptors(FileInterceptor("file", { storage: memoryStorage(), limits: { fileSize: 1_073_741_824 } }))
   upload(@Req() request: AuthedRequest, @UploadedFile() file: { buffer: Buffer; originalname: string; mimetype: string; size: number }, @Body() body: unknown) {
@@ -42,6 +54,12 @@ export class DocumentsController {
       throw new ForbiddenException("You do not have permission for this action.");
     }
     return this.documents.archiveTree(user, vendorId);
+  }
+
+  @Post(":id/read")
+  @RequirePermissions(PERMISSIONS.submissionsReview)
+  markRead(@Req() request: AuthedRequest, @Param("id") id: string) {
+    return this.documents.markDocumentRead(request.user!, id);
   }
 
   @Get(":id/content/:filename")

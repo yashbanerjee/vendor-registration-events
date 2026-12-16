@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ErrorNote, LoadingState, Modal } from "./ui";
 
-export function FileLink({ documentId, filename }: { documentId: string; filename: string }) {
+export function FileLink({ documentId, filename, onOpen }: { documentId: string; filename: string; onOpen?: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -13,6 +13,7 @@ export function FileLink({ documentId, filename }: { documentId: string; filenam
         title={filename}
         onClick={(event) => {
           event.stopPropagation();
+          onOpen?.();
           setOpen(true);
         }}
       >

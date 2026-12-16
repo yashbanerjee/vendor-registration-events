@@ -7,7 +7,7 @@ import { contractorZipDownloadFilename } from "@vmp/shared";
 import { ApiError, api, download } from "@/lib/api";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, LoadingState, Modal, PageHeader, StatusBadge, inputClass } from "@/components/ui";
-import { formatBrandName, formatDate } from "@/lib/utils";
+import { formatBrandName, formatDate, latestActivityAt, wasUpdatedAfter } from "@/lib/utils";
 import { useCan } from "@/lib/permissions";
 import { ShareLinkDialog } from "@/components/share-link-dialog";
 
@@ -151,7 +151,10 @@ export default function ReviewsPage() {
                   <StatusBadge status={row.status} />
                 </td>
                 <td data-label="Created" className="whitespace-nowrap">
-                  {formatDate(row.submittedAt || row.updatedAt || row.createdAt)}
+                  <span className="block">{formatDate(latestActivityAt(row))}</span>
+                  {wasUpdatedAfter(row.submittedAt || row.createdAt, row.updatedAt) ? (
+                    <span className="block text-xs font-normal text-muted">Updated</span>
+                  ) : null}
                 </td>
                 {canExport ? (
                   <td data-label="Action" className="sm:text-right">

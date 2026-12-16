@@ -148,6 +148,8 @@ model Organization {
   correctionAttachments CorrectionAttachment[]
   vendorStands          VendorStand[]
   assignmentReads       AssignmentRead[]
+  documentReads         DocumentRead[]
+  packetReturnReads     PacketReturnRead[]
 
   @@map("organizations")
 }
@@ -206,7 +208,9 @@ model User {
   mfa           MfaSecret?
   mfaChallenges MfaChallenge[]
   notifications Notification[]
-  assignmentReads AssignmentRead[]
+  assignmentReads   AssignmentRead[]
+  documentReads     DocumentRead[]
+  packetReturnReads PacketReturnRead[]
 
   @@unique([organizationId, id])
   @@unique([email])
@@ -429,11 +433,32 @@ model ExhibitionFormReturn {
   form         ExhibitionForm       @relation(fields: [organizationId, exhibitionFormId], references: [organizationId, id], onDelete: Cascade)
   vendor       Vendor               @relation(fields: [organizationId, vendorId], references: [organizationId, id], onDelete: Cascade)
   files        ExhibitionFormFile[]
+  reads        PacketReturnRead[]
 
   @@unique([organizationId, id])
   @@unique([exhibitionFormId, vendorId])
   @@index([organizationId, vendorId])
   @@map("exhibition_form_returns")
+}
+
+/// Per-admin opened state for a power-order / PDF return (not opened until that user downloads or marks it).
+model PacketReturnRead {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  returnId       String   @map("return_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  readAt         DateTime @map("read_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization        @relation(fields: [organizationId], references: [id])
+  formReturn   ExhibitionFormReturn @relation(fields: [organizationId, returnId], references: [organizationId, id], onDelete: Cascade)
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([returnId, userId])
+  @@index([organizationId, userId])
+  @@index([userId, readAt])
+  @@map("packet_return_reads")
 }
 
 model ExhibitionFormFile {
@@ -805,11 +830,32 @@ model Document {
   exhibition   Exhibition?       @relation(fields: [exhibitionId], references: [id])
   assignment   FormAssignment?   @relation(fields: [assignmentId], references: [id])
   versions     DocumentVersion[]
+  reads        DocumentRead[]
 
   @@unique([organizationId, id])
   @@index([organizationId, vendorId, createdAt])
   @@index([organizationId, status])
   @@map("documents")
+}
+
+/// Per-admin read state for a design / 3D render file (unread until that user opens it).
+model DocumentRead {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  documentId     String   @map("document_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  readAt         DateTime @map("read_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  document     Document     @relation(fields: [organizationId, documentId], references: [organizationId, id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, userId])
+  @@index([organizationId, userId])
+  @@index([userId, readAt])
+  @@map("document_reads")
 }
 
 model DocumentVersion {
