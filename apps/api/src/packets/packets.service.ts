@@ -404,36 +404,15 @@ export class PacketsService {
         },
       });
 
-      // Power-order packets: only show contractors who uploaded a PDF and have an APPROVED stand form.
-      const powerFormIds = forms.filter((form) => POWER_ORDER_PACKET_NAME.test(form.name)).map((form) => form.id);
-      const approvedVendorIdsByExhibition = new Map<string, Set<string>>();
-      if (powerFormIds.length) {
-        const exhibitionIds = [...new Set(forms.filter((form) => powerFormIds.includes(form.id)).map((form) => form.exhibition.id))];
-        const approved = await tx.formAssignment.findMany({
-          where: {
-            organizationId: user.organizationId,
-            exhibitionId: { in: exhibitionIds },
-            status: "APPROVED",
-          },
-          select: { exhibitionId: true, vendorId: true },
-        });
-        for (const row of approved) {
-          const set = approvedVendorIdsByExhibition.get(row.exhibitionId) ?? new Set<string>();
-          set.add(row.vendorId);
-          approvedVendorIdsByExhibition.set(row.exhibitionId, set);
-        }
-      }
-
       return {
         data: {
           forms: forms.map((form) => {
             const isPowerOrder = POWER_ORDER_PACKET_NAME.test(form.name);
-            const approvedVendors = approvedVendorIdsByExhibition.get(form.exhibition.id) ?? new Set<string>();
             const returns = form.returns
               .filter((row) => {
+                // Power Orders: show every contractor who uploaded a filled PDF (Send optional).
                 if (!isPowerOrder) return true;
-                const uploaded = Boolean(row.filename && row.storageKey);
-                return uploaded && approvedVendors.has(row.vendor.id);
+                return Boolean(row.filename && row.storageKey);
               })
               .map((row) => ({
                 id: row.id,
