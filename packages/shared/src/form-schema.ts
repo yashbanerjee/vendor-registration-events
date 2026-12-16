@@ -290,6 +290,23 @@ function stable(value: unknown): unknown {
   return value ?? null;
 }
 
+
+/** Drop answers whose field ids are no longer in this form version (schema updates leave stale keys on old revisions). */
+export function stripUnknownAnswers(fields: FormField[], values: Record<string, unknown>): Record<string, unknown> {
+  const known = new Set<string>();
+  const collect = (list: FormField[]) => {
+    for (const field of list) {
+      known.add(field.id);
+      if (field.children) collect(field.children);
+    }
+  };
+  collect(fields);
+  const next: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(values)) {
+    if (known.has(key)) next[key] = value;
+  }
+  return next;
+}
 export function valuesEqual(left: unknown, right: unknown): boolean {
   return JSON.stringify(stable(left ?? null)) === JSON.stringify(stable(right ?? null));
 }
@@ -329,9 +346,12 @@ export function assertLockedFieldsUnchanged(input: {
   };
   collect(input.fields);
   for (const key of Object.keys(input.next)) {
-    if (!known.has(key)) {
-      throw new LockedFieldError(key);
+    if (known.has(key)) continue;
+    // Leftover answers from a removed/renamed field on an older revision — ignore when unchanged.
+    if (Object.prototype.hasOwnProperty.call(input.previous, key) && valuesEqual(input.previous[key], input.next[key])) {
+      continue;
     }
+    throw new LockedFieldError(key);
   }
 }
 

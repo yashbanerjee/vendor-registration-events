@@ -3,6 +3,7 @@ import { Algorithm, hash as argonHash } from "@node-rs/argon2";
 import { createHash, randomInt, randomUUID } from "node:crypto";
 import {
   assertLockedFieldsUnchanged,
+  stripUnknownAnswers,
   assertTransition,
   collectDocumentIds,
   exportableFields,
@@ -760,11 +761,14 @@ export class WorkflowService {
       if (assignment.status === "INVITED") assertTransition(assignment.status, "IN_PROGRESS");
       const submission = await this.ensureSubmission(tx, assignment.organizationId, assignment.id);
       const draftSchema = formSchemaDefinition.parse(assignment.formVersion.schema);
-      const draftValues = mergeProvidedDetails(
-        draftSchema,
-        { stands: this.assignmentStands(assignment) },
-        this.currentValues(assignment),
-        input.values,
+      const draftValues = stripUnknownAnswers(
+        draftSchema.fields,
+        mergeProvidedDetails(
+          draftSchema,
+          { stands: this.assignmentStands(assignment) },
+          this.currentValues(assignment),
+          input.values,
+        ),
       );
       await this.appendRevision(tx, assignment, submission.id, draftValues, user.id);
       const updated = await tx.formAssignment.updateMany({
@@ -798,7 +802,7 @@ export class WorkflowService {
       const previous = this.currentValues(assignment);
       // Only this stand's number / sponsor are filled in — each booth has its own form copy.
       const vendorDetails = { stands: this.assignmentStands(assignment) };
-      const values = mergeProvidedDetails(schema, vendorDetails, previous, input.values);
+      const values = stripUnknownAnswers(schema.fields, mergeProvidedDetails(schema, vendorDetails, previous, input.values));
       let storedValues = values;
       if (correcting) {
         const open = assignment.submission?.corrections[0];

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assertTransition, WorkflowError } from "./workflow";
-import { assertLockedFieldsUnchanged, collectDocumentIds, fieldAnswers, formSchemaDefinition, LockedFieldError, validateSubmission } from "./form-schema";
+import { assertLockedFieldsUnchanged, collectDocumentIds, fieldAnswers, formSchemaDefinition, LockedFieldError, stripUnknownAnswers, validateSubmission } from "./form-schema";
 import { escapeSpreadsheetCell, toCsv } from "./csv";
 
 const sectionId = "11111111-1111-4111-8111-111111111111";
@@ -176,3 +176,30 @@ test("spreadsheet cells neutralize formula injection", () => {
   const csv = toCsv([{ name: "@SUM(A1)" }], ["name"]);
   assert.match(csv, /'@SUM/);
 });
+
+test("stale keys from a removed field are ignored when unchanged", () => {
+  const editable = new Set([boothId]);
+  assert.doesNotThrow(() =>
+    assertLockedFieldsUnchanged({
+      fields: schema.fields,
+      previous: { [companyId]: "Harbor", [boothId]: "A1", removed_power_qty: "2" },
+      next: { [companyId]: "Harbor", [boothId]: "B2", removed_power_qty: "2" },
+      editableFieldIds: editable,
+    }),
+  );
+  assert.throws(
+    () =>
+      assertLockedFieldsUnchanged({
+        fields: schema.fields,
+        previous: { [companyId]: "Harbor", [boothId]: "A1" },
+        next: { [companyId]: "Harbor", [boothId]: "B2", injected: true },
+        editableFieldIds: editable,
+      }),
+    LockedFieldError,
+  );
+  assert.deepEqual(
+    stripUnknownAnswers(schema.fields, { [companyId]: "Harbor", removed_power_qty: "2" }),
+    { [companyId]: "Harbor" },
+  );
+});
+
