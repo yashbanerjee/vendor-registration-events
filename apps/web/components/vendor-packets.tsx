@@ -89,7 +89,12 @@ export function PacketCard({ form, onChange }: { form: Packet; onChange: () => P
           <span className="min-w-0 truncate">Filled copy: <RemoteFileLink path={`/pdf-returns/${form.returnId}/file`} filename={form.filledName} /></span>
         </p>
       ) : null}
-      {form.adminNote ? <p className="mb-3 rounded-md bg-[var(--badge-warning-bg)] px-3 py-2 text-sm">Replace this form. {form.adminNote}</p> : null}
+      {form.adminNote ? (
+        <p className="mb-3 whitespace-pre-wrap rounded-md bg-[var(--badge-warning-bg)] px-3 py-2 text-sm">
+          Replace this form.{"\n"}
+          {form.adminNote}
+        </p>
+      ) : null}
       <ErrorNote message={error} />
       {!locked ? (
         <div className="mt-4 grid gap-4">

@@ -54,6 +54,22 @@ function standOptionsFor(row: ReturnRow): StandOption[] {
     (stand) => stand.standNumber.trim() || stand.sponsorCompanyName.trim(),
   );
   if (stands.length) return stands;
+
+  const standParts = (row.vendor.standNumber || "")
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const sponsorParts = (row.vendor.sponsorCompanyName || "")
+    .split(";")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (standParts.length > 1) {
+    return standParts.map((standNumber, index) => ({
+      standNumber,
+      sponsorCompanyName: sponsorParts[index] || sponsorParts[0] || "",
+    }));
+  }
+
   return [
     {
       standNumber: row.vendor.standNumber || "",
