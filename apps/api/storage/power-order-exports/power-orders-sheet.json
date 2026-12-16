@@ -1,0 +1,153 @@
+{
+  "headers": [
+    "Contractor name",
+    "Email",
+    "Company name",
+    "Sponsor name",
+    "Stand number",
+    "32A Single Phase",
+    "63A Single Phase",
+    "32A 380V 3-Phase",
+    "63A 380V 3-Phase",
+    "100A 380V 3-Phase",
+    "200A 380V 3-Phase",
+    "PDF link"
+  ],
+  "rows": [
+    {
+      "contractorName": "Sheryl",
+      "email": "sheryl.g@messe.ae",
+      "companyName": "MES AE Exhibition Fixtures LLC",
+      "sponsorName": "Siemens Energy",
+      "standNumber": "H3-P02",
+      "fields": {
+        "32A Single Phase": "",
+        "63A Single Phase": "",
+        "32A 380V 3-Phase": "",
+        "63A 380V 3-Phase": "",
+        "100A 380V 3-Phase": "",
+        "200A 380V 3-Phase": ""
+      },
+      "pdfFilename": "Electrical Order Form.pdf",
+      "pdfLocalPath": "D:\\Projects\\vendor-registration-events\\apps\\api\\storage\\power-order-exports\\MES AE Exhibition Fixtures LLC_824ade07.pdf",
+      "returnId": "824ade07-30d0-4927-9434-8144db2882fc",
+      "status": "AWAITING",
+      "rawFields": [],
+      "extractError": ""
+    },
+    {
+      "contractorName": "Mohammed Alseflan",
+      "email": "m.alseflan@advision-sa.com",
+      "companyName": "AdVision",
+      "sponsorName": "SeAH Gulf Special Steel Industries (SGSI)",
+      "standNumber": "TE-S02",
+      "fields": {
+        "32A Single Phase": "",
+        "63A Single Phase": "",
+        "32A 380V 3-Phase": "",
+        "63A 380V 3-Phase": "",
+        "100A 380V 3-Phase": "",
+        "200A 380V 3-Phase": ""
+      },
+      "pdfFilename": "SeAH Power Order.pdf",
+      "pdfLocalPath": "D:\\Projects\\vendor-registration-events\\apps\\api\\storage\\power-order-exports\\AdVision_8d4ea0df.pdf",
+      "returnId": "8d4ea0df-8cea-41b7-9687-8f2c1b7e7a80",
+      "status": "SUBMITTED",
+      "rawFields": [
+        {
+          "name": "Company telephone",
+          "value": ""
+        },
+        {
+          "name": "Work email",
+          "value": "m.alseflan@advision-sa.com"
+        }
+      ],
+      "extractError": ""
+    },
+    {
+      "contractorName": "Abbas said",
+      "email": "abbas@spectrum-uae.com",
+      "companyName": "Spectrum Exhibition",
+      "sponsorName": "Samsung E&A",
+      "standNumber": "TE-D01",
+      "fields": {
+        "32A Single Phase": "",
+        "63A Single Phase": "",
+        "32A 380V 3-Phase": "",
+        "63A 380V 3-Phase": "",
+        "100A 380V 3-Phase": "",
+        "200A 380V 3-Phase": ""
+      },
+      "pdfFilename": "Electrical_Power_Supply_Order_Form.pdf",
+      "pdfLocalPath": "D:\\Projects\\vendor-registration-events\\apps\\api\\storage\\power-order-exports\\Spectrum Exhibition_c0dd3cf8.pdf",
+      "returnId": "c0dd3cf8-ca03-4937-bb29-53640aa52c51",
+      "status": "SUBMITTED",
+      "rawFields": [],
+      "extractError": ""
+    },
+    {
+      "contractorName": "MICHAEL YEMA MERCADO",
+      "email": "info@nebras7events.com",
+      "companyName": "NEBRAS SEVEN FOR TRADING COMPANY",
+      "sponsorName": "NESMA AND PARTNERS",
+      "standNumber": "TE-D02",
+      "fields": {
+        "32A Single Phase": "",
+        "63A Single Phase": "",
+        "32A 380V 3-Phase": "",
+        "63A 380V 3-Phase": "",
+        "100A 380V 3-Phase": "",
+        "200A 380V 3-Phase": ""
+      },
+      "pdfFilename": "Electrical_Power_Order_Form.pdf",
+      "pdfLocalPath": "D:\\Projects\\vendor-registration-events\\apps\\api\\storage\\power-order-exports\\NEBRAS SEVEN FOR TRADING COMPANY_409b4e65.pdf",
+      "returnId": "409b4e65-9b21-4c75-9966-3153c31b674a",
+      "status": "SUBMITTED",
+      "rawFields": [],
+      "extractError": ""
+    },
+    {
+      "contractorName": "Karim Ezzat",
+      "email": "karim.ezzat@pico.com",
+      "companyName": "Pico International LLC (FZ Branch)",
+      "sponsorName": "Weatherford",
+      "standNumber": "H1-S04",
+      "fields": {
+        "32A Single Phase": "",
+        "63A Single Phase": "",
+        "32A 380V 3-Phase": "",
+        "63A 380V 3-Phase": "",
+        "100A 380V 3-Phase": "",
+        "200A 380V 3-Phase": ""
+      },
+      "pdfFilename": "H1S04_Weatherford IKTVA 2027_Electrical order.pdf",
+      "pdfLocalPath": "D:\\Projects\\vendor-registration-events\\apps\\api\\storage\\power-order-exports\\Pico International LLC _FZ Branch__e74aa18b.pdf",
+      "returnId": "e74aa18b-0ebb-4327-afb4-a6396ef44ef5",
+      "status": "SUBMITTED",
+      "rawFields": [],
+      "extractError": ""
+    },
+    {
+      "contractorName": "Bushra Al Belowi",
+      "email": "bushra.b@yellowhouse.com.sa",
+      "companyName": "YELLOW HOUSE",
+      "sponsorName": "Schlumberger",
+      "standNumber": "H3-D03",
+      "fields": {
+        "32A Single Phase": "",
+        "63A Single Phase": "",
+        "32A 380V 3-Phase": "",
+        "63A 380V 3-Phase": "",
+        "100A 380V 3-Phase": "",
+        "200A 380V 3-Phase": ""
+      },
+      "pdfFilename": "SLB_H3-D03_Electrical_Power_Supply_Order_Form_Signed.pdf",
+      "pdfLocalPath": "D:\\Projects\\vendor-registration-events\\apps\\api\\storage\\power-order-exports\\YELLOW HOUSE_a7e4021c.pdf",
+      "returnId": "a7e4021c-0adc-403f-9f99-5c48eff55b32",
+      "status": "SUBMITTED",
+      "rawFields": [],
+      "extractError": ""
+    }
+  ]
+}

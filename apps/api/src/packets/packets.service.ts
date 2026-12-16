@@ -1,5 +1,5 @@
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
-import { formSchemaDefinition } from "@vmp/shared";
+import { formSchemaDefinition, powerOrderDownloadFilename } from "@vmp/shared";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { AuthContext } from "../common/auth";
@@ -231,12 +231,47 @@ export class PacketsService {
 
   async downloadReturn(user: AuthContext, returnId: string) {
     const row = await this.tenant.transaction(user.organizationId, async (tx) => {
-      const found = await tx.exhibitionFormReturn.findFirst({ where: { id: returnId, organizationId: user.organizationId } });
+      const found = await tx.exhibitionFormReturn.findFirst({
+        where: { id: returnId, organizationId: user.organizationId },
+        include: {
+          vendor: {
+            select: {
+              contactName: true,
+              companyName: true,
+              standNumber: true,
+              sponsorCompanyName: true,
+              stands: {
+                orderBy: { sortOrder: "asc" },
+                select: { standNumber: true, sponsorCompanyName: true },
+              },
+            },
+          },
+          form: { select: { name: true } },
+        },
+      });
       if (!found || !found.storageKey) throw new NotFoundException();
       if (user.vendorId && found.vendorId !== user.vendorId) throw new NotFoundException();
       return found;
     });
-    return this.readStored(user.organizationId, row.storageKey, row.filename, row.mimeType);
+    const stand =
+      row.vendor.stands.map((stand) => stand.standNumber).filter(Boolean).join(", ") ||
+      row.vendor.standNumber ||
+      "";
+    const sponsor =
+      row.vendor.stands.map((stand) => stand.sponsorCompanyName).filter(Boolean).join("; ") ||
+      row.vendor.sponsorCompanyName ||
+      "";
+    const contractor = row.vendor.contactName || row.vendor.companyName || "";
+    // Power-requirement downloads: sponsor_stand_contractor_original.pdf
+    const filename = POWER_ORDER_PACKET_NAME.test(row.form.name)
+      ? powerOrderDownloadFilename({
+          sponsor,
+          stand,
+          contractor,
+          filename: row.filename,
+        })
+      : row.filename;
+    return this.readStored(user.organizationId, row.storageKey, filename, row.mimeType);
   }
 
   async downloadFile(user: AuthContext, fileId: string) {

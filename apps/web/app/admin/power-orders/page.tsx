@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { powerOrderDownloadFilename } from "@vmp/shared";
 import { api, download } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
 import { Pager, usePagedRows } from "@/components/pager";
@@ -81,7 +82,13 @@ export default function PowerOrdersPage() {
     if (!row.filename) return;
     setDownloading(row.id);
     try {
-      await download(`/pdf-returns/${row.id}/file?disposition=attachment`, row.filename || "filled.pdf");
+      const filename = powerOrderDownloadFilename({
+        sponsor: row.vendor.sponsorCompanyName,
+        stand: row.vendor.standNumber,
+        contractor: row.vendor.contactName || row.vendor.companyName,
+        filename: row.filename,
+      });
+      await download(`/pdf-returns/${row.id}/file?disposition=attachment`, filename);
     } finally {
       setDownloading("");
     }
