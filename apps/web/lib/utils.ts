@@ -11,6 +11,7 @@ const LABELS: Record<string, string> = {
   SUBMITTED_PENDING_REVIEW: "Waiting for review",
   RESUBMITTED_PENDING_REVIEW: "Waiting for review",
   CORRECTION_REQUESTED: "Needs changes",
+  EXPIRED: "Deadline passed",
   APPROVED: "Approved",
   REJECTED: "Rejected",
   REUPLOAD: "Please upload again",

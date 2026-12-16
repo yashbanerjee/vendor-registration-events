@@ -22,7 +22,8 @@ const TRANSITIONS: Record<AssignmentStatus, AssignmentStatus[]> = {
   APPROVED: [],
   REJECTED: [],
   WITHDRAWN: [],
-  EXPIRED: [],
+  // Deadline expiry must never lock contractors out — they can reopen and still submit.
+  EXPIRED: ["IN_PROGRESS", "SUBMITTED_PENDING_REVIEW", "REVOKED"],
   REVOKED: [],
 };
 
@@ -40,7 +41,7 @@ export function assertTransition(from: AssignmentStatus, to: AssignmentStatus): 
 }
 
 export function canVendorEdit(status: AssignmentStatus): boolean {
-  return status === "INVITED" || status === "IN_PROGRESS" || status === "CORRECTION_REQUESTED";
+  return status === "INVITED" || status === "IN_PROGRESS" || status === "CORRECTION_REQUESTED" || status === "EXPIRED";
 }
 
 export function isReviewable(status: AssignmentStatus): boolean {

@@ -52,7 +52,12 @@ export function DeadlineCountdown({ deadline, className }: { deadline: string; c
         <p className="text-sm font-semibold text-[var(--heading)]">{formatted}</p>
       </div>
       {passed ? (
-        <p className="mt-3 text-sm font-semibold text-[var(--badge-danger-fg,#ef4444)]">The deadline has passed. Please contact the organizer.</p>
+        <div className="mt-3 space-y-1">
+          <p className="text-sm font-semibold text-[var(--badge-danger-fg,#ef4444)]">
+            Deadline expired — please submit your form as soon as possible.
+          </p>
+          <p className="text-sm text-muted">You can still submit after the deadline. Complete and send your form now.</p>
+        </div>
       ) : left ? (
         <div className="mt-3 grid grid-cols-4 gap-2 text-center" role="timer" aria-label="Time left to submit">
           {[

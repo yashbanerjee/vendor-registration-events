@@ -52,6 +52,11 @@ test("workflow allows the correction cycle", () => {
   assert.doesNotThrow(() => assertTransition("RESUBMITTED_PENDING_REVIEW", "APPROVED"));
 });
 
+test("expired deadline still allows reopen and submit", () => {
+  assert.doesNotThrow(() => assertTransition("EXPIRED", "IN_PROGRESS"));
+  assert.doesNotThrow(() => assertTransition("EXPIRED", "SUBMITTED_PENDING_REVIEW"));
+});
+
 test("locked fields reject tampered values and unknown keys", () => {
   const editable = new Set([boothId]);
   assert.throws(

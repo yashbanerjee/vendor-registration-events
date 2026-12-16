@@ -28,6 +28,9 @@ export function ImportantNotice() {
         <p className="mt-2">
           All contractors and exhibitors are required to ensure that their submissions are completed and uploaded through the portal by the specified deadline.
         </p>
+        <p className="mt-2">
+          If the deadline has already passed, you can still submit — please complete and send your form as soon as possible.
+        </p>
       </section>
 
       <section>

@@ -104,9 +104,13 @@ export function VendorAssignmentForm({
   const statusRef = useRef(assignment.status);
   const restoredRef = useRef(false);
 
-  const editable = assignment.status === "INVITED" || assignment.status === "IN_PROGRESS" || assignment.status === "CORRECTION_REQUESTED";
+  const editable =
+    assignment.status === "INVITED" ||
+    assignment.status === "IN_PROGRESS" ||
+    assignment.status === "CORRECTION_REQUESTED" ||
+    assignment.status === "EXPIRED";
   // A form sent back for correction is not saved as a draft: the vendor fixes the marked fields and sends again.
-  const canDraft = assignment.status === "INVITED" || assignment.status === "IN_PROGRESS";
+  const canDraft = assignment.status === "INVITED" || assignment.status === "IN_PROGRESS" || assignment.status === "EXPIRED";
 
   useEffect(() => {
     const server = assignment.values ?? {};

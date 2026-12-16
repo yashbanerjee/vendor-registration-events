@@ -755,10 +755,13 @@ export class WorkflowService {
       const assignment = await this.load(tx, user, id);
       await this.adoptLatestPublished(tx, assignment);
       this.assertVendorActor(user, assignment.vendorId);
-      if (assignment.status !== "INVITED" && assignment.status !== "IN_PROGRESS") {
+      // Past deadline must not block editing — contractors can still complete the form.
+      if (assignment.status !== "INVITED" && assignment.status !== "IN_PROGRESS" && assignment.status !== "EXPIRED") {
         throw new ConflictException("This form is not open for editing.");
       }
-      if (assignment.status === "INVITED") assertTransition(assignment.status, "IN_PROGRESS");
+      if (assignment.status === "INVITED" || assignment.status === "EXPIRED") {
+        assertTransition(assignment.status, "IN_PROGRESS");
+      }
       const submission = await this.ensureSubmission(tx, assignment.organizationId, assignment.id);
       const draftSchema = formSchemaDefinition.parse(assignment.formVersion.schema);
       const draftValues = stripUnknownAnswers(
@@ -821,7 +824,8 @@ export class WorkflowService {
           data: { status: "RESOLVED", resolvedAt: new Date() },
         });
       } else {
-        if (assignment.status !== "IN_PROGRESS" && assignment.status !== "INVITED") {
+        // Deadline is informational only — INVITED / IN_PROGRESS / EXPIRED can all still submit.
+        if (assignment.status !== "IN_PROGRESS" && assignment.status !== "INVITED" && assignment.status !== "EXPIRED") {
           throw new ConflictException("This form cannot be submitted from its current state.");
         }
         validateSubmission({ schema, values });
@@ -1704,7 +1708,7 @@ export class WorkflowService {
     vendorStandId?: string | null;
     formVersion: { id: string; templateId: string };
   }) {
-    if (assignment.status !== "INVITED" && assignment.status !== "IN_PROGRESS") return;
+    if (assignment.status !== "INVITED" && assignment.status !== "IN_PROGRESS" && assignment.status !== "EXPIRED") return;
     const latest = await tx.formVersion.findFirst({
       where: { organizationId: assignment.organizationId, templateId: assignment.formVersion.templateId },
       orderBy: { versionNumber: "desc" },
@@ -1782,7 +1786,7 @@ export class WorkflowService {
     const editableFieldIds =
       assignment.status === "CORRECTION_REQUESTED"
         ? (open?.fields.map((field) => field.fieldId) ?? [])
-        : assignment.status === "INVITED" || assignment.status === "IN_PROGRESS"
+        : assignment.status === "INVITED" || assignment.status === "IN_PROGRESS" || assignment.status === "EXPIRED"
           ? schema.fields.filter((field) => field.type !== "heading" && field.type !== "info").map((field) => field.id)
           : [];
     const stand = standDetails.stands[0] ?? null;

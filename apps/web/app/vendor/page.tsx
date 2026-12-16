@@ -85,7 +85,7 @@ function Detail({ label, value, wide }: { label: string; value: string; wide?: b
   );
 }
 
-const OPEN_STATUSES = new Set(["INVITED", "IN_PROGRESS", "CORRECTION_REQUESTED"]);
+const OPEN_STATUSES = new Set(["INVITED", "IN_PROGRESS", "CORRECTION_REQUESTED", "EXPIRED"]);
 
 function FormCard({ assignment }: { assignment: VendorAssignment }) {
   const answers = fieldAnswers(assignment.form.schema, assignment.values ?? {});
@@ -114,7 +114,7 @@ function FormCard({ assignment }: { assignment: VendorAssignment }) {
             {formatBrandName(assignment.exhibition.name)}
             {assignment.stand?.sponsorCompanyName ? ` · ${assignment.stand.sponsorCompanyName}` : ""}
             {assignment.deadline ? ` · Due ${formatDate(assignment.deadline)}` : ""}
-            {overdue ? " · Overdue" : ""}
+            {overdue ? " · Deadline expired" : ""}
           </p>
         </div>
         <StatusBadge status={assignment.status} />
