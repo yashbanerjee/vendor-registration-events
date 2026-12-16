@@ -5,7 +5,7 @@ import { Check } from "lucide-react";
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, download } from "@/lib/api";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, FilterBar, LoadingState, Modal, ModalActions, Notice, PageHeader, Spinner, StatusBadge, inputClass } from "@/components/ui";
@@ -26,6 +26,8 @@ type Assignment = {
   status: string;
   exhibitionId: string;
   invitationSentAt: string | null;
+  vendorStandId?: string | null;
+  vendorStand?: { standNumber: string; sponsorCompanyName: string } | null;
   formVersion: { id: string; versionNumber: number; template: { name: string } };
 };
 
@@ -42,6 +44,13 @@ type Vendor = {
   source: "MANUAL" | "SELF_REGISTERED";
   createdAt: string;
   assignments: Assignment[];
+};
+
+/** One list/Excel-style row per stand (multi-stand contractors appear multiple times). */
+type VendorStandRow = Vendor & {
+  rowKey: string;
+  standNumber: string;
+  sponsorCompanyName: string;
 };
 
 function standLines(vendor: {
@@ -73,6 +82,47 @@ function standLines(vendor: {
   }));
 }
 
+function assignmentForStand(vendor: Vendor, standNumber: string, standIndex: number): Assignment | undefined {
+  const byStand = vendor.assignments.find(
+    (assignment) =>
+      assignment.vendorStand?.standNumber === standNumber ||
+      (standNumber && assignment.vendorStand?.standNumber?.trim() === standNumber),
+  );
+  if (byStand) return byStand;
+  // Prefer stand-scoped assignments in order; fall back to the first open assignment.
+  const standScoped = vendor.assignments.filter((assignment) => assignment.vendorStandId);
+  if (standScoped[standIndex]) return standScoped[standIndex];
+  return vendor.assignments[0];
+}
+
+function expandVendorsByStand(vendors: Vendor[]): VendorStandRow[] {
+  return vendors.flatMap((vendor) => {
+    const lines = standLines(vendor);
+    if (!lines.length) {
+      return [
+        {
+          ...vendor,
+          rowKey: vendor.id,
+          standNumber: "",
+          sponsorCompanyName: "",
+          assignments: vendor.assignments.slice(0, 1),
+        },
+      ];
+    }
+    return lines.map((line, index) => {
+      const assignment = assignmentForStand(vendor, line.standNumber, index);
+      return {
+        ...vendor,
+        rowKey: `${vendor.id}:${index}:${line.standNumber}`,
+        standNumber: line.standNumber,
+        sponsorCompanyName: line.sponsorCompanyName,
+        stands: undefined,
+        assignments: assignment ? [assignment] : [],
+      };
+    });
+  });
+}
+
 type FormOption = { id: string; name: string; status: string; versions?: { id: string; versionNumber: number }[] };
 type ExhibitionOption = { id: string; name: string };
 type RegistrationLink = {
@@ -84,7 +134,7 @@ type RegistrationLink = {
 };
 type ImportResult = { id: string; filename: string; createdCount: number; skippedCount: number; errorCount: number; createdVendorIds: string[]; rows?: { rowNumber: number; status: string; messages: string[] }[] };
 const emptyVendor = { companyName: "", contactName: "", email: "", phone: "", exhibitionId: "", formVersionId: "" };
-const helper = createColumnHelper<Vendor>();
+const helper = createColumnHelper<VendorStandRow>();
 
 const CLOSED_ASSIGNMENT = new Set(["APPROVED", "REVOKED", "REJECTED"]);
 /** Must match API INVITE_RESEND_COOLDOWN_MS — no Send again within 30 minutes of the last send. */
@@ -494,13 +544,22 @@ export default function VendorsPage() {
     },
     onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not assign the form."),
   });
-  const vendors = usePagedRows(query.data?.data ?? [], q);
+  const standRows = useMemo(() => expandVendorsByStand(query.data?.data ?? []), [query.data?.data]);
+  const vendors = usePagedRows(standRows, `${q}|${sourceFilter}`);
   const allVendors = query.data?.data ?? [];
   const mailableOnPage = vendors.rows.filter((vendor) => canMail(vendor.assignments[0]));
-  const selectedMailable = allVendors.filter((vendor) => selectedIds.has(vendor.id) && canMail(vendor.assignments[0]));
-  const selectedUnsent = selectedMailable.filter((vendor) => !vendor.assignments[0]?.invitationSentAt);
-  const selectedSent = selectedMailable.filter((vendor) => Boolean(vendor.assignments[0]?.invitationSentAt));
-  const selectedResendable = selectedSent.filter((vendor) => canSendInviteAgain(vendor.assignments[0]));
+  const selectedMailable = allVendors.filter(
+    (vendor) => selectedIds.has(vendor.id) && vendor.assignments.some((assignment) => canMail(assignment)),
+  );
+  const selectedUnsent = selectedMailable.filter((vendor) =>
+    vendor.assignments.some((assignment) => canMail(assignment) && !assignment.invitationSentAt),
+  );
+  const selectedSent = selectedMailable.filter((vendor) =>
+    vendor.assignments.some((assignment) => canMail(assignment) && Boolean(assignment.invitationSentAt)),
+  );
+  const selectedResendable = selectedMailable.filter((vendor) =>
+    vendor.assignments.some((assignment) => canSendInviteAgain(assignment)),
+  );
   const pageSelectedMailable = mailableOnPage.filter((vendor) => selectedIds.has(vendor.id));
   const allMailableSelected = mailableOnPage.length > 0 && pageSelectedMailable.length === mailableOnPage.length;
 
@@ -524,18 +583,25 @@ export default function VendorsPage() {
     });
   }
 
-  function mailAssignmentIds(vendorList: Vendor[]) {
-    return vendorList
-      .map((vendor) => vendor.assignments[0])
-      .filter((assignment): assignment is Assignment => canMail(assignment))
-      .map((assignment) => assignment.id);
+  function mailAssignmentIds(vendorList: Vendor[], mode: "unsent" | "resend" = "unsent") {
+    const ids = new Set<string>();
+    for (const vendor of vendorList) {
+      for (const assignment of vendor.assignments) {
+        if (mode === "unsent" && canMail(assignment) && !assignment.invitationSentAt) ids.add(assignment.id);
+        if (mode === "resend" && canSendInviteAgain(assignment)) ids.add(assignment.id);
+      }
+    }
+    return [...ids];
   }
 
   function reminderAssignmentIds(vendorList: Vendor[]) {
-    return vendorList
-      .map((vendor) => vendor.assignments[0])
-      .filter((assignment): assignment is Assignment => canRemind(assignment))
-      .map((assignment) => assignment.id);
+    const ids = new Set<string>();
+    for (const vendor of vendorList) {
+      for (const assignment of vendor.assignments) {
+        if (canRemind(assignment)) ids.add(assignment.id);
+      }
+    }
+    return [...ids];
   }
 
   const allColumns = [
@@ -580,37 +646,23 @@ export default function VendorsPage() {
       },
     }),
     helper.accessor("email", { header: "Email", cell: (info) => <span className="block truncate sm:max-w-[220px]" title={info.getValue()}>{info.getValue()}</span> }),
-    helper.display({
-      id: "stand",
+    helper.accessor("standNumber", {
       header: "Stand",
       cell: (info) => {
-        const lines = standLines(info.row.original);
-        if (!lines.length) return <span className="text-xs text-muted">—</span>;
-        return (
-          <ol className="m-0 list-decimal space-y-0.5 pl-4 text-sm">
-            {lines.map((line, index) => (
-              <li key={`${line.standNumber}-${index}`} className="whitespace-nowrap">
-                {line.standNumber || "—"}
-              </li>
-            ))}
-          </ol>
-        );
+        const value = info.getValue();
+        return value ? <span className="whitespace-nowrap">{value}</span> : <span className="text-xs text-muted">—</span>;
       },
     }),
-    helper.display({
-      id: "sponsor",
+    helper.accessor("sponsorCompanyName", {
       header: "Sponsor / Exhibitor",
       cell: (info) => {
-        const lines = standLines(info.row.original);
-        if (!lines.length) return <span className="text-xs text-muted">—</span>;
-        return (
-          <ol className="m-0 list-decimal space-y-0.5 pl-4 text-sm">
-            {lines.map((line, index) => (
-              <li key={`${line.sponsorCompanyName}-${index}`} className="truncate sm:max-w-[200px]" title={line.sponsorCompanyName || undefined}>
-                {line.sponsorCompanyName || "—"}
-              </li>
-            ))}
-          </ol>
+        const value = info.getValue();
+        return value ? (
+          <span className="block truncate sm:max-w-[200px]" title={value}>
+            {value}
+          </span>
+        ) : (
+          <span className="text-xs text-muted">—</span>
         );
       },
     }),
@@ -683,7 +735,13 @@ export default function VendorsPage() {
   ];
   // People who can only view never see the tick boxes or the action buttons.
   const columns = canManageRows ? allColumns : allColumns.filter((column) => column.id !== "select" && column.id !== "actions");
-  const table = useReactTable({ data: vendors.rows, columns, getCoreRowModel: getCoreRowModel(), autoResetPageIndex: false });
+  const table = useReactTable({
+    data: vendors.rows,
+    columns,
+    getCoreRowModel: getCoreRowModel(),
+    getRowId: (row) => row.rowKey,
+    autoResetPageIndex: false,
+  });
   const selectedCount = selectedMailable.length;
   const selectedRemindCount = selectedMailable.filter((vendor) => canRemind(vendor.assignments[0])).length;
   return (
@@ -908,7 +966,7 @@ export default function VendorsPage() {
           onSubmit={(event) => {
             event.preventDefault();
             const vendorList = bulkMailForce ? selectedResendable : selectedUnsent;
-            const assignmentIds = mailAssignmentIds(vendorList);
+            const assignmentIds = mailAssignmentIds(vendorList, bulkMailForce ? "resend" : "unsent");
             if (!assignmentIds.length) {
               setError(bulkMailForce
                 ? "Select vendors that can be emailed again (wait 30 minutes after the last send)."

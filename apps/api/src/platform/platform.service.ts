@@ -348,21 +348,36 @@ export class PlatformService {
           where: { organizationId: user.organizationId, archivedAt: null, hidden: false },
           orderBy: { companyName: "asc" },
           take: 10_000,
-          select: { contactName: true, companyName: true, email: true, phone: true, standNumber: true, sponsorCompanyName: true },
+          select: {
+            contactName: true,
+            companyName: true,
+            email: true,
+            phone: true,
+            standNumber: true,
+            sponsorCompanyName: true,
+            stands: {
+              orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+              select: { standNumber: true, sponsorCompanyName: true },
+            },
+          },
         });
         const columns = ["Name", "Company name", "Email", "Mobile", "Stand number", "Sponsor / Exhibitor company name"];
-        return rowsToXlsx(
-          rows.map((row) => ({
+        // One Excel row per stand so multi-stand contractors appear as separate rows.
+        const standRows = rows.flatMap((row) => {
+          const stands =
+            row.stands.length > 0
+              ? row.stands
+              : [{ standNumber: row.standNumber, sponsorCompanyName: row.sponsorCompanyName }];
+          return stands.map((stand) => ({
             Name: row.contactName,
             "Company name": row.companyName,
             Email: row.email,
             Mobile: row.phone,
-            "Stand number": row.standNumber,
-            "Sponsor / Exhibitor company name": row.sponsorCompanyName,
-          })),
-          columns,
-          "Contractors",
-        );
+            "Stand number": stand.standNumber || "",
+            "Sponsor / Exhibitor company name": stand.sponsorCompanyName || "",
+          }));
+        });
+        return rowsToXlsx(standRows, columns, "Contractors");
       }
       if (kind === "vendors") {
         const rows = await tx.vendor.findMany({ where: { organizationId: user.organizationId, hidden: false }, orderBy: { companyName: "asc" }, take: 5000 });

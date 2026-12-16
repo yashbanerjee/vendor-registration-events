@@ -214,13 +214,14 @@ export class CatalogService {
           },
           assignments: {
             where: { status: { not: "REVOKED" } },
-            orderBy: { createdAt: "desc" },
-            take: 1,
+            orderBy: [{ vendorStand: { sortOrder: "asc" } }, { createdAt: "desc" }],
             select: {
               id: true,
               status: true,
               exhibitionId: true,
               invitationSentAt: true,
+              vendorStandId: true,
+              vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
               formVersion: { select: { id: true, versionNumber: true, template: { select: { name: true } } } },
             },
           },
