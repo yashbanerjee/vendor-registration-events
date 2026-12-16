@@ -223,7 +223,7 @@ export class WorkflowService {
     const row = await this.tenant.transaction(user.organizationId, async (tx) => {
       const assignment = await this.load(tx, user, id);
       await this.adoptLatestPublished(tx, assignment);
-      // Admins opening a submission marks it read for that user only (Gmail-style).
+      // Per-admin receipt only — never clears unread for other admins.
       if (!user.vendorId) {
         await this.markAssignmentRead(tx, user, assignment.id, assignment.updatedAt);
       }
@@ -1964,6 +1964,7 @@ export class WorkflowService {
     };
   }
 
+  /** Upserts a read receipt for this admin only (unique on assignmentId + userId). */
   private async markAssignmentRead(
     tx: Tx,
     user: AuthContext,
@@ -1983,7 +1984,7 @@ export class WorkflowService {
     });
   }
 
-  /** Map of assignmentId → unread for this admin. Missing receipts count as unread. */
+  /** Unread for this admin only — other admins' receipts are ignored. */
   private async unreadMap(
     tx: Tx,
     organizationId: string,

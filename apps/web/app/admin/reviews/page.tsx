@@ -9,6 +9,7 @@ import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, LoadingState, Modal, PageHeader, StatusBadge, inputClass } from "@/components/ui";
 import { formatBrandName, formatDate, latestActivityAt, wasUpdatedAfter } from "@/lib/utils";
 import { useCan } from "@/lib/permissions";
+import { useSession } from "@/components/providers";
 import { ShareLinkDialog } from "@/components/share-link-dialog";
 
 type QueueItem = {
@@ -27,6 +28,8 @@ type Option = { id: string; name?: string; companyName?: string; code?: string; 
 
 export default function ReviewsPage() {
   const client = useQueryClient();
+  const { session } = useSession();
+  const userId = session?.id;
   const can = useCan();
   const canSend = can("assignments.write");
   const canExport = can("reports.export");
@@ -67,8 +70,9 @@ export default function ReviewsPage() {
   }
   const [form, setForm] = useState({ vendorId: "", exhibitionId: "", formVersionId: "", deadline: "" });
   const queue = useQuery({
-    queryKey: ["reviews"],
+    queryKey: ["reviews", userId],
     queryFn: () => api<{ data: QueueItem[]; unreadCount?: number }>("/reviews"),
+    enabled: Boolean(userId),
   });
   const reviews = usePagedRows(queue.data?.data ?? []);
   const unreadCount = queue.data?.unreadCount ?? queue.data?.data.filter((row) => row.unread).length ?? 0;
@@ -86,8 +90,8 @@ export default function ReviewsPage() {
         title="Check answers"
         description={
           unreadCount
-            ? `${unreadCount} unread · Open a submission to mark it checked for you.`
-            : "Open a vendor to accept their form, or ask them to fix something."
+            ? `${unreadCount} unread for you · Opening a submission marks it checked only for your account — other admins still see it unread.`
+            : "Open a vendor to accept their form, or ask them to fix something. Viewing is private to each admin."
         }
         actions={canSend || canExport ? (
           <div className="flex flex-wrap items-center gap-2">

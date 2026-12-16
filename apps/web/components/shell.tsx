@@ -46,8 +46,10 @@ function SignOutButton({ labelled, onBeforeOpen }: { labelled?: boolean; onBefor
     } catch {
       // The server session may already be gone. Still leave this browser.
     }
-    await client.cancelQueries({ queryKey: ["me"] });
-    client.setQueryData(["me"], null);
+    // Drop every cached list (unread / opened state is per admin) so the next
+    // sign-in never inherits another user's view receipts.
+    await client.cancelQueries();
+    client.clear();
     router.replace("/login");
   }
 

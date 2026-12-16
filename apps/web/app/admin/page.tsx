@@ -6,6 +6,7 @@ import { useState } from "react";
 import { contractorZipDownloadFilename } from "@vmp/shared";
 import { ApiError, api, download } from "@/lib/api";
 import { useCan } from "@/lib/permissions";
+import { useSession } from "@/components/providers";
 import { Pager, usePagedRows } from "@/components/pager";
 import { ShareLinkDialog } from "@/components/share-link-dialog";
 import { formatDate } from "@/lib/utils";
@@ -52,8 +53,14 @@ export default function DashboardPage() {
 
 function DashboardView() {
   const can = useCan();
+  const { session } = useSession();
+  const userId = session?.id;
   const canExport = can("reports.export");
-  const query = useQuery({ queryKey: ["dashboard"], queryFn: () => api<Dashboard>("/dashboard") });
+  const query = useQuery({
+    queryKey: ["dashboard", userId],
+    queryFn: () => api<Dashboard>("/dashboard"),
+    enabled: Boolean(userId),
+  });
   const data = query.data?.data;
   const submissions = usePagedRows(data?.recentSubmissions ?? []);
   const deadlines = usePagedRows(data?.deadlines ?? []);

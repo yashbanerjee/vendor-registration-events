@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import { matchStandFromFilename, normalizeStandKey, powerOrderDownloadFilename } from "@vmp/shared";
 import { api, download } from "@/lib/api";
 import { formatDate, latestActivityAt, wasUpdatedAfter } from "@/lib/utils";
+import { useSession } from "@/components/providers";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, FilterBar, LoadingState, PageHeader, StatusBadge, inputClass } from "@/components/ui";
 
@@ -84,13 +85,16 @@ function resolveStand(row: ReturnRow): StandOption {
 
 export default function PowerOrdersPage() {
   const client = useQueryClient();
+  const { session } = useSession();
+  const userId = session?.id;
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("");
   const [opened, setOpened] = useState("");
   const [downloading, setDownloading] = useState("");
   const query = useQuery({
-    queryKey: ["pdf-form-returns"],
+    queryKey: ["pdf-form-returns", userId],
     queryFn: () => api<{ data: { forms: FormBlock[]; unreadCount?: number } }>("/pdf-form-returns"),
+    enabled: Boolean(userId),
   });
   const forms = query.data?.data.forms ?? [];
   const powerForms = forms.filter((form) => /power|electrical/i.test(form.name));
@@ -176,8 +180,8 @@ export default function PowerOrdersPage() {
         title="Power order PDFs"
         description={
           notOpenedCount
-            ? `${notOpenedCount} not opened · Filled Electrical Power Supply Order PDFs. Download marks a file opened for you.`
-            : "Filled Electrical Power Supply Order PDFs uploaded by contractors. Each row is matched to the stand number in the file name."
+            ? `${notOpenedCount} not opened for you · Download marks opened only for your account — other admins still see Not opened.`
+            : "Filled Electrical Power Supply Order PDFs. Opened / Not opened is tracked separately for each admin."
         }
       />
       <FilterBar>

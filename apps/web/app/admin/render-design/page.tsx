@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { ApiError, api, download } from "@/lib/api";
 import { formatDate, latestActivityAt, wasUpdatedAfter } from "@/lib/utils";
+import { useSession } from "@/components/providers";
 import { Pager, usePagedRows } from "@/components/pager";
 import { FileLink } from "@/components/file-preview";
 import { Button, ErrorNote, LoadingState, PageHeader, StatusBadge } from "@/components/ui";
@@ -23,11 +24,14 @@ type RenderRow = {
 
 export default function RenderDesignPage() {
   const client = useQueryClient();
+  const { session } = useSession();
+  const userId = session?.id;
   const [downloading, setDownloading] = useState("");
   const [error, setError] = useState("");
   const query = useQuery({
-    queryKey: ["renders-3d"],
+    queryKey: ["renders-3d", userId],
     queryFn: () => api<{ data: RenderRow[]; unreadCount?: number }>("/documents/renders-3d"),
+    enabled: Boolean(userId),
   });
   const rows = usePagedRows(query.data?.data ?? []);
   const unreadCount = query.data?.unreadCount ?? query.data?.data.filter((row) => row.unread).length ?? 0;
@@ -67,8 +71,8 @@ export default function RenderDesignPage() {
         title="Render design"
         description={
           unreadCount
-            ? `${unreadCount} unread · 3D / design files uploaded by contractors. Open or download to mark checked for you.`
-            : "3D / design files uploaded by contractors. View or download each file."
+            ? `${unreadCount} unread for you · Open or download marks checked only for your account — other admins are unchanged.`
+            : "3D / design files uploaded by contractors. Viewing is private to each admin."
         }
       />
       <ErrorNote className="mb-3" message={error || (query.isError ? "Could not load design renders." : "")} />

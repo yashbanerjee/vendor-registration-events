@@ -5,6 +5,7 @@ import { AlertTriangle, Box, ClipboardCheck, ClipboardList, Clock3, Download, Fi
 import { useMemo } from "react";
 import { usePathname } from "next/navigation";
 import { api } from "@/lib/api";
+import { useSession } from "@/components/providers";
 import { ShellFrame, type NavItem } from "@/components/shell";
 import { PageHeader } from "@/components/ui";
 import { useCan, useIsAdmin } from "@/lib/permissions";
@@ -73,23 +74,26 @@ function AccessGate({ children }: { children: React.ReactNode }) {
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const can = useCan();
+  const { session } = useSession();
+  const userId = session?.id;
   const canReview = can("submissions.review");
+  // Unread badges are keyed by user so Admin A's views never leak into Admin B's cache.
   const unread = useQuery({
-    queryKey: ["reviews", "unread-count"],
+    queryKey: ["reviews", "unread-count", userId],
     queryFn: () => api<{ data: { unreadCount: number } }>("/reviews/unread-count"),
-    enabled: canReview,
+    enabled: canReview && Boolean(userId),
     refetchInterval: 60_000,
   });
   const renderUnread = useQuery({
-    queryKey: ["renders-3d", "unread-count"],
+    queryKey: ["renders-3d", "unread-count", userId],
     queryFn: () => api<{ data: { unreadCount: number } }>("/documents/renders-3d/unread-count"),
-    enabled: canReview,
+    enabled: canReview && Boolean(userId),
     refetchInterval: 60_000,
   });
   const powerUnread = useQuery({
-    queryKey: ["pdf-form-returns", "unread-count"],
+    queryKey: ["pdf-form-returns", "unread-count", userId],
     queryFn: () => api<{ data: { unreadCount: number } }>("/pdf-form-returns/unread-count"),
-    enabled: canReview,
+    enabled: canReview && Boolean(userId),
     refetchInterval: 60_000,
   });
   const items = useMemo(
