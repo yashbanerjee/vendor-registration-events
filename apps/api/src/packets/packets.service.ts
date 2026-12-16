@@ -449,28 +449,37 @@ export class PacketsService {
                 if (!isPowerOrder) return true;
                 return Boolean(row.filename && row.storageKey);
               })
-              .map((row) => ({
-                id: row.id,
-                status: viewStatus(row.status, row.uploadedAt, row.requestedAt, Boolean(row.filename)),
-                filename: row.filename || "",
-                uploadedAt: row.uploadedAt,
-                submittedAt: row.submittedAt,
-                vendor: {
-                  id: row.vendor.id,
-                  reference: row.vendor.reference,
-                  companyName: row.vendor.companyName,
-                  contactName: row.vendor.contactName,
-                  email: row.vendor.email,
-                  standNumber:
-                    row.vendor.stands.map((stand) => stand.standNumber).filter(Boolean).join(", ") ||
-                    row.vendor.standNumber ||
-                    "",
-                  sponsorCompanyName:
-                    row.vendor.stands.map((stand) => stand.sponsorCompanyName).filter(Boolean).join("; ") ||
-                    row.vendor.sponsorCompanyName ||
-                    "",
-                },
-              }));
+              .map((row) => {
+                const stands =
+                  row.vendor.stands.length > 0
+                    ? row.vendor.stands.map((stand) => ({
+                        standNumber: stand.standNumber || "",
+                        sponsorCompanyName: stand.sponsorCompanyName || "",
+                      }))
+                    : [
+                        {
+                          standNumber: row.vendor.standNumber || "",
+                          sponsorCompanyName: row.vendor.sponsorCompanyName || "",
+                        },
+                      ];
+                return {
+                  id: row.id,
+                  status: viewStatus(row.status, row.uploadedAt, row.requestedAt, Boolean(row.filename)),
+                  filename: row.filename || "",
+                  uploadedAt: row.uploadedAt,
+                  submittedAt: row.submittedAt,
+                  vendor: {
+                    id: row.vendor.id,
+                    reference: row.vendor.reference,
+                    companyName: row.vendor.companyName,
+                    contactName: row.vendor.contactName,
+                    email: row.vendor.email,
+                    standNumber: stands.map((stand) => stand.standNumber).filter(Boolean).join(", "),
+                    sponsorCompanyName: stands.map((stand) => stand.sponsorCompanyName).filter(Boolean).join("; "),
+                    stands,
+                  },
+                };
+              });
             return {
               id: form.id,
               name: form.name,

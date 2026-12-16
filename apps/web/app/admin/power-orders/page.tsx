@@ -9,6 +9,11 @@ import { formatDate } from "@/lib/utils";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, FilterBar, LoadingState, PageHeader, StatusBadge, inputClass } from "@/components/ui";
 
+type StandOption = {
+  standNumber: string;
+  sponsorCompanyName: string;
+};
+
 type ReturnRow = {
   id: string;
   status: string;
@@ -23,6 +28,7 @@ type ReturnRow = {
     email: string;
     standNumber: string;
     sponsorCompanyName: string;
+    stands?: StandOption[];
   };
 };
 
@@ -33,6 +39,28 @@ type FormBlock = {
   exhibition: { id: string; name: string };
   returns: ReturnRow[];
 };
+
+type PowerOrderRow = ReturnRow & {
+  formId: string;
+  formName: string;
+  exhibitionName: string;
+  standNumber: string;
+  sponsorCompanyName: string;
+  rowKey: string;
+};
+
+function standOptionsFor(row: ReturnRow): StandOption[] {
+  const stands = (row.vendor.stands ?? []).filter(
+    (stand) => stand.standNumber.trim() || stand.sponsorCompanyName.trim(),
+  );
+  if (stands.length) return stands;
+  return [
+    {
+      standNumber: row.vendor.standNumber || "",
+      sponsorCompanyName: row.vendor.sponsorCompanyName || "",
+    },
+  ];
+}
 
 export default function PowerOrdersPage() {
   const [q, setQ] = useState("");
@@ -48,12 +76,18 @@ export default function PowerOrdersPage() {
   const rows = useMemo(
     () =>
       activeForms.flatMap((form) =>
-        form.returns.map((row) => ({
-          ...row,
-          formId: form.id,
-          formName: form.name,
-          exhibitionName: form.exhibition.name,
-        })),
+        form.returns.flatMap((row) => {
+          const stands = standOptionsFor(row);
+          return stands.map((stand, index): PowerOrderRow => ({
+            ...row,
+            formId: form.id,
+            formName: form.name,
+            exhibitionName: form.exhibition.name,
+            standNumber: stand.standNumber,
+            sponsorCompanyName: stand.sponsorCompanyName,
+            rowKey: `${row.id}:${stand.standNumber || index}`,
+          }));
+        }),
       ),
     [activeForms],
   );
@@ -63,8 +97,8 @@ export default function PowerOrdersPage() {
       row.vendor.email,
       row.vendor.contactName,
       row.vendor.reference,
-      row.vendor.standNumber,
-      row.vendor.sponsorCompanyName,
+      row.standNumber,
+      row.sponsorCompanyName,
       row.formName,
       row.filename,
     ]
@@ -78,13 +112,13 @@ export default function PowerOrdersPage() {
   const page = usePagedRows(filtered, `${q}|${status}`);
   const sentCount = filtered.filter((row) => row.status === "SUBMITTED").length;
 
-  async function downloadPdf(row: (typeof filtered)[number]) {
+  async function downloadPdf(row: PowerOrderRow) {
     if (!row.filename) return;
-    setDownloading(row.id);
+    setDownloading(row.rowKey);
     try {
       const filename = powerOrderDownloadFilename({
-        sponsor: row.vendor.sponsorCompanyName,
-        stand: row.vendor.standNumber,
+        sponsor: row.sponsorCompanyName,
+        stand: row.standNumber,
         contractor: row.vendor.contactName || row.vendor.companyName,
         filename: row.filename,
       });
@@ -98,7 +132,7 @@ export default function PowerOrdersPage() {
     <div>
       <PageHeader
         title="Power order PDFs"
-        description="Filled Electrical Power Supply Order PDFs uploaded by contractors. Download each file from the list."
+        description="Filled Electrical Power Supply Order PDFs uploaded by contractors. Contractors with several stands appear once per stand. Download each file from the list."
       />
       <FilterBar>
         <input
@@ -141,7 +175,7 @@ export default function PowerOrdersPage() {
           </thead>
           <tbody>
             {page.rows.map((row) => (
-              <tr key={row.id}>
+              <tr key={row.rowKey}>
                 <td>
                   <Link className="font-medium underline" href={`/admin/vendors/${row.vendor.id}`}>
                     {row.vendor.companyName}
@@ -153,8 +187,8 @@ export default function PowerOrdersPage() {
                     {row.vendor.contactName} · {row.vendor.email}
                   </p>
                 </td>
-                <td data-label="Stand">{row.vendor.standNumber || "—"}</td>
-                <td data-label="Sponsor">{row.vendor.sponsorCompanyName || "—"}</td>
+                <td data-label="Stand">{row.standNumber || "—"}</td>
+                <td data-label="Sponsor">{row.sponsorCompanyName || "—"}</td>
                 <td data-label="Status">
                   <StatusBadge status={row.status} />
                 </td>
@@ -168,8 +202,8 @@ export default function PowerOrdersPage() {
                 </td>
                 <td data-label="Download" className="sm:text-right">
                   {row.filename ? (
-                    <Button size="sm" disabled={downloading === row.id} onClick={() => void downloadPdf(row)}>
-                      {downloading === row.id ? "Preparing…" : "Download"}
+                    <Button size="sm" disabled={downloading === row.rowKey} onClick={() => void downloadPdf(row)}>
+                      {downloading === row.rowKey ? "Preparing…" : "Download"}
                     </Button>
                   ) : (
                     <span className="text-sm text-muted">Not uploaded</span>
