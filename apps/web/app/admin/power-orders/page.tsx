@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { api, download } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
@@ -60,10 +61,13 @@ export default function PowerOrdersPage() {
       row.vendor.companyName,
       row.vendor.email,
       row.vendor.contactName,
+      row.vendor.reference,
       row.vendor.standNumber,
       row.vendor.sponsorCompanyName,
       row.formName,
+      row.filename,
     ]
+      .filter(Boolean)
       .join(" ")
       .toLowerCase();
     if (q.trim() && !haystack.includes(q.trim().toLowerCase())) return false;
@@ -71,6 +75,7 @@ export default function PowerOrdersPage() {
     return true;
   });
   const page = usePagedRows(filtered, `${q}|${status}`);
+  const sentCount = filtered.filter((row) => row.status === "SUBMITTED").length;
 
   async function downloadPdf(row: (typeof filtered)[number]) {
     if (!row.filename) return;
@@ -94,43 +99,67 @@ export default function PowerOrdersPage() {
           placeholder="Search contractor, email, stand, or sponsor"
           value={q}
           onChange={(event) => setQ(event.target.value)}
+          aria-label="Search power orders"
         />
-        <select className={inputClass} value={status} onChange={(event) => setStatus(event.target.value)}>
+        <select
+          className={`${inputClass} sm:max-w-[180px]`}
+          aria-label="Status"
+          value={status}
+          onChange={(event) => setStatus(event.target.value)}
+        >
           <option value="">All statuses</option>
-          <option value="SUBMITTED">Submitted</option>
-          <option value="AWAITING">Awaiting</option>
-          <option value="REUPLOAD">Re-upload</option>
-          <option value="READY">Ready</option>
+          <option value="SUBMITTED">Sent</option>
+          <option value="AWAITING">Not sent</option>
+          <option value="REUPLOAD">Please upload again</option>
+          <option value="READY">Ready to send</option>
         </select>
       </FilterBar>
+      <p className="mb-3 text-sm text-muted">
+        {sentCount} sent · {filtered.length - sentCount} not sent · {filtered.length} total
+      </p>
       <ErrorNote className="mb-3" message={query.isError ? "Could not load uploaded PDFs." : ""} />
       {query.isLoading ? <LoadingState label="Loading uploaded PDFs…" description="Fetching contractor returns." /> : null}
-      <div className="brand-table-wrap">
-        <table className="brand-table">
+      <div className="table-wrap">
+        <table className="data">
           <thead>
             <tr>
               <th>Contractor</th>
-              <th>Email</th>
               <th>Stand</th>
-              <th>Sponsor / Exhibitor</th>
+              <th>Sponsor</th>
               <th>Status</th>
               <th>Submitted</th>
-              <th className="sm:text-right">PDF</th>
+              <th>File</th>
+              <th aria-label="Download" />
             </tr>
           </thead>
           <tbody>
             {page.rows.map((row) => (
               <tr key={row.id}>
-                <td data-label="Contractor">
-                  <div className="font-medium">{row.vendor.companyName}</div>
-                  <div className="text-xs text-muted">{row.vendor.reference} · {row.vendor.contactName}</div>
+                <td>
+                  <Link className="font-medium underline" href={`/admin/vendors/${row.vendor.id}`}>
+                    {row.vendor.companyName}
+                  </Link>
+                  <p
+                    className="truncate text-xs font-normal text-muted sm:max-w-xs"
+                    title={`${row.vendor.contactName} · ${row.vendor.email}`}
+                  >
+                    {row.vendor.contactName} · {row.vendor.email}
+                  </p>
                 </td>
-                <td data-label="Email">{row.vendor.email}</td>
                 <td data-label="Stand">{row.vendor.standNumber || "—"}</td>
-                <td data-label="Sponsor / Exhibitor">{row.vendor.sponsorCompanyName || "—"}</td>
-                <td data-label="Status"><StatusBadge status={row.status} /></td>
-                <td data-label="Submitted">{row.submittedAt ? formatDate(row.submittedAt) : "—"}</td>
-                <td data-label="PDF" className="sm:text-right">
+                <td data-label="Sponsor">{row.vendor.sponsorCompanyName || "—"}</td>
+                <td data-label="Status">
+                  <StatusBadge status={row.status} />
+                </td>
+                <td data-label="Submitted" className="whitespace-nowrap">
+                  {row.submittedAt ? formatDate(row.submittedAt) : row.uploadedAt ? formatDate(row.uploadedAt) : "—"}
+                </td>
+                <td data-label="File">
+                  <span className="block max-w-[14rem] truncate text-sm" title={row.filename || undefined}>
+                    {row.filename || "—"}
+                  </span>
+                </td>
+                <td data-label="Download" className="sm:text-right">
                   {row.filename ? (
                     <Button size="sm" disabled={downloading === row.id} onClick={() => void downloadPdf(row)}>
                       {downloading === row.id ? "Preparing…" : "Download"}
@@ -144,8 +173,15 @@ export default function PowerOrdersPage() {
           </tbody>
         </table>
       </div>
-      <Pager page={page.page} pageCount={page.pageCount} total={page.total} rangeStart={page.rangeStart} rangeEnd={page.rangeEnd} onPage={page.setPage} />
-      {!query.isLoading && page.total === 0 ? <p className="mt-3 text-sm text-muted">No PDF returns yet.</p> : null}
+      <Pager
+        page={page.page}
+        pageCount={page.pageCount}
+        total={page.total}
+        rangeStart={page.rangeStart}
+        rangeEnd={page.rangeEnd}
+        onPage={page.setPage}
+      />
+      {!query.isLoading && page.total === 0 ? <p className="text-sm text-muted sm:mt-3">No PDF returns yet.</p> : null}
     </div>
   );
 }
