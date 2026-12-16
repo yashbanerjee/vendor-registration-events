@@ -178,7 +178,12 @@ export class PacketsService {
     const vendorId = user.vendorId;
     const forms = await this.tenant.transaction(user.organizationId, (tx) =>
       tx.exhibitionForm.findMany({
-        where: { organizationId: user.organizationId, exhibition: { vendors: { some: { vendorId } } } },
+        where: {
+          organizationId: user.organizationId,
+          exhibition: { vendors: { some: { vendorId } } },
+          // Hide archived / smoke test packets so vendors only see real forms.
+          NOT: { name: { startsWith: "[ARCHIVED]" } },
+        },
         orderBy: { createdAt: "asc" },
         include: {
           exhibition: { select: { id: true, name: true, venue: true } },
@@ -711,8 +716,17 @@ export class PacketsService {
   }
 
   private async readStored(organizationId: string, storageKey: string, filename: string, mimeType: string) {
-    const bytes = await this.storage.get(organizationId, storageKey);
-    return { bytes, filename: filename.replace(/["\r\n]/g, ""), mimeType: mimeType || "application/pdf" };
+    if (!storageKey) throw new NotFoundException("This PDF is not available for download.");
+    try {
+      const bytes = await this.storage.get(organizationId, storageKey);
+      return { bytes, filename: filename.replace(/["\r\n]/g, ""), mimeType: mimeType || "application/pdf" };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      if (/specified key does not exist|NoSuchKey|NotFound|404/i.test(reason)) {
+        throw new NotFoundException("This PDF file is missing from storage. Please contact the organizer.");
+      }
+      throw new ConflictException(reason.slice(0, 280) || "The PDF could not be downloaded.");
+    }
   }
 
   private async mailVendors(
