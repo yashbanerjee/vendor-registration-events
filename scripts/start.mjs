@@ -17,11 +17,13 @@ const apiPort = process.env.API_PORT || "3001";
 const webPort = process.env.PORT || "3000";
 const apiProxy = process.env.API_PROXY_URL || `http://127.0.0.1:${apiPort}`;
 const apiEnv = { ...process.env, API_PORT: apiPort, PORT: apiPort, API_PROXY_URL: apiProxy };
+// Railway sets HOSTNAME to the container id; Next standalone must bind 0.0.0.0
+// or the edge proxy gets 502 Application failed to respond.
 const webEnv = {
   ...process.env,
   API_PORT: apiPort,
   PORT: webPort,
-  HOSTNAME: process.env.HOSTNAME || "0.0.0.0",
+  HOSTNAME: "0.0.0.0",
   API_PROXY_URL: apiProxy,
 };
 
