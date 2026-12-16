@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
-import { exportableFields, formatAnswerForExport, formatBrandName, formSchemaDefinition } from "@vmp/shared";
+import { contractorZipDownloadFilename, exportableFields, formatAnswerForExport, formatBrandName, formSchemaDefinition } from "@vmp/shared";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import nodemailer from "nodemailer";
@@ -712,7 +712,17 @@ export class PlatformService {
               vendor: { archivedAt: null, hidden: false },
             },
         include: {
-          vendor: { select: { companyName: true, email: true, reference: true } },
+          vendor: {
+            select: {
+              companyName: true,
+              contactName: true,
+              email: true,
+              reference: true,
+              standNumber: true,
+              sponsorCompanyName: true,
+            },
+          },
+          vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
           formVersion: { select: { versionNumber: true, schema: true, template: { select: { id: true, name: true } } } },
           submission: { select: { revisions: { orderBy: { revisionNumber: "desc" }, take: 1, select: { data: true } } } },
         },
@@ -839,8 +849,16 @@ export class PlatformService {
     }
     const bytes = await zip.generateAsync({ type: "nodebuffer", compression: "STORE" });
     const stamp = new Date().toISOString().slice(0, 10);
-    const name = single && data.assignments[0] ? safeSegment(data.assignments[0].vendor.companyName, "contractor", 60) : "check-answers";
-    return { filename: `${name}-${stamp}.zip`.replace(/"/g, ""), bytes };
+    if (single && data.assignments[0]) {
+      const assignment = data.assignments[0];
+      const filename = contractorZipDownloadFilename({
+        sponsor: assignment.vendorStand?.sponsorCompanyName || assignment.vendor.sponsorCompanyName,
+        stand: assignment.vendorStand?.standNumber || assignment.vendor.standNumber,
+        contractor: assignment.vendor.contactName || assignment.vendor.companyName,
+      });
+      return { filename: filename.replace(/"/g, ""), bytes };
+    }
+    return { filename: `check-answers-${stamp}.zip`.replace(/"/g, ""), bytes };
   }
 
   async jobs(user: AuthContext) {

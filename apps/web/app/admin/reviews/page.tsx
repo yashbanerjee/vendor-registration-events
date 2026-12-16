@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
+import { contractorZipDownloadFilename } from "@vmp/shared";
 import { ApiError, api, download } from "@/lib/api";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, LoadingState, Modal, PageHeader, StatusBadge, inputClass } from "@/components/ui";
@@ -37,8 +38,12 @@ export default function ReviewsPage() {
     setExportError("");
     setZippingId(row.id);
     try {
-      const name = row.vendor.companyName.replace(/[^\w.\- ]+/g, "_").trim().slice(0, 60) || "contractor";
-      await download(`/reports/assignment/${row.id}/zip`, `${name}-${new Date().toISOString().slice(0, 10)}.zip`);
+      const filename = contractorZipDownloadFilename({
+        sponsor: row.stand?.sponsorCompanyName,
+        stand: row.stand?.standNumber,
+        contractor: row.vendor.contactName || row.vendor.companyName,
+      });
+      await download(`/reports/assignment/${row.id}/zip`, filename);
     } catch (caught) {
       setExportError(caught instanceof ApiError ? caught.message : "Could not export this contractor. Please try again.");
     } finally {

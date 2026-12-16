@@ -78,6 +78,30 @@ export function matchStandFromFilename<T extends { standNumber: string; sponsorC
   return unique.length === 1 ? unique[0] : null;
 }
 
+/** `sponsor name_stand number_contractor name` (empty parts skipped). */
+export function sponsorStandContractorLabel(input: {
+  sponsor?: string | null;
+  stand?: string | null;
+  contractor?: string | null;
+}) {
+  const parts = [input.sponsor, input.stand, input.contractor]
+    .map((part) => safePart(part || ""))
+    .filter(Boolean);
+  return parts.join("_") || "contractor";
+}
+
+/**
+ * Download name for a contractor answers zip:
+ * `sponsor name_stand number_contractor name.zip`
+ */
+export function contractorZipDownloadFilename(input: {
+  sponsor?: string | null;
+  stand?: string | null;
+  contractor?: string | null;
+}) {
+  return `${sponsorStandContractorLabel(input)}.zip`;
+}
+
 /**
  * Download name for power-requirement PDFs:
  * `sponsor name_stand number_contractor name_file name.pdf`
