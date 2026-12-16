@@ -424,9 +424,15 @@ export function VendorAssignmentForm({
         <div className="brand-callout">
           <span className="brand-callout-icon"><ClipboardList size={20} aria-hidden /></span>
           <span className="brand-callout-text">
-            <strong title={assignment.form.name}>{assignment.form.name}</strong>
+            <strong title={assignment.stand?.sponsorCompanyName || assignment.form.name}>
+              {assignment.stand?.sponsorCompanyName?.trim()
+                ? `${assignment.stand.sponsorCompanyName.trim()}${assignment.stand.standNumber ? ` · Stand ${assignment.stand.standNumber}` : ""}`
+                : assignment.form.name}
+            </strong>
             <span>
               <b>{assignment.vendor.companyName}</b>
+              {" – "}
+              {assignment.form.name}
               {assignment.stand?.standNumber
                 ? ` – Stand ${assignment.stand.standNumber}${assignment.stand.sponsorCompanyName ? ` (${assignment.stand.sponsorCompanyName})` : ""}`
                 : ""}

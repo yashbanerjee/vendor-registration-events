@@ -124,21 +124,22 @@ function FormCard({ assignment }: { assignment: VendorAssignment }) {
   const canContinue = OPEN_STATUSES.has(assignment.status);
   const overdue = canContinue && assignment.deadline ? new Date(assignment.deadline).getTime() < Date.now() : false;
   const corrections = assignment.correction?.fields.length ?? 0;
-  const standLabel = assignment.stand?.standNumber
-    ? `${assignment.stand.standNumber}${assignment.stand.sponsorCompanyName ? ` · ${assignment.stand.sponsorCompanyName}` : ""}`
-    : null;
+  const standNumber = assignment.stand?.standNumber?.trim() || "";
+  const sponsorName = assignment.stand?.sponsorCompanyName?.trim() || "";
   return (
     <section className="brand-list-card">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          {standLabel ? <p className="eyebrow text-accent">Stand {assignment.stand?.standNumber}</p> : null}
+          <p className="eyebrow text-accent">Form for this stand</p>
           <h2 className="brand-list-title">
-            {assignment.form.name}
-            {assignment.form.versionNumber ? ` v${assignment.form.versionNumber}` : ""}
+            {sponsorName || "Sponsor not set"}
+            {standNumber ? ` · Stand ${standNumber}` : ""}
           </h2>
           <p className="mt-2 text-sm text-muted">
+            {assignment.form.name}
+            {assignment.form.versionNumber ? ` v${assignment.form.versionNumber}` : ""}
+            {" · "}
             {formatBrandName(assignment.exhibition.name)}
-            {assignment.stand?.sponsorCompanyName ? ` · ${assignment.stand.sponsorCompanyName}` : ""}
             {assignment.deadline ? ` · Due ${formatDate(assignment.deadline)}` : ""}
             {overdue ? " · Deadline expired" : ""}
           </p>
@@ -147,16 +148,8 @@ function FormCard({ assignment }: { assignment: VendorAssignment }) {
       </div>
       {canContinue && assignment.deadline ? <DeadlineCountdown className="mt-5" deadline={assignment.deadline} /> : null}
       <dl className="mt-5 grid grid-cols-2 items-start gap-x-4 gap-y-4 border-t border-[var(--border)] pt-5 sm:gap-x-6 lg:grid-cols-3">
-        {assignment.stand ? (
-          <>
-            <Detail label="Stand" value={assignment.stand.standNumber} />
-            <Detail wide label="Sponsor" value={assignment.stand.sponsorCompanyName || "—"} />
-          </>
-        ) : null}
-        <div className="col-span-2 min-w-0 lg:col-span-3">
-          <dt className="eyebrow">ID</dt>
-          <dd className="mt-1 break-all text-xs leading-5 text-muted">{assignment.id}</dd>
-        </div>
+        <Detail label="Sponsor name" value={sponsorName || "—"} />
+        <Detail label="Stand number" value={standNumber || "—"} />
         <Detail label="Total fields" value={String(total)} />
         <Detail label="Mandatory fields" value={`${mandatoryCompleted} of ${mandatoryTotal}`} />
         <Detail label="Completed" value={`${completed} of ${total}`} />
