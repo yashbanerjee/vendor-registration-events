@@ -126,7 +126,7 @@ export default function SubmissionsPage() {
               <th>Stand</th>
               <th>Sponsor</th>
               <th>Status</th>
-              <th>Submitted</th>
+              <th>Created</th>
               <th title="Electrical Power Order Form">Electrical Power Order</th>
               <th>Fields</th>
             </tr>
@@ -149,7 +149,7 @@ export default function SubmissionsPage() {
                   <td data-label="Status">
                     <StatusBadge status={row.status} />
                   </td>
-                  <td data-label="Submitted">{row.submittedAt ? formatDate(row.submittedAt) : "—"}</td>
+                  <td data-label="Created">{row.submittedAt ? formatDate(row.submittedAt) : "—"}</td>
                   <td data-label="Electrical Power Order">{electricalOrderValue(row)}</td>
                   <td data-label="Fields" data-stack>
                     {row.fieldCount === 0 ? (

@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, api, download } from "@/lib/api";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, FilterBar, LoadingState, Modal, ModalActions, Notice, PageHeader, Spinner, StatusBadge, inputClass } from "@/components/ui";
-import { formatBrandName } from "@/lib/utils";
+import { formatBrandName, formatDate } from "@/lib/utils";
 import { useCan } from "@/lib/permissions";
 
 function fieldError(caught: unknown, fallback: string) {
@@ -39,6 +39,7 @@ type Vendor = {
   sponsorCompanyName?: string;
   status: string;
   source: "MANUAL" | "SELF_REGISTERED";
+  createdAt: string;
   assignments: Assignment[];
 };
 
@@ -592,6 +593,10 @@ export default function VendorsPage() {
       cell: (info) => <StatusBadge status={info.getValue() || "MANUAL"} />,
     }),
     helper.accessor("status", { header: "Status", cell: (info) => <StatusBadge status={info.getValue()} /> }),
+    helper.accessor("createdAt", {
+      header: "Created",
+      cell: (info) => <span className="whitespace-nowrap">{formatDate(info.getValue())}</span>,
+    }),
     helper.display({
       id: "actions",
       header: "",

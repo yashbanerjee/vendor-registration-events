@@ -4,12 +4,21 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 import { ApiError, api } from "@/lib/api";
-import { formatLabel } from "@/lib/utils";
+import { formatDate, formatLabel } from "@/lib/utils";
 import { useCan } from "@/lib/permissions";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, LoadingState, Modal, ModalActions, Notice, PageHeader, inputClass } from "@/components/ui";
 
-type FormRow = { id: string; name: string; scope: string; status: string; description: string; versions: { versionNumber: number }[] };
+type FormRow = {
+  id: string;
+  name: string;
+  scope: string;
+  status: string;
+  description: string;
+  createdAt: string;
+  updatedAt: string;
+  versions: { versionNumber: number }[];
+};
 
 export default function FormsPage() {
   const client = useQueryClient();
@@ -44,7 +53,17 @@ export default function FormsPage() {
       {query.isLoading ? <LoadingState label="Loading forms…" description="Fetching form templates." /> : null}
       <div className="table-wrap">
         <table className="data">
-          <thead><tr><th>Name</th><th>Scope</th><th>Status</th><th>Latest version</th><th></th></tr></thead>
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Scope</th>
+              <th>Status</th>
+              <th>Latest version</th>
+              <th>Created</th>
+              <th>Updated</th>
+              <th></th>
+            </tr>
+          </thead>
           <tbody>
             {forms.rows.map((form) => (
               <tr key={form.id}>
@@ -52,6 +71,8 @@ export default function FormsPage() {
                 <td data-label="Scope">{formatLabel(form.scope)}</td>
                 <td data-label="Status">{formatLabel(form.status)}</td>
                 <td data-label="Latest version">{form.versions[0]?.versionNumber ?? "Draft"}</td>
+                <td data-label="Created" className="whitespace-nowrap">{formatDate(form.createdAt)}</td>
+                <td data-label="Updated" className="whitespace-nowrap">{formatDate(form.updatedAt)}</td>
                 <td className="text-right">
                   <div className="inline-flex gap-2">
                     <Button size="sm" asChild>

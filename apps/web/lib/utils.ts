@@ -60,9 +60,18 @@ export function formatLabel(value: string): string {
 
 export { formatBrandName, isBrandName } from "@vmp/shared";
 
+/** Display timestamps as `17/12/2026 11.10 PM`. */
 export function formatDate(value?: string | Date | null) {
   if (!value) return "—";
   const date = typeof value === "string" ? new Date(value) : value;
   if (Number.isNaN(date.getTime())) return "—";
-  return new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(date);
+  const day = String(date.getDate()).padStart(2, "0");
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const year = date.getFullYear();
+  let hours = date.getHours();
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  const period = hours >= 12 ? "PM" : "AM";
+  hours = hours % 12;
+  if (hours === 0) hours = 12;
+  return `${day}/${month}/${year} ${hours}.${minutes} ${period}`;
 }

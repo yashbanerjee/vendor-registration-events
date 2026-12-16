@@ -129,7 +129,7 @@ export class PlatformService {
             exhibition: true,
             formVersion: { include: { template: true } },
           },
-          orderBy: [{ deadline: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }],
+          orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
           take: 50,
         }),
         tx.auditLog.findMany({ where: { organizationId, ...(await hiddenAuditFilter(tx, organizationId)) }, orderBy: { createdAt: "desc" }, take: 12 }),
@@ -201,6 +201,8 @@ export class PlatformService {
             form: row.formVersion.template.name,
             status: row.status,
             submittedAt: row.submittedAt,
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt,
           })),
           deadlines: deadlines.map((row) => ({
             id: row.id,
@@ -216,6 +218,8 @@ export class PlatformService {
             form: row.formVersion.template.name,
             deadline: row.deadline,
             status: row.status,
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt,
           })),
           activity: activity.map((row) => ({
             id: row.id,

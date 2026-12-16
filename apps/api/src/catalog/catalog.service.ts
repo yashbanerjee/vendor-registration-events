@@ -538,7 +538,7 @@ export class CatalogService {
     const rows = await this.tenant.transaction(user.organizationId, (tx) =>
       tx.exhibition.findMany({
         where: { organizationId: user.organizationId, status: { not: "ARCHIVED" } },
-        orderBy: { startsAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { startsAt: "desc" }],
         include: {
           _count: {
             select: {

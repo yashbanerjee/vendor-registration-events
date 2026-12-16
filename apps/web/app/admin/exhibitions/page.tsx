@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { ApiError, api } from "@/lib/api";
 import { EventProgressBoard, type VendorProgress } from "@/components/event-progress-board";
 import { Button, EmptyState, ErrorNote, Field, LoadingState, Modal, ModalActions, Notice, PageHeader, inputClass } from "@/components/ui";
-import { formatBrandName } from "@/lib/utils";
+import { formatBrandName, formatDate } from "@/lib/utils";
 import { useCan } from "@/lib/permissions";
 
 type Exhibition = {
@@ -17,6 +17,7 @@ type Exhibition = {
   startsAt: string;
   endsAt: string;
   status: string;
+  createdAt?: string;
   _count: { vendors: number; assignments: number };
 };
 
@@ -191,6 +192,7 @@ export default function ExhibitionsPage() {
               {exhibitions.map((row) => (
                 <option key={row.id} value={row.id}>
                   {formatBrandName(row.name)} ({row.code})
+                  {row.createdAt ? ` · ${formatDate(row.createdAt)}` : ""}
                 </option>
               ))}
             </select>

@@ -7,7 +7,7 @@ import { contractorZipDownloadFilename } from "@vmp/shared";
 import { ApiError, api, download } from "@/lib/api";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, LoadingState, Modal, PageHeader, StatusBadge, inputClass } from "@/components/ui";
-import { formatBrandName } from "@/lib/utils";
+import { formatBrandName, formatDate } from "@/lib/utils";
 import { useCan } from "@/lib/permissions";
 import { ShareLinkDialog } from "@/components/share-link-dialog";
 
@@ -19,6 +19,8 @@ type QueueItem = {
   form: { name: string };
   stand: { standNumber: string; sponsorCompanyName: string } | null;
   submittedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
 };
 type Option = { id: string; name?: string; companyName?: string; code?: string; versions?: { id: string; versionNumber: number }[] };
 
@@ -106,6 +108,7 @@ export default function ReviewsPage() {
               <th>Email</th>
               <th>Mobile number</th>
               <th>Status</th>
+              <th>Created</th>
               {canExport ? <th>Action</th> : null}
             </tr>
           </thead>
@@ -132,6 +135,9 @@ export default function ReviewsPage() {
                 </td>
                 <td data-label="Status">
                   <StatusBadge status={row.status} />
+                </td>
+                <td data-label="Created" className="whitespace-nowrap">
+                  {formatDate(row.submittedAt || row.updatedAt || row.createdAt)}
                 </td>
                 {canExport ? (
                   <td data-label="Action" className="sm:text-right">

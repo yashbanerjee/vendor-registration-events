@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { api } from "@/lib/api";
+import { formatDate } from "@/lib/utils";
 import { Pager, usePagedRows } from "@/components/pager";
 import { ErrorNote, LoadingState, PageHeader, StatusBadge } from "@/components/ui";
 
@@ -15,6 +16,8 @@ type IncompleteItem = {
   form: { name: string };
   vendor: { companyName: string; contactName: string; email: string; phone: string };
   stand: { standNumber: string; sponsorCompanyName: string };
+  createdAt: string;
+  updatedAt: string;
 };
 
 export default function NotSubmittedPage() {
@@ -44,6 +47,7 @@ export default function NotSubmittedPage() {
               <th>Mobile number</th>
               <th>Status</th>
               <th>Progress</th>
+              <th>Created</th>
             </tr>
           </thead>
           <tbody>
@@ -75,6 +79,9 @@ export default function NotSubmittedPage() {
                   <span className="ml-1 text-xs text-muted">
                     ({row.filledCount}/{row.fieldCount})
                   </span>
+                </td>
+                <td data-label="Created" className="whitespace-nowrap">
+                  {formatDate(row.updatedAt || row.createdAt)}
                 </td>
               </tr>
             ))}

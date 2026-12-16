@@ -1256,7 +1256,7 @@ export class WorkflowService {
           vendor: { archivedAt: null, hidden: false },
         },
         include: assignmentInclude,
-        orderBy: { updatedAt: "asc" },
+        orderBy: [{ updatedAt: "desc" }, { submittedAt: "desc" }],
         take: 100,
       }),
     );
@@ -1324,6 +1324,8 @@ export class WorkflowService {
             standNumber: row.vendorStand?.standNumber || row.vendor.standNumber || "",
             sponsorCompanyName: row.vendorStand?.sponsorCompanyName || row.vendor.sponsorCompanyName || "",
           },
+          createdAt: row.createdAt,
+          updatedAt: row.updatedAt,
         };
       }),
     };

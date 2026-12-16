@@ -8,6 +8,7 @@ import { ApiError, api, download } from "@/lib/api";
 import { useCan } from "@/lib/permissions";
 import { Pager, usePagedRows } from "@/components/pager";
 import { ShareLinkDialog } from "@/components/share-link-dialog";
+import { formatDate } from "@/lib/utils";
 import { Button, ErrorNote, LoadingState, PageHeader, StatCard, StatGrid } from "@/components/ui";
 
 type HomeRow = {
@@ -22,6 +23,8 @@ type HomeRow = {
   status: string;
   submittedAt?: string | null;
   deadline?: string | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
 };
 
 type Dashboard = {
@@ -106,6 +109,7 @@ function DashboardView() {
                   <th>Contractor name</th>
                   <th>Email</th>
                   <th>Mobile number</th>
+                  <th>Created</th>
                   {canExport ? <th>Action</th> : null}
                 </tr>
               </thead>
@@ -131,6 +135,9 @@ function DashboardView() {
                         <span className="block max-w-[12rem] truncate" title={row.phone || undefined}>
                           {row.phone || "—"}
                         </span>
+                      </td>
+                      <td data-label="Created" className="whitespace-nowrap">
+                        {formatDate(row.submittedAt || row.updatedAt || row.createdAt)}
                       </td>
                       {canExport ? (
                         <td data-label="Action" className="sm:text-right">
@@ -181,6 +188,7 @@ function DashboardView() {
                   <th>Contractor name</th>
                   <th>Email</th>
                   <th>Mobile number</th>
+                  <th>Created</th>
                 </tr>
               </thead>
               <tbody>
@@ -203,6 +211,9 @@ function DashboardView() {
                       <span className="block max-w-[12rem] truncate" title={row.phone || undefined}>
                         {row.phone || "—"}
                       </span>
+                    </td>
+                    <td data-label="Created" className="whitespace-nowrap">
+                      {formatDate(row.updatedAt || row.createdAt)}
                     </td>
                   </tr>
                 ))}

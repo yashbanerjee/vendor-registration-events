@@ -112,7 +112,11 @@ export default function PowerOrdersPage() {
         });
       }
     }
-    return list;
+    return list.sort((left, right) => {
+      const leftAt = new Date(left.submittedAt || left.uploadedAt || 0).getTime();
+      const rightAt = new Date(right.submittedAt || right.uploadedAt || 0).getTime();
+      return rightAt - leftAt;
+    });
   }, [activeForms]);
   const filtered = rows.filter((row) => {
     const haystack = [
@@ -191,7 +195,7 @@ export default function PowerOrdersPage() {
               <th>Stand</th>
               <th>Sponsor</th>
               <th>Status</th>
-              <th>Submitted</th>
+              <th>Created</th>
               <th>File</th>
               <th aria-label="Download" />
             </tr>
@@ -215,8 +219,8 @@ export default function PowerOrdersPage() {
                 <td data-label="Status">
                   <StatusBadge status={row.status} />
                 </td>
-                <td data-label="Submitted" className="whitespace-nowrap">
-                  {row.submittedAt ? formatDate(row.submittedAt) : row.uploadedAt ? formatDate(row.uploadedAt) : "—"}
+                <td data-label="Created" className="whitespace-nowrap">
+                  {formatDate(row.submittedAt || row.uploadedAt)}
                 </td>
                 <td data-label="File">
                   <span className="block max-w-[14rem] truncate text-sm" title={row.filename || undefined}>
