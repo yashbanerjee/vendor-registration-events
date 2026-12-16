@@ -1251,7 +1251,8 @@ export class WorkflowService {
       tx.formAssignment.findMany({
         where: {
           organizationId: user.organizationId,
-          status: { in: ["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW"] },
+          // Keep re-requested forms visible — status shows "Needs changes" until they resubmit.
+          status: { in: ["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW", "CORRECTION_REQUESTED"] },
           vendor: { archivedAt: null, hidden: false },
         },
         include: assignmentInclude,

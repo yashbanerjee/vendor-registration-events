@@ -616,7 +616,7 @@ export class PlatformService {
           ? { organizationId: user.organizationId, id: single, status: { not: "REVOKED" }, vendor: { hidden: false } }
           : {
               organizationId: user.organizationId,
-              status: { in: ["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW"] },
+              status: { in: ["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW", "CORRECTION_REQUESTED"] },
               vendor: { archivedAt: null, hidden: false },
             },
         include: {
