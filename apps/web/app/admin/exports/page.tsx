@@ -65,11 +65,9 @@ export default function ExportsPage() {
       if (!formTemplateId || selectedFieldIds.length === 0) {
         throw new Error("Choose a form and at least one field.");
       }
-      const formName = fieldsQuery.data?.data.formName ?? "form";
-      const safeName = formName.replace(/[^\w.\- ]+/g, "_").trim().slice(0, 60) || "form";
       await download(
         "/reports/form-export",
-        `${safeName}-answers.xlsx`,
+        `contractor-answers-${new Date().toISOString().slice(0, 10)}.xlsx`,
         {
           method: "POST",
           body: JSON.stringify({ formTemplateId, fieldIds: selectedFieldIds }),
@@ -129,11 +127,7 @@ export default function ExportsPage() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <h2 className="text-sm font-bold uppercase tracking-[0.08em] text-[var(--heading)]">Fields</h2>
-                <p className="text-sm text-muted">
-                  {fieldsQuery.data?.data.formName
-                    ? `${fieldsQuery.data.data.formName} · v${fieldsQuery.data.data.versionNumber}`
-                    : "Select fields to include as columns."}
-                </p>
+                <p className="text-sm text-muted">Select fields to include as columns in the Excel download.</p>
               </div>
               <label className="inline-flex items-center gap-2 text-sm">
                 <input

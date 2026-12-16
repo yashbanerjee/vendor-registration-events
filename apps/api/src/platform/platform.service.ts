@@ -372,17 +372,31 @@ export class PlatformService {
       if (kind === "submissions") {
         const rows = await tx.formAssignment.findMany({
           where: { organizationId: user.organizationId, vendor: { hidden: false } },
-          include: { vendor: true, exhibition: true, formVersion: { include: { template: true } } },
+          include: {
+            vendor: true,
+            vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
+          },
           take: 5000,
         });
-        const columns = ["vendor", "email", "exhibition", "form", "version", "status", "deadline", "approvedAt"];
+        const columns = [
+          "sponsor",
+          "standNumber",
+          "vendor",
+          "contactName",
+          "email",
+          "phone",
+          "status",
+          "deadline",
+          "approvedAt",
+        ];
         return rowsToXlsx(
           rows.map((row) => ({
+            sponsor: row.vendorStand?.sponsorCompanyName || row.vendor.sponsorCompanyName || "",
+            standNumber: row.vendorStand?.standNumber || row.vendor.standNumber || "",
             vendor: row.vendor.companyName,
+            contactName: row.vendor.contactName,
             email: row.vendor.email,
-            exhibition: row.exhibition.name,
-            form: row.formVersion.template.name,
-            version: row.formVersion.versionNumber,
+            phone: row.vendor.phone,
             status: row.status,
             deadline: row.deadline?.toISOString() ?? "",
             approvedAt: row.approvedAt?.toISOString() ?? "",
@@ -838,8 +852,16 @@ export class PlatformService {
       const parsed = formSchemaDefinition.safeParse(newest.formVersion.schema);
       const fields = parsed.success ? exportableFields(parsed.data) : [];
       const titles = columnTitles(fields);
-      const sheet = workbook.addWorksheet(sheetTitle(newest.formVersion.template.name, usedSheets));
-      sheet.addRow(["Vendor", "Email", ...titles]);
+      // Keep sheet titles generic — never expose form name / version / exhibition in downloads.
+      const sheet = workbook.addWorksheet(sheetTitle("Answers", usedSheets));
+      sheet.addRow([
+        "Sponsor / Exhibitor",
+        "Stand number",
+        "Contractor company name",
+        "Contractor name",
+        "Email",
+        ...titles,
+      ]);
       for (const assignment of group) {
         const raw = assignment.submission?.revisions[0]?.data;
         const values = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
@@ -851,7 +873,14 @@ export class PlatformService {
           const value = field.id in values ? values[field.id] : ownId && ownId in values ? values[ownId] : values[field.key];
           return cellText(value, cellNames);
         });
-        sheet.addRow([assignment.vendor.companyName, assignment.vendor.email, ...row]);
+        sheet.addRow([
+          assignment.vendorStand?.sponsorCompanyName || assignment.vendor.sponsorCompanyName || "",
+          assignment.vendorStand?.standNumber || assignment.vendor.standNumber || "",
+          assignment.vendor.companyName,
+          assignment.vendor.contactName || "",
+          assignment.vendor.email,
+          ...row,
+        ]);
       }
       const header = sheet.getRow(1);
       header.font = { bold: true };

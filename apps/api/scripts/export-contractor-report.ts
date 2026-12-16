@@ -213,8 +213,6 @@ async function main() {
           vendorStand: {
             select: { standNumber: true, sponsorCompanyName: true },
           },
-          exhibition: { select: { name: true } },
-          formVersion: { select: { versionNumber: true, template: { select: { name: true } } } },
           submission: {
             select: {
               corrections: {
@@ -400,9 +398,6 @@ async function main() {
     "Mobile",
     "Stand number",
     "Sponsor / Exhibitor",
-    "Form",
-    "Form version",
-    "Exhibition",
     "Submission status",
     "Re-request?",
     "Open correction notes",
@@ -425,9 +420,6 @@ async function main() {
     { width: 14 },
     { width: 14 },
     { width: 24 },
-    { width: 28 },
-    { width: 12 },
-    { width: 18 },
     { width: 28 },
     { width: 12 },
     { width: 40 },
@@ -475,9 +467,6 @@ async function main() {
       item.vendor.phone,
       stand,
       sponsor,
-      item.formVersion.template.name,
-      `v${item.formVersion.versionNumber}`,
-      item.exhibition.name,
       label(item.status),
       isReRequest ? "Yes" : "No",
       notes,
@@ -487,9 +476,9 @@ async function main() {
       revision?.revisionNumber ?? "",
     ];
     styleDataRow(row, subHeaders.length, index % 2 === 1);
-    paintStatus(row.getCell(12), item.status);
+    paintStatus(row.getCell(9), item.status);
     if (isReRequest) {
-      const yes = row.getCell(13);
+      const yes = row.getCell(10);
       yes.fill = { type: "pattern", pattern: "solid", fgColor: { argb: COLORS.amberBg } };
       yes.font = { name: "Calibri", size: 10, bold: true, color: { argb: COLORS.amber } };
       yes.alignment = { vertical: "middle", horizontal: "center" };
