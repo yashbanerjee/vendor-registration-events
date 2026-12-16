@@ -93,6 +93,10 @@ const vendorPreview = {
   email: true,
   phone: true,
   status: true,
+  standNumber: true,
+  sponsorCompanyName: true,
+  createdAt: true,
+  updatedAt: true,
 } as const;
 
 type VendorPreview = {
@@ -103,24 +107,45 @@ type VendorPreview = {
   email: string;
   phone: string;
   status: string;
+  standNumber: string;
+  sponsorCompanyName: string;
+  createdAt: Date;
+  updatedAt: Date;
 };
 
 function formProgress(assignment: {
   id: string;
   status: string;
   submittedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  vendorStand: { standNumber: string; sponsorCompanyName: string } | null;
   formVersion: { versionNumber: number; schema: Prisma.JsonValue; template: { name: string } };
-  submission: { revisions: { data: Prisma.JsonValue }[] } | null;
+  submission: { revisions: { data: Prisma.JsonValue; createdAt: Date }[] } | null;
 }) {
   const latest = assignment.submission?.revisions[0]?.data;
   const values = latest && typeof latest === "object" && !Array.isArray(latest) ? (latest as Record<string, unknown>) : {};
   const parsed = formSchemaDefinition.safeParse(assignment.formVersion.schema);
   const fields = parsed.success ? fieldAnswers(parsed.data, values) : [];
   const requiredFields = fields.filter((field) => field.required);
+  const revisionAt = assignment.submission?.revisions[0]?.createdAt;
+  const activityCandidates = [assignment.updatedAt, assignment.submittedAt, revisionAt, assignment.createdAt].filter(
+    (value): value is Date => value instanceof Date,
+  );
+  const lastActivityAt = activityCandidates.length
+    ? new Date(Math.max(...activityCandidates.map((value) => value.getTime())))
+    : assignment.updatedAt;
   return {
     id: assignment.id,
     status: assignment.status,
     submittedAt: assignment.submittedAt,
+    createdAt: assignment.createdAt,
+    updatedAt: assignment.updatedAt,
+    lastActivityAt,
+    stand: {
+      standNumber: assignment.vendorStand?.standNumber || "",
+      sponsorCompanyName: assignment.vendorStand?.sponsorCompanyName || "",
+    },
     form: { name: assignment.formVersion.template.name, versionNumber: assignment.formVersion.versionNumber },
     fields,
     filledCount: fields.filter((field) => field.filled).length,
@@ -569,9 +594,20 @@ export class CatalogService {
             id: true,
             status: true,
             submittedAt: true,
+            createdAt: true,
+            updatedAt: true,
             vendor: { select: vendorPreview },
+            vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
             formVersion: { select: { versionNumber: true, schema: true, template: { select: { name: true } } } },
-            submission: { select: { revisions: { orderBy: { revisionNumber: "desc" }, take: 1, select: { data: true } } } },
+            submission: {
+              select: {
+                revisions: {
+                  orderBy: { revisionNumber: "desc" },
+                  take: 1,
+                  select: { data: true, createdAt: true },
+                },
+              },
+            },
           },
         }),
       ]);
@@ -579,11 +615,26 @@ export class CatalogService {
     });
     if (!loaded) throw new NotFoundException();
 
-    const vendors = new Map<string, { vendor: VendorPreview; forms: ReturnType<typeof formProgress>[] }>();
-    for (const link of loaded.links) vendors.set(link.vendor.id, { vendor: link.vendor, forms: [] });
+    const vendors = new Map<
+      string,
+      { vendor: VendorPreview; forms: ReturnType<typeof formProgress>[]; lastActivityAt: number }
+    >();
+    for (const link of loaded.links) {
+      vendors.set(link.vendor.id, {
+        vendor: link.vendor,
+        forms: [],
+        lastActivityAt: link.vendor.updatedAt.getTime(),
+      });
+    }
     for (const assignment of loaded.assignments) {
-      const current = vendors.get(assignment.vendor.id) ?? { vendor: assignment.vendor, forms: [] };
-      current.forms.push(formProgress(assignment));
+      const progress = formProgress(assignment);
+      const current = vendors.get(assignment.vendor.id) ?? {
+        vendor: assignment.vendor,
+        forms: [],
+        lastActivityAt: assignment.vendor.updatedAt.getTime(),
+      };
+      current.forms.push(progress);
+      current.lastActivityAt = Math.max(current.lastActivityAt, progress.lastActivityAt.getTime());
       vendors.set(assignment.vendor.id, current);
     }
 
@@ -597,12 +648,28 @@ export class CatalogService {
         startsAt: loaded.exhibition.startsAt,
         endsAt: loaded.exhibition.endsAt,
         status: loaded.exhibition.status,
+        // Most recently uploaded / updated contractors first (Check Answers–style activity).
         vendors: [...vendors.values()]
-          .map((entry) => ({
-            ...entry.vendor,
-            forms: entry.forms.sort((left, right) => Number(left.status === "REVOKED") - Number(right.status === "REVOKED")),
-          }))
-          .sort((left, right) => left.companyName.localeCompare(right.companyName)),
+          .map((entry) => {
+            const primaryStand =
+              entry.forms.find((form) => form.stand.standNumber || form.stand.sponsorCompanyName)?.stand ?? null;
+            return {
+              ...entry.vendor,
+              standNumber: primaryStand?.standNumber || entry.vendor.standNumber || "",
+              sponsorCompanyName: primaryStand?.sponsorCompanyName || entry.vendor.sponsorCompanyName || "",
+              lastActivityAt: new Date(entry.lastActivityAt),
+              forms: entry.forms.sort((left, right) => {
+                const revoked = Number(left.status === "REVOKED") - Number(right.status === "REVOKED");
+                if (revoked) return revoked;
+                return right.lastActivityAt.getTime() - left.lastActivityAt.getTime();
+              }),
+            };
+          })
+          .sort((left, right) => {
+            const byActivity = right.lastActivityAt.getTime() - left.lastActivityAt.getTime();
+            if (byActivity) return byActivity;
+            return left.companyName.localeCompare(right.companyName);
+          }),
       },
     };
   }

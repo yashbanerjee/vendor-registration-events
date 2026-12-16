@@ -3,7 +3,7 @@
 import { Check } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { cn } from "@/lib/utils";
+import { cn, formatDate, latestActivityAt, wasUpdatedAfter } from "@/lib/utils";
 import { EmptyState, StatCard, StatGrid, StatusBadge, inputClass } from "@/components/ui";
 
 export type FieldFill = { id: string; label: string; filled: boolean; required: boolean };
@@ -11,6 +11,10 @@ export type FormProgress = {
   id: string;
   status: string;
   submittedAt: string | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  lastActivityAt?: string | null;
+  stand?: { standNumber: string; sponsorCompanyName: string } | null;
   form: { name: string; versionNumber: number };
   fields: FieldFill[];
   filledCount: number;
@@ -26,6 +30,11 @@ export type VendorProgress = {
   email: string;
   phone: string;
   status: string;
+  standNumber?: string;
+  sponsorCompanyName?: string;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  lastActivityAt?: string | null;
   forms: FormProgress[];
 };
 
@@ -77,12 +86,30 @@ export function EventProgressBoard({ vendors }: { vendors: VendorProgress[] }) {
     return { filled, total, requiredOpen, complete, partial, open, none, percent: percent(filled, total) };
   }, [vendors]);
 
-  const visible = vendors.filter((vendor) => {
-    const haystack = `${vendor.companyName} ${vendor.contactName} ${vendor.email} ${vendor.reference}`.toLowerCase();
-    if (q.trim() && !haystack.includes(q.trim().toLowerCase())) return false;
-    if (filter !== "all" && vendorState(vendor) !== filter) return false;
-    return true;
-  });
+  const visible = useMemo(() => {
+    const filtered = vendors.filter((vendor) => {
+      const standBits = vendor.forms
+        .map((form) => `${form.stand?.standNumber ?? ""} ${form.stand?.sponsorCompanyName ?? ""}`)
+        .join(" ");
+      const haystack = [
+        vendor.companyName,
+        vendor.contactName,
+        vendor.email,
+        vendor.reference,
+        vendor.standNumber,
+        vendor.sponsorCompanyName,
+        standBits,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      if (q.trim() && !haystack.includes(q.trim().toLowerCase())) return false;
+      if (filter !== "all" && vendorState(vendor) !== filter) return false;
+      return true;
+    });
+    // API already sorts by recent activity; keep that order after filtering.
+    return filtered;
+  }, [vendors, q, filter]);
 
   return (
     <div>
@@ -106,7 +133,7 @@ export function EventProgressBoard({ vendors }: { vendors: VendorProgress[] }) {
       <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center">
         <input
           className={`${inputClass} lg:max-w-sm`}
-          placeholder="Search vendor, contact, or email"
+          placeholder="Search contractor, stand, or sponsor"
           value={q}
           onChange={(event) => setQ(event.target.value)}
           aria-label="Search companies"
@@ -170,12 +197,35 @@ function FilterButton({
   );
 }
 
+function Detail({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0">
+      <dt className="eyebrow">{label}</dt>
+      <dd className="mt-1 break-words text-sm font-medium leading-5 text-[var(--heading)]">{value}</dd>
+    </div>
+  );
+}
+
 function VendorCard({ vendor }: { vendor: VendorProgress }) {
   const forms = activeForms(vendor);
   const filled = forms.reduce((sum, form) => sum + form.filledCount, 0);
   const total = forms.reduce((sum, form) => sum + form.fieldCount, 0);
   const done = percent(filled, total);
   const initial = vendor.companyName.trim().charAt(0).toUpperCase() || "V";
+  const standNumber =
+    vendor.standNumber ||
+    forms.map((form) => form.stand?.standNumber).filter(Boolean).join(", ") ||
+    "";
+  const sponsorName =
+    vendor.sponsorCompanyName ||
+    forms.map((form) => form.stand?.sponsorCompanyName).filter(Boolean).join("; ") ||
+    "";
+  const activity = latestActivityAt({
+    updatedAt: vendor.lastActivityAt || vendor.updatedAt,
+    submittedAt: forms.map((form) => form.submittedAt).find(Boolean) ?? null,
+    createdAt: vendor.createdAt,
+  });
+  const createdBase = vendor.createdAt || forms[0]?.createdAt;
 
   return (
     <article className="panel overflow-hidden">
@@ -210,6 +260,20 @@ function VendorCard({ vendor }: { vendor: VendorProgress }) {
           </div>
         </div>
       </div>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-4 border-b border-border px-4 py-4 sm:grid-cols-4 sm:gap-x-6 sm:px-5">
+        <Detail label="Sponsor name" value={sponsorName || "—"} />
+        <Detail label="Stand number" value={standNumber || "—"} />
+        <Detail label="Contractor name" value={vendor.contactName || "—"} />
+        <div className="min-w-0">
+          <dt className="eyebrow">Created</dt>
+          <dd className="mt-1 whitespace-nowrap text-sm font-medium leading-5 text-[var(--heading)]">
+            <span className="block">{formatDate(activity)}</span>
+            {wasUpdatedAfter(createdBase, vendor.lastActivityAt || vendor.updatedAt) ? (
+              <span className="block text-xs font-normal text-muted">Updated</span>
+            ) : null}
+          </dd>
+        </div>
+      </dl>
       <div className="grid gap-5 p-4 sm:p-5">
         {forms.length === 0 ? <p className="text-sm text-muted">No questionnaire is assigned.</p> : null}
         {forms.map((form) => (
@@ -223,6 +287,8 @@ function VendorCard({ vendor }: { vendor: VendorProgress }) {
 function FormBlock({ form }: { form: FormProgress }) {
   const done = form.fields.filter((field) => field.filled);
   const remaining = form.fields.filter((field) => !field.filled);
+  const standNumber = form.stand?.standNumber?.trim() || "";
+  const sponsorName = form.stand?.sponsorCompanyName?.trim() || "";
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -230,6 +296,12 @@ function FormBlock({ form }: { form: FormProgress }) {
           {form.form.name} v{form.form.versionNumber}
         </h3>
         <StatusBadge status={form.status} />
+        {standNumber || sponsorName ? (
+          <span className="text-sm text-muted">
+            {sponsorName || "Sponsor"}
+            {standNumber ? ` · Stand ${standNumber}` : ""}
+          </span>
+        ) : null}
         <Link className="text-sm font-medium text-brand hover:underline" href={`/admin/reviews/${form.id}`}>
           Open submission
         </Link>
