@@ -14,7 +14,7 @@ import { ShareLinkDialog } from "@/components/share-link-dialog";
 type QueueItem = {
   id: string;
   status: string;
-  vendor: { companyName: string; contactName: string; email: string };
+  vendor: { companyName: string; contactName: string; email: string; phone: string };
   exhibition: { name: string };
   form: { name: string };
   stand: { standNumber: string; sponsorCompanyName: string } | null;
@@ -101,9 +101,10 @@ export default function ReviewsPage() {
             <tr>
               <th>Sponsor name</th>
               <th>Stand number</th>
-              <th>Contractor name</th>
               <th>Contractor company name</th>
+              <th>Contractor name</th>
               <th>Email</th>
+              <th>Mobile number</th>
               <th>Status</th>
               {canExport ? <th>Action</th> : null}
             </tr>
@@ -113,15 +114,20 @@ export default function ReviewsPage() {
               <tr key={row.id}>
                 <td data-label="Sponsor name">{row.stand?.sponsorCompanyName || "—"}</td>
                 <td data-label="Stand number">{row.stand?.standNumber || "—"}</td>
-                <td data-label="Contractor name">{row.vendor.contactName || "—"}</td>
                 <td data-label="Contractor company name">
                   <Link className="font-medium underline" href={`/admin/reviews/${row.id}`}>
                     {row.vendor.companyName}
                   </Link>
                 </td>
+                <td data-label="Contractor name">{row.vendor.contactName || "—"}</td>
                 <td data-label="Email">
                   <span className="block max-w-[16rem] truncate" title={row.vendor.email || undefined}>
                     {row.vendor.email || "—"}
+                  </span>
+                </td>
+                <td data-label="Mobile number">
+                  <span className="block max-w-[12rem] truncate" title={row.vendor.phone || undefined}>
+                    {row.vendor.phone || "—"}
                   </span>
                 </td>
                 <td data-label="Status">

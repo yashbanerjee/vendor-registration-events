@@ -41,8 +41,8 @@ const ANY = "*";
 const MAIN_COLUMNS: GridColumn[] = [
   { id: "sponsor", title: "Sponsor / Exhibitor name", group: "main", read: (row) => row.sponsor },
   { id: "stand", title: "Stand number", group: "main", read: (row) => row.standNumber },
-  { id: "contractor", title: "Contractor name", group: "main", read: (row) => row.contractorName },
   { id: "company", title: "Contractor company name", group: "main", read: (row) => row.companyName },
+  { id: "contractor", title: "Contractor name", group: "main", read: (row) => row.contractorName },
   { id: "email", title: "Email", group: "main", read: (row) => row.email },
   { id: "phone", title: "Mobile number", group: "main", read: (row) => row.phone },
 ];

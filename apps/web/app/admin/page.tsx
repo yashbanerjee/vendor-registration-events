@@ -18,6 +18,7 @@ type HomeRow = {
   contactName: string;
   companyName: string;
   email: string;
+  phone: string;
   status: string;
   submittedAt?: string | null;
   deadline?: string | null;
@@ -85,12 +86,12 @@ function DashboardView() {
       <StatGrid>
         <StatCard label="Total sponsors" value={counts?.totalSponsors ?? "—"} />
         <StatCard label="Contractors registered" value={counts?.contractorsRegistered ?? "—"} />
-        <StatCard label="Verified contractors" value={counts?.verifiedContractors ?? "—"} />
+        <StatCard label="Design file uploaded" value={counts?.renders3dUploaded ?? "—"} />
+        <StatCard label="Power form" value={counts?.powerFormsSubmitted ?? "—"} />
+        <StatCard label="Approved" value={counts?.verifiedContractors ?? "—"} />
         <StatCard label="Waiting for review" value={counts?.waitingForReview ?? "—"} />
-        <StatCard label="Rerequested" value={counts?.rerequested ?? "—"} />
-        <StatCard label="Form not started" value={counts?.formNotStarted ?? "—"} />
-        <StatCard label="Power forms submitted" value={counts?.powerFormsSubmitted ?? "—"} />
-        <StatCard label="3D render uploaded" value={counts?.renders3dUploaded ?? "—"} />
+        <StatCard label="Request for resubmit" value={counts?.rerequested ?? "—"} />
+        <StatCard label="Not started" value={counts?.formNotStarted ?? "—"} />
       </StatGrid>
       <div className="mt-5 grid gap-5">
         <section className="min-w-0">
@@ -101,9 +102,10 @@ function DashboardView() {
                 <tr>
                   <th>Sponsor name</th>
                   <th>Stand number</th>
-                  <th>Contractor name</th>
                   <th>Contractor company name</th>
+                  <th>Contractor name</th>
                   <th>Email</th>
+                  <th>Mobile number</th>
                   {canExport ? <th>Action</th> : null}
                 </tr>
               </thead>
@@ -114,15 +116,20 @@ function DashboardView() {
                     <tr key={row.id} className={waiting ? "bg-[var(--badge-warning-bg)]" : undefined}>
                       <td data-label="Sponsor name">{row.sponsorCompanyName || "—"}</td>
                       <td data-label="Stand number">{row.standNumber || "—"}</td>
-                      <td data-label="Contractor name">{row.contactName || "—"}</td>
                       <td data-label="Contractor company name">
                         <Link className="font-medium underline" href={`/admin/reviews/${row.id}`}>
                           {row.companyName}
                         </Link>
                       </td>
+                      <td data-label="Contractor name">{row.contactName || "—"}</td>
                       <td data-label="Email">
                         <span className="block max-w-[16rem] truncate" title={row.email || undefined}>
                           {row.email || "—"}
+                        </span>
+                      </td>
+                      <td data-label="Mobile number">
+                        <span className="block max-w-[12rem] truncate" title={row.phone || undefined}>
+                          {row.phone || "—"}
                         </span>
                       </td>
                       {canExport ? (
@@ -170,9 +177,10 @@ function DashboardView() {
                 <tr>
                   <th>Sponsor name</th>
                   <th>Stand number</th>
-                  <th>Contractor name</th>
                   <th>Contractor company name</th>
+                  <th>Contractor name</th>
                   <th>Email</th>
+                  <th>Mobile number</th>
                 </tr>
               </thead>
               <tbody>
@@ -180,15 +188,20 @@ function DashboardView() {
                   <tr key={row.id}>
                     <td data-label="Sponsor name">{row.sponsorCompanyName || "—"}</td>
                     <td data-label="Stand number">{row.standNumber || "—"}</td>
-                    <td data-label="Contractor name">{row.contactName || "—"}</td>
                     <td data-label="Contractor company name">
                       <Link className="font-medium underline" href={`/admin/vendors/${row.vendorId}`}>
                         {row.companyName}
                       </Link>
                     </td>
+                    <td data-label="Contractor name">{row.contactName || "—"}</td>
                     <td data-label="Email">
                       <span className="block max-w-[16rem] truncate" title={row.email || undefined}>
                         {row.email || "—"}
+                      </span>
+                    </td>
+                    <td data-label="Mobile number">
+                      <span className="block max-w-[12rem] truncate" title={row.phone || undefined}>
+                        {row.phone || "—"}
                       </span>
                     </td>
                   </tr>

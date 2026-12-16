@@ -1280,6 +1280,7 @@ export class WorkflowService {
               companyName: true,
               contactName: true,
               email: true,
+              phone: true,
               standNumber: true,
               sponsorCompanyName: true,
             },
@@ -1317,6 +1318,7 @@ export class WorkflowService {
             companyName: row.vendor.companyName,
             contactName: row.vendor.contactName,
             email: row.vendor.email,
+            phone: row.vendor.phone,
           },
           stand: {
             standNumber: row.vendorStand?.standNumber || row.vendor.standNumber || "",
