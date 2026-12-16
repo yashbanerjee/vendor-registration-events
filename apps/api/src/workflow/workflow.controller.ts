@@ -29,6 +29,12 @@ export class WorkflowController {
     return this.workflow.reviewQueue(request.user!);
   }
 
+  @Get("reviews/unread-count")
+  @RequirePermissions(PERMISSIONS.submissionsReview)
+  unreadCount(@Req() request: AuthedRequest) {
+    return this.workflow.reviewUnreadCount(request.user!);
+  }
+
   @Get("reviews/incomplete")
   @RequirePermissions(PERMISSIONS.submissionsReview)
   incomplete(@Req() request: AuthedRequest) {

@@ -21,6 +21,8 @@ export type NavItem = {
   permission?: string[];
   /** Shown only to the Administrator. */
   adminOnly?: boolean;
+  /** Unread / attention count shown beside the label (Gmail-style). */
+  badge?: number;
 };
 
 // Every page fills the space beside the sidebar at any screen size; the gutters match the top bar's.
@@ -238,16 +240,28 @@ function NavLinks({
               onClick={onNavigate}
               className={cn(
                 // Capitals with wide tracking, like the parent site's nav. The current page gets a blue edge.
-                "flex items-center gap-3 rounded-md px-3 py-2.5 text-[0.7rem] font-medium uppercase tracking-[0.12em] transition-colors",
+                "relative flex items-center gap-3 rounded-md px-3 py-2.5 text-[0.7rem] font-medium uppercase tracking-[0.12em] transition-colors",
                 collapsed ? "md:justify-center md:px-0" : "",
                 active
                   ? "bg-[color-mix(in_srgb,var(--brand)_13%,transparent)] font-bold text-[var(--heading)] shadow-[inset_2px_0_0_var(--brand)] [&_svg]:text-brand"
                   : "text-[var(--nav-link)] hover:bg-[var(--hover)] hover:text-[var(--heading)]",
                 item.secondary && !active ? "text-muted" : "",
+                item.badge && item.badge > 0 && !active ? "font-bold text-[var(--heading)]" : "",
               )}
             >
               {item.icon}
-              <span className={collapsed ? "md:sr-only" : ""}>{item.label}</span>
+              <span className={cn("min-w-0 flex-1 truncate", collapsed ? "md:sr-only" : "")}>{item.label}</span>
+              {item.badge && item.badge > 0 ? (
+                <span
+                  className={cn(
+                    "inline-flex min-w-5 items-center justify-center rounded-full bg-brand px-1.5 text-[0.65rem] font-bold leading-5 text-white",
+                    collapsed ? "md:absolute md:right-1 md:top-1 md:min-w-4 md:px-1 md:text-[0.55rem] md:leading-4" : "",
+                  )}
+                  aria-label={`${item.badge} unread`}
+                >
+                  {item.badge > 99 ? "99+" : item.badge}
+                </span>
+              ) : null}
             </Link>
           </div>
         );

@@ -188,22 +188,42 @@ export class PlatformService {
             approved: count("APPROVED"),
           },
           byStatus: grouped.map((row) => ({ status: row.status, count: row._count._all })),
-          recentSubmissions: recent.map((row) => ({
-            id: row.id,
-            vendorId: row.vendorId,
-            sponsorCompanyName: row.vendorStand?.sponsorCompanyName || row.vendor.sponsorCompanyName || "",
-            standNumber: row.vendorStand?.standNumber || row.vendor.standNumber || "",
-            contactName: row.vendor.contactName || "",
-            companyName: row.vendor.companyName,
-            email: row.vendor.email || "",
-            phone: row.vendor.phone || "",
-            vendor: row.vendor.companyName,
-            form: row.formVersion.template.name,
-            status: row.status,
-            submittedAt: row.submittedAt,
-            createdAt: row.createdAt,
-            updatedAt: row.updatedAt,
-          })),
+          recentSubmissions: await (async () => {
+            const reviewStatuses = new Set(["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW", "CORRECTION_REQUESTED"]);
+            const readable = recent.filter((row) => reviewStatuses.has(row.status));
+            const reads = readable.length
+              ? await tx.assignmentRead.findMany({
+                  where: {
+                    organizationId,
+                    userId: user.id,
+                    assignmentId: { in: readable.map((row) => row.id) },
+                  },
+                  select: { assignmentId: true, readAt: true },
+                })
+              : [];
+            const readAt = new Map(reads.map((row) => [row.assignmentId, row.readAt.getTime()] as const));
+            return recent.map((row) => {
+              const seen = readAt.get(row.id);
+              const unread = reviewStatuses.has(row.status) && (seen === undefined || seen < row.updatedAt.getTime());
+              return {
+                id: row.id,
+                vendorId: row.vendorId,
+                sponsorCompanyName: row.vendorStand?.sponsorCompanyName || row.vendor.sponsorCompanyName || "",
+                standNumber: row.vendorStand?.standNumber || row.vendor.standNumber || "",
+                contactName: row.vendor.contactName || "",
+                companyName: row.vendor.companyName,
+                email: row.vendor.email || "",
+                phone: row.vendor.phone || "",
+                vendor: row.vendor.companyName,
+                form: row.formVersion.template.name,
+                status: row.status,
+                submittedAt: row.submittedAt,
+                createdAt: row.createdAt,
+                updatedAt: row.updatedAt,
+                unread,
+              };
+            });
+          })(),
           deadlines: deadlines.map((row) => ({
             id: row.id,
             vendorId: row.vendorId,

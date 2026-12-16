@@ -46,7 +46,19 @@ export default function ReviewDetailPage() {
   const params = useParams<{ id: string }>();
   const client = useQueryClient();
   const can = useCan();
-  const query = useQuery({ queryKey: ["assignment", params.id], queryFn: () => api<Review>(`/assignments/${params.id}`) });
+  const query = useQuery({
+    queryKey: ["assignment", params.id],
+    queryFn: async () => {
+      const result = await api<Review>(`/assignments/${params.id}`);
+      // Opening the form marks it read for this admin — refresh list badges.
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["reviews"] }),
+        client.invalidateQueries({ queryKey: ["reviews", "unread-count"] }),
+        client.invalidateQueries({ queryKey: ["dashboard"] }),
+      ]);
+      return result;
+    },
+  });
   const [marked, setMarked] = useState<Record<string, boolean>>({});
   const [comments, setComments] = useState<Record<string, string>>({});
   const [attached, setAttached] = useState<Record<string, AttachedFile[]>>({});

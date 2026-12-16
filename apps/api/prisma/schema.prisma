@@ -147,6 +147,7 @@ model Organization {
   shareLinks            ShareLink[]
   correctionAttachments CorrectionAttachment[]
   vendorStands          VendorStand[]
+  assignmentReads       AssignmentRead[]
 
   @@map("organizations")
 }
@@ -205,6 +206,7 @@ model User {
   mfa           MfaSecret?
   mfaChallenges MfaChallenge[]
   notifications Notification[]
+  assignmentReads AssignmentRead[]
 
   @@unique([organizationId, id])
   @@unique([email])
@@ -643,6 +645,7 @@ model FormAssignment {
   documents    Document[]
   shareLinks   ShareLink[]
   correctionAttachments CorrectionAttachment[]
+  reads        AssignmentRead[]
 
   @@unique([organizationId, id])
   @@index([organizationId, status])
@@ -650,6 +653,26 @@ model FormAssignment {
   @@index([vendorId, exhibitionId, formVersionId])
   @@index([vendorStandId])
   @@map("form_assignments")
+}
+
+/// Per-admin read state for a submitted form (Gmail-style unread until that user opens it).
+model AssignmentRead {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  assignmentId   String   @map("assignment_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  readAt         DateTime @map("read_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization   @relation(fields: [organizationId], references: [id])
+  assignment   FormAssignment @relation(fields: [organizationId, assignmentId], references: [organizationId, id], onDelete: Cascade)
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([assignmentId, userId])
+  @@index([organizationId, userId])
+  @@index([userId, readAt])
+  @@map("assignment_reads")
 }
 
 model Invitation {

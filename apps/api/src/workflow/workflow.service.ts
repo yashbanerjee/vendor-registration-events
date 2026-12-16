@@ -223,9 +223,13 @@ export class WorkflowService {
     const row = await this.tenant.transaction(user.organizationId, async (tx) => {
       const assignment = await this.load(tx, user, id);
       await this.adoptLatestPublished(tx, assignment);
+      // Admins opening a submission marks it read for that user only (Gmail-style).
+      if (!user.vendorId) {
+        await this.markAssignmentRead(tx, user, assignment.id, assignment.updatedAt);
+      }
       return assignment;
     });
-    return { data: this.present(row, Boolean(user.vendorId)) };
+    return { data: { ...this.present(row, Boolean(user.vendorId)), unread: false } };
   }
 
   async assign(user: AuthContext, body: unknown) {
@@ -1247,8 +1251,8 @@ export class WorkflowService {
   }
 
   async reviewQueue(user: AuthContext) {
-    const rows = await this.tenant.transaction(user.organizationId, (tx) =>
-      tx.formAssignment.findMany({
+    const rows = await this.tenant.transaction(user.organizationId, async (tx) => {
+      const assignments = await tx.formAssignment.findMany({
         where: {
           organizationId: user.organizationId,
           // Keep re-requested forms visible — status shows "Needs changes" until they resubmit.
@@ -1258,9 +1262,37 @@ export class WorkflowService {
         include: assignmentInclude,
         orderBy: [{ updatedAt: "desc" }, { submittedAt: "desc" }],
         take: 100,
-      }),
-    );
-    return { data: rows.map((row) => this.present(row, false)) };
+      });
+      const unreadById = await this.unreadMap(
+        tx,
+        user.organizationId,
+        user.id,
+        assignments.map((row) => ({ id: row.id, updatedAt: row.updatedAt })),
+      );
+      return assignments.map((row) => ({
+        ...this.present(row, false),
+        unread: unreadById.get(row.id) ?? true,
+      }));
+    });
+    const unreadCount = rows.filter((row) => row.unread).length;
+    return { data: rows, unreadCount };
+  }
+
+  async reviewUnreadCount(user: AuthContext) {
+    const count = await this.tenant.transaction(user.organizationId, async (tx) => {
+      const assignments = await tx.formAssignment.findMany({
+        where: {
+          organizationId: user.organizationId,
+          status: { in: ["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW", "CORRECTION_REQUESTED"] },
+          vendor: { archivedAt: null, hidden: false },
+        },
+        select: { id: true, updatedAt: true },
+        take: 500,
+      });
+      const unreadById = await this.unreadMap(tx, user.organizationId, user.id, assignments);
+      return [...unreadById.values()].filter(Boolean).length;
+    });
+    return { data: { unreadCount: count } };
   }
 
   /** Contractors who were invited or started but have not submitted yet. */
@@ -1930,6 +1962,50 @@ export class WorkflowService {
       createdAt: assignment.createdAt,
       updatedAt: assignment.updatedAt,
     };
+  }
+
+  private async markAssignmentRead(
+    tx: Tx,
+    user: AuthContext,
+    assignmentId: string,
+    activityAt: Date,
+  ) {
+    const readAt = activityAt.getTime() > Date.now() ? activityAt : new Date();
+    await tx.assignmentRead.upsert({
+      where: { assignmentId_userId: { assignmentId, userId: user.id } },
+      create: {
+        organizationId: user.organizationId,
+        assignmentId,
+        userId: user.id,
+        readAt,
+      },
+      update: { readAt },
+    });
+  }
+
+  /** Map of assignmentId → unread for this admin. Missing receipts count as unread. */
+  private async unreadMap(
+    tx: Tx,
+    organizationId: string,
+    userId: string,
+    assignments: { id: string; updatedAt: Date }[],
+  ) {
+    const result = new Map<string, boolean>();
+    if (!assignments.length) return result;
+    const reads = await tx.assignmentRead.findMany({
+      where: {
+        organizationId,
+        userId,
+        assignmentId: { in: assignments.map((row) => row.id) },
+      },
+      select: { assignmentId: true, readAt: true },
+    });
+    const readAt = new Map(reads.map((row) => [row.assignmentId, row.readAt.getTime()] as const));
+    for (const assignment of assignments) {
+      const seen = readAt.get(assignment.id);
+      result.set(assignment.id, seen === undefined || seen < assignment.updatedAt.getTime());
+    }
+    return result;
   }
 }
 

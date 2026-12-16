@@ -14,6 +14,7 @@ import { ShareLinkDialog } from "@/components/share-link-dialog";
 type QueueItem = {
   id: string;
   status: string;
+  unread?: boolean;
   vendor: { companyName: string; contactName: string; email: string; phone: string };
   exhibition: { name: string };
   form: { name: string };
@@ -65,8 +66,12 @@ export default function ReviewsPage() {
     }
   }
   const [form, setForm] = useState({ vendorId: "", exhibitionId: "", formVersionId: "", deadline: "" });
-  const queue = useQuery({ queryKey: ["reviews"], queryFn: () => api<{ data: QueueItem[] }>("/reviews") });
+  const queue = useQuery({
+    queryKey: ["reviews"],
+    queryFn: () => api<{ data: QueueItem[]; unreadCount?: number }>("/reviews"),
+  });
   const reviews = usePagedRows(queue.data?.data ?? []);
+  const unreadCount = queue.data?.unreadCount ?? queue.data?.data.filter((row) => row.unread).length ?? 0;
   const vendors = useQuery({ queryKey: ["vendors", "assign"], queryFn: () => api<{ data: Option[] }>("/vendors?limit=100"), enabled: open });
   const exhibitions = useQuery({ queryKey: ["exhibitions"], queryFn: () => api<{ data: Option[] }>("/exhibitions"), enabled: open });
   const forms = useQuery({ queryKey: ["forms"], queryFn: () => api<{ data: Option[] }>("/forms"), enabled: open });
@@ -79,7 +84,11 @@ export default function ReviewsPage() {
     <div>
       <PageHeader
         title="Check answers"
-        description="Open a vendor to accept their form, or ask them to fix something."
+        description={
+          unreadCount
+            ? `${unreadCount} unread · Open a submission to mark it checked for you.`
+            : "Open a vendor to accept their form, or ask them to fix something."
+        }
         actions={canSend || canExport ? (
           <div className="flex flex-wrap items-center gap-2">
             {canExport ? (
@@ -114,8 +123,13 @@ export default function ReviewsPage() {
           </thead>
           <tbody>
             {reviews.rows.map((row) => (
-              <tr key={row.id}>
-                <td data-label="Sponsor name">{row.stand?.sponsorCompanyName || "—"}</td>
+              <tr key={row.id} className={row.unread ? "bg-[var(--badge-info-bg)] font-semibold" : undefined}>
+                <td data-label="Sponsor name">
+                  <span className="inline-flex items-center gap-2">
+                    {row.unread ? <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-brand" aria-label="Unread" /> : null}
+                    {row.stand?.sponsorCompanyName || "—"}
+                  </span>
+                </td>
                 <td data-label="Stand number">{row.stand?.standNumber || "—"}</td>
                 <td data-label="Contractor company name">
                   <Link className="font-medium underline" href={`/admin/reviews/${row.id}`}>

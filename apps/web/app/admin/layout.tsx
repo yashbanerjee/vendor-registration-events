@@ -1,12 +1,15 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ClipboardCheck, ClipboardList, Clock3, Download, FilePenLine, Files, History, LayoutDashboard, Lock, Mail, Settings, Store, Table2, Tickets, UsersRound, Workflow, Zap } from "lucide-react";
+import { useMemo } from "react";
 import { usePathname } from "next/navigation";
+import { api } from "@/lib/api";
 import { ShellFrame, type NavItem } from "@/components/shell";
 import { PageHeader } from "@/components/ui";
 import { useCan, useIsAdmin } from "@/lib/permissions";
 
-const items: NavItem[] = [
+const BASE_ITEMS: NavItem[] = [
   { href: "/admin", label: "Home", icon: <LayoutDashboard size={16} /> },
   { href: "/admin/exhibitions", label: "Events", icon: <Tickets size={16} />, permission: ["exhibitions.read"] },
   { href: "/admin/vendors", label: "Contractors", icon: <Store size={16} />, permission: ["vendors.read"] },
@@ -67,6 +70,24 @@ function AccessGate({ children }: { children: React.ReactNode }) {
 }
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
+  const can = useCan();
+  const canReview = can("submissions.review");
+  const unread = useQuery({
+    queryKey: ["reviews", "unread-count"],
+    queryFn: () => api<{ data: { unreadCount: number } }>("/reviews/unread-count"),
+    enabled: canReview,
+    refetchInterval: 60_000,
+  });
+  const items = useMemo(
+    () =>
+      BASE_ITEMS.map((item) =>
+        item.href === "/admin/reviews"
+          ? { ...item, badge: unread.data?.data.unreadCount ?? 0 }
+          : item,
+      ),
+    [unread.data?.data.unreadCount],
+  );
+
   return (
     <ShellFrame items={items} home="/admin">
       <AccessGate>{children}</AccessGate>

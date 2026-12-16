@@ -21,6 +21,7 @@ type HomeRow = {
   email: string;
   phone: string;
   status: string;
+  unread?: boolean;
   submittedAt?: string | null;
   deadline?: string | null;
   createdAt?: string | null;
@@ -117,8 +118,22 @@ function DashboardView() {
                 {submissions.rows.map((row) => {
                   const waiting = row.status === "SUBMITTED_PENDING_REVIEW" || row.status === "RESUBMITTED_PENDING_REVIEW";
                   return (
-                    <tr key={row.id} className={waiting ? "bg-[var(--badge-warning-bg)]" : undefined}>
-                      <td data-label="Sponsor name">{row.sponsorCompanyName || "—"}</td>
+                    <tr
+                      key={row.id}
+                      className={
+                        row.unread
+                          ? "bg-[var(--badge-info-bg)] font-semibold"
+                          : waiting
+                            ? "bg-[var(--badge-warning-bg)]"
+                            : undefined
+                      }
+                    >
+                      <td data-label="Sponsor name">
+                        <span className="inline-flex items-center gap-2">
+                          {row.unread ? <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-brand" aria-label="Unread" /> : null}
+                          {row.sponsorCompanyName || "—"}
+                        </span>
+                      </td>
                       <td data-label="Stand number">{row.standNumber || "—"}</td>
                       <td data-label="Contractor company name">
                         <Link className="font-medium underline" href={`/admin/reviews/${row.id}`}>
