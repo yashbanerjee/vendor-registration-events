@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, ClipboardCheck, ClipboardList, Download, FilePenLine, Files, History, LayoutDashboard, Lock, Mail, Settings, Store, Table2, Tickets, UsersRound, Workflow } from "lucide-react";
+import { AlertTriangle, ClipboardCheck, ClipboardList, Download, FilePenLine, Files, History, LayoutDashboard, Lock, Mail, Settings, Store, Table2, Tickets, UsersRound, Workflow, Zap } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { ShellFrame, type NavItem } from "@/components/shell";
 import { PageHeader } from "@/components/ui";
@@ -12,6 +12,7 @@ const items: NavItem[] = [
   { href: "/admin/vendors", label: "Contractors", icon: <Store size={16} />, permission: ["vendors.read"] },
   { href: "/admin/forms", label: "Forms", icon: <Workflow size={16} />, permission: ["forms.read"] },
   { href: "/admin/reviews", label: "Check answers", icon: <ClipboardCheck size={16} />, permission: ["submissions.review"] },
+  { href: "/admin/power-orders", label: "Power orders", icon: <Zap size={16} />, permission: ["submissions.review"] },
   { href: "/admin/documents", label: "Files", icon: <Files size={16} />, secondary: true, permission: ["documents.read"] },
   { href: "/admin/submissions", label: "All answers", icon: <ClipboardList size={16} />, secondary: true, permission: ["submissions.read"] },
   { href: "/admin/contractor-data", label: "Contractor data", icon: <Table2 size={16} />, secondary: true, permission: ["submissions.read"] },
@@ -31,6 +32,7 @@ const ROUTE_ACCESS: { prefix: string; permission: string[] }[] = [
   { prefix: "/admin/imports", permission: ["vendors.import"] },
   { prefix: "/admin/forms", permission: ["forms.read"] },
   { prefix: "/admin/reviews", permission: ["submissions.review", "submissions.read"] },
+  { prefix: "/admin/power-orders", permission: ["submissions.review", "submissions.read"] },
   { prefix: "/admin/documents", permission: ["documents.read"] },
   { prefix: "/admin/submissions", permission: ["submissions.read"] },
   { prefix: "/admin/contractor-data", permission: ["submissions.read"] },

@@ -19,6 +19,8 @@ export type EmailTemplateKey =
   | "packet"
   | "packet-assign"
   | "packet-reupload"
+  | "packet-urgent"
+  | "packet-submitted-admin"
   | "invitations-queued";
 
 export type EmailTemplateAudience = "vendor" | "admin";
@@ -349,6 +351,39 @@ export const EMAIL_TEMPLATES: EmailTemplateDefinition[] = [
     ],
   },
   {
+    key: "packet-urgent",
+    label: "Urgent PDF form request",
+    description: "Urgent request for contractors to download, fill, and upload a PDF (for example Electrical Power Supply Order).",
+    audience: "vendor",
+    actionLabel: "Upload filled PDF now",
+    subject: "URGENT: {{formName}} – please submit immediately – {{exhibitionName}}",
+    title: "URGENT: {{formName}} required now",
+    body: "Dear {{companyName}},\n\nThis is an URGENT request from the {{exhibitionName}} administration team.\n\nPlease download the attached {{formName}}, complete it for your stand(s), and upload the filled PDF through the contractor portal as soon as possible.\n\nAction required:\n1. Download the attached PDF (also available in your portal).\n2. Fill it in completely.\n3. Open the secure upload link below and upload the filled PDF, then press Send.\n\nDelay in submitting this form may affect stand power supply and participation approvals.\n\nThank you for your immediate attention.\n\nBest regards,\nExhibition Administration Team\n{{exhibitionName}}",
+    variables: [
+      { key: "companyName", label: "Contractor company name" },
+      { key: "exhibitionName", label: "Event name" },
+      { key: "formName", label: "PDF form name" },
+    ],
+  },
+  {
+    key: "packet-submitted-admin",
+    label: "PDF form submitted (admin)",
+    description: "Sent to organizers when a contractor submits an exhibition PDF form.",
+    audience: "admin",
+    actionLabel: "Open uploaded PDFs",
+    subject: "{{formName}} received from {{companyName}}",
+    title: "PDF form submitted",
+    body: "{{companyName}} ({{email}}) submitted {{formName}} for {{exhibitionName}}.\n\nStand(s): {{standNumber}}\nSponsor / exhibitor: {{sponsorCompanyName}}\n\nOpen the admin Power orders list to download the filled PDF.",
+    variables: [
+      { key: "companyName", label: "Contractor company name" },
+      { key: "email", label: "Contractor email" },
+      { key: "formName", label: "PDF form name" },
+      { key: "exhibitionName", label: "Event name" },
+      { key: "standNumber", label: "Stand number(s)" },
+      { key: "sponsorCompanyName", label: "Sponsor / exhibitor" },
+    ],
+  },
+  {
     key: "invitations-queued",
     label: "Bulk invitations queued (admin)",
     description: "Sent to the organizer after a bulk invitation starts.",
@@ -372,6 +407,7 @@ const adminKeyByTemplate: Record<string, EmailTemplateKey> = {
   approved: "approved-admin",
   rejected: "rejected-admin",
   "submission-ack": "submission-admin",
+  "packet-submitted-admin": "packet-submitted-admin",
   "invitations-queued": "invitations-queued",
 };
 

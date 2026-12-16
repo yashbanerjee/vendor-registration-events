@@ -301,7 +301,11 @@ export class PacketsService {
       const form = await this.vendorForm(tx, user.organizationId, vendorId, formId);
       const current = await tx.exhibitionFormReturn.findFirst({
         where: { exhibitionFormId: form.id, vendorId, organizationId: user.organizationId },
-        include: { files: true },
+        include: {
+          files: true,
+          vendor: { select: { companyName: true, email: true, standNumber: true, sponsorCompanyName: true } },
+          form: { include: { exhibition: { select: { name: true } } } },
+        },
       });
       if (!current?.storageKey) throw new ConflictException("Upload the filled PDF before submitting.");
       if (current.status === "SUBMITTED") throw new ConflictException("This form is already with the reviewer.");
@@ -327,8 +331,91 @@ export class PacketsService {
         resourceId: current.id,
         vendorId,
       });
+      await this.notifyAdminsOfSubmit(tx, user.organizationId, {
+        returnId: current.id,
+        formName: form.name,
+        exhibitionName: current.form.exhibition.name,
+        companyName: current.vendor.companyName,
+        email: current.vendor.email,
+        standNumber: current.vendor.standNumber || "—",
+        sponsorCompanyName: current.vendor.sponsorCompanyName || "—",
+      });
     });
+    await this.flush();
     return this.mine(user);
+  }
+
+  /** Admin list of uploaded / pending exhibition PDF returns (power-order style packets). */
+  async listReturns(user: AuthContext, formId?: string) {
+    return this.tenant.transaction(user.organizationId, async (tx) => {
+      const forms = await tx.exhibitionForm.findMany({
+        where: {
+          organizationId: user.organizationId,
+          ...(formId ? { id: formId } : {}),
+        },
+        orderBy: { createdAt: "desc" },
+        select: {
+          id: true,
+          name: true,
+          filename: true,
+          createdAt: true,
+          exhibition: { select: { id: true, name: true } },
+          returns: {
+            include: {
+              vendor: {
+                select: {
+                  id: true,
+                  reference: true,
+                  companyName: true,
+                  contactName: true,
+                  email: true,
+                  standNumber: true,
+                  sponsorCompanyName: true,
+                  stands: {
+                    orderBy: { sortOrder: "asc" },
+                    select: { standNumber: true, sponsorCompanyName: true },
+                  },
+                },
+              },
+            },
+            orderBy: [{ submittedAt: "desc" }, { updatedAt: "desc" }],
+          },
+        },
+      });
+      return {
+        data: {
+          forms: forms.map((form) => ({
+            id: form.id,
+            name: form.name,
+            filename: form.filename,
+            createdAt: form.createdAt,
+            exhibition: form.exhibition,
+            returns: form.returns.map((row) => ({
+              id: row.id,
+              status: viewStatus(row.status, row.uploadedAt, row.requestedAt, Boolean(row.filename)),
+              filename: row.filename || "",
+              uploadedAt: row.uploadedAt,
+              submittedAt: row.submittedAt,
+              vendor: {
+                id: row.vendor.id,
+                reference: row.vendor.reference,
+                companyName: row.vendor.companyName,
+                contactName: row.vendor.contactName,
+                email: row.vendor.email,
+                standNumber:
+                  row.vendor.stands.map((stand) => stand.standNumber).filter(Boolean).join(", ") ||
+                  row.vendor.standNumber ||
+                  "",
+                sponsorCompanyName:
+                  row.vendor.stands.map((stand) => stand.sponsorCompanyName).filter(Boolean).join("; ") ||
+                  row.vendor.sponsorCompanyName ||
+                  "",
+              },
+            })),
+          })),
+        },
+      };
+    });
   }
 
   async requestFormReupload(user: AuthContext, returnId: string, body: unknown) {
@@ -491,11 +578,14 @@ export class PacketsService {
       template: EmailTemplateKey;
       vars: Record<string, string | number | undefined | null>;
       idempotencyKey: string;
+      linkPath?: string;
+      attachments?: { storageKey: string; filename: string; mimeType: string }[];
     },
   ) {
     const organization = await tx.organization.findUnique({ where: { id: organizationId }, select: { settings: true } });
     const copy = composeEmailTemplate(message.template, message.vars, parseStored(organization?.settings).emailTemplates);
-    const link = `${env().WEB_ORIGIN.replace(/\/$/, "")}/vendor`;
+    const linkPath = message.linkPath || "/vendor";
+    const link = `${env().WEB_ORIGIN.replace(/\/$/, "")}${linkPath}`;
     await this.outbox.enqueue(tx, {
       organizationId,
       type: "email.packet",
@@ -510,11 +600,87 @@ export class PacketsService {
         text: copy.body,
         actionLabel: copy.actionLabel,
         vars: message.vars,
-        link: "/vendor",
+        link: linkPath,
         actionUrl: link,
+        attachments: message.attachments,
         idempotencyKey: message.idempotencyKey,
       },
     });
+  }
+
+  private async notifyAdminsOfSubmit(
+    tx: Tx,
+    organizationId: string,
+    input: {
+      returnId: string;
+      formName: string;
+      exhibitionName: string;
+      companyName: string;
+      email: string;
+      standNumber: string;
+      sponsorCompanyName: string;
+    },
+  ) {
+    const organization = await tx.organization.findUnique({ where: { id: organizationId }, select: { settings: true } });
+    const copy = composeEmailTemplate(
+      "packet-submitted-admin",
+      {
+        formName: input.formName,
+        exhibitionName: input.exhibitionName,
+        companyName: input.companyName,
+        email: input.email,
+        standNumber: input.standNumber,
+        sponsorCompanyName: input.sponsorCompanyName,
+      },
+      parseStored(organization?.settings).emailTemplates,
+    );
+    const linkPath = "/admin/power-orders";
+    const reviewers = await tx.user.findMany({
+      where: {
+        organizationId,
+        status: "ACTIVE",
+        vendorId: null,
+        roles: { some: { role: { permissions: { some: { permission: { key: "submissions.review" } } } } } },
+      },
+      select: { id: true, email: true },
+    });
+    const extras = env()
+      .SUBMISSION_NOTIFY_EMAILS.split(",")
+      .map((address) => address.trim().toLowerCase())
+      .filter(Boolean);
+    const recipients = new Map<string, { id?: string; email: string }>();
+    for (const reviewer of reviewers) recipients.set(reviewer.email.toLowerCase(), reviewer);
+    for (const address of extras) if (!recipients.has(address)) recipients.set(address, { email: address });
+
+    for (const recipient of recipients.values()) {
+      const key = `packet-submitted:${input.returnId}:${recipient.email.toLowerCase()}`;
+      await this.outbox.enqueue(tx, {
+        organizationId,
+        type: "email.packet",
+        idempotencyKey: key,
+        payload: {
+          to: recipient.email,
+          userId: recipient.id,
+          template: "packet-submitted-admin",
+          audience: "admin",
+          subject: copy.subject,
+          title: copy.title,
+          text: copy.body,
+          actionLabel: copy.actionLabel,
+          vars: {
+            formName: input.formName,
+            exhibitionName: input.exhibitionName,
+            companyName: input.companyName,
+            email: input.email,
+            standNumber: input.standNumber,
+            sponsorCompanyName: input.sponsorCompanyName,
+          },
+          link: linkPath,
+          actionUrl: `${env().WEB_ORIGIN.replace(/\/$/, "")}${linkPath}`,
+          idempotencyKey: key,
+        },
+      });
+    }
   }
 
   private async flush() {

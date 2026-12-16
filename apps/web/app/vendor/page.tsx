@@ -4,13 +4,14 @@ import { fieldAnswers } from "@vmp/shared";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense } from "react";
+import { Suspense, useEffect, useRef } from "react";
 import { api } from "@/lib/api";
 import { vendorErrorMessage } from "@/lib/errors";
 import { ContractorDetailsPopup } from "@/components/contractor-details-popup";
 import { ContractorStandsEditor } from "@/components/contractor-stands-editor";
 import { DeadlineCountdown } from "@/components/deadline-countdown";
 import type { VendorAssignment } from "@/components/vendor-assignment-form";
+import { PacketCard, type Packet } from "@/components/vendor-packets";
 import { Button, EmptyState, ErrorNote, LoadingState, Notice, StatusBadge } from "@/components/ui";
 import { formatBrandName, formatDate } from "@/lib/utils";
 
@@ -23,12 +24,23 @@ export default function VendorHomePage() {
 }
 
 function MasterForm() {
-  const submitted = useSearchParams().get("submitted") === "1";
+  const search = useSearchParams();
+  const submitted = search.get("submitted") === "1";
+  const focusPdf = search.get("pdf");
+  const pdfRef = useRef<HTMLDivElement>(null);
   const assignments = useQuery({ queryKey: ["my-assignments"], queryFn: () => api<{ data: VendorAssignment[] }>("/assignments") });
+  const packets = useQuery({ queryKey: ["my-pdf-forms"], queryFn: () => api<{ data: Packet[] }>("/my/pdf-forms") });
   const forms = (assignments.data?.data ?? []).filter((assignment) => assignment.status !== "REVOKED");
+  const pdfForms = packets.data?.data ?? [];
   const profile = forms[0];
   const loading = assignments.isLoading;
   const failed = assignments.isError;
+
+  useEffect(() => {
+    if (!focusPdf || !pdfForms.length) return;
+    const target = document.getElementById(`pdf-${focusPdf}`);
+    target?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [focusPdf, pdfForms.length]);
 
   return (
     <div className="grid gap-5 [&>*]:min-w-0">
@@ -64,7 +76,21 @@ function MasterForm() {
         </section>
       ) : null}
 
-      {!loading && !failed && forms.length === 0 ? (
+      {pdfForms.length ? (
+        <section ref={pdfRef} className="grid gap-4">
+          <div>
+            <h2 className="text-lg font-semibold text-[var(--heading)]">PDF forms to return</h2>
+            <p className="mt-1 text-sm text-muted">Download the blank PDF, fill it in, upload the completed file, then Send.</p>
+          </div>
+          {pdfForms.map((form) => (
+            <div key={form.id} id={`pdf-${form.id}`}>
+              <PacketCard form={form} onChange={async () => { await packets.refetch(); }} />
+            </div>
+          ))}
+        </section>
+      ) : null}
+
+      {!loading && !failed && forms.length === 0 && pdfForms.length === 0 ? (
         <EmptyState title="No form yet" body="When an organizer assigns your registration form, the fields will appear here." />
       ) : null}
 

@@ -37,6 +37,12 @@ export class PacketsController {
     return this.packets.exhibitionPackets(request.user!, id);
   }
 
+  @Get("pdf-form-returns")
+  @RequirePermissions(PERMISSIONS.submissionsReview)
+  returns(@Req() request: AuthedRequest, @Query("formId") formId?: string) {
+    return this.packets.listReturns(request.user!, formId);
+  }
+
   @Get("my/pdf-forms")
   mine(@Req() request: AuthedRequest) {
     return this.packets.mine(request.user!);
