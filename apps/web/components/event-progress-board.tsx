@@ -38,6 +38,8 @@ export type VendorProgress = {
   forms: FormProgress[];
 };
 
+type StandRow = VendorProgress & { rowKey: string };
+
 type Filter = "all" | "complete" | "partial" | "open" | "none";
 
 function activeForms(vendor: VendorProgress) {
@@ -60,9 +62,37 @@ function percent(filled: number, total: number) {
   return Math.round((filled / total) * 100);
 }
 
+/** One list card per stand when a contractor has several stands / form copies. */
+function expandByStand(vendors: VendorProgress[]): StandRow[] {
+  return vendors.flatMap((vendor) => {
+    const forms = activeForms(vendor);
+    if (forms.length > 1) {
+      return forms.map((form) => ({
+        ...vendor,
+        standNumber: form.stand?.standNumber || "",
+        sponsorCompanyName: form.stand?.sponsorCompanyName || "",
+        lastActivityAt: form.lastActivityAt || vendor.lastActivityAt,
+        forms: [form],
+        rowKey: `${vendor.id}:${form.id}`,
+      }));
+    }
+    const form = forms[0];
+    return [
+      {
+        ...vendor,
+        standNumber: form?.stand?.standNumber || vendor.standNumber || "",
+        sponsorCompanyName: form?.stand?.sponsorCompanyName || vendor.sponsorCompanyName || "",
+        forms,
+        rowKey: `${vendor.id}:${form?.id ?? "none"}`,
+      },
+    ];
+  });
+}
+
 export function EventProgressBoard({ vendors }: { vendors: VendorProgress[] }) {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  const standRows = useMemo(() => expandByStand(vendors), [vendors]);
   const totals = useMemo(() => {
     let filled = 0;
     let total = 0;
@@ -71,7 +101,7 @@ export function EventProgressBoard({ vendors }: { vendors: VendorProgress[] }) {
     let partial = 0;
     let open = 0;
     let none = 0;
-    for (const vendor of vendors) {
+    for (const vendor of standRows) {
       const state = vendorState(vendor);
       if (state === "complete") complete += 1;
       else if (state === "partial") partial += 1;
@@ -84,13 +114,10 @@ export function EventProgressBoard({ vendors }: { vendors: VendorProgress[] }) {
       }
     }
     return { filled, total, requiredOpen, complete, partial, open, none, percent: percent(filled, total) };
-  }, [vendors]);
+  }, [standRows]);
 
   const visible = useMemo(() => {
-    const filtered = vendors.filter((vendor) => {
-      const standBits = vendor.forms
-        .map((form) => `${form.stand?.standNumber ?? ""} ${form.stand?.sponsorCompanyName ?? ""}`)
-        .join(" ");
+    const filtered = standRows.filter((vendor) => {
       const haystack = [
         vendor.companyName,
         vendor.contactName,
@@ -98,7 +125,6 @@ export function EventProgressBoard({ vendors }: { vendors: VendorProgress[] }) {
         vendor.reference,
         vendor.standNumber,
         vendor.sponsorCompanyName,
-        standBits,
       ]
         .filter(Boolean)
         .join(" ")
@@ -107,9 +133,8 @@ export function EventProgressBoard({ vendors }: { vendors: VendorProgress[] }) {
       if (filter !== "all" && vendorState(vendor) !== filter) return false;
       return true;
     });
-    // API already sorts by recent activity; keep that order after filtering.
     return filtered;
-  }, [vendors, q, filter]);
+  }, [standRows, q, filter]);
 
   return (
     <div>
@@ -141,7 +166,7 @@ export function EventProgressBoard({ vendors }: { vendors: VendorProgress[] }) {
         {/* One swipeable row on a phone instead of wrapping onto three lines. */}
         <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 py-0.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
           <FilterButton current={filter} value="all" onSelect={setFilter}>
-            All ({vendors.length})
+            All ({standRows.length})
           </FilterButton>
           <FilterButton current={filter} value="complete" onSelect={setFilter}>
             Complete
@@ -158,12 +183,12 @@ export function EventProgressBoard({ vendors }: { vendors: VendorProgress[] }) {
         </div>
       </div>
 
-      {vendors.length === 0 ? <EmptyState title="No companies yet" body="Add a company, then assign them this event’s form." /> : null}
-      {vendors.length > 0 && visible.length === 0 ? <p className="text-sm text-muted">No companies match this search.</p> : null}
+      {standRows.length === 0 ? <EmptyState title="No companies yet" body="Add a company, then assign them this event’s form." /> : null}
+      {standRows.length > 0 && visible.length === 0 ? <p className="text-sm text-muted">No companies match this search.</p> : null}
 
       <div className="grid gap-3">
         {visible.map((vendor) => (
-          <VendorCard key={vendor.id} vendor={vendor} />
+          <VendorCard key={vendor.rowKey} vendor={vendor} />
         ))}
       </div>
     </div>
@@ -212,14 +237,8 @@ function VendorCard({ vendor }: { vendor: VendorProgress }) {
   const total = forms.reduce((sum, form) => sum + form.fieldCount, 0);
   const done = percent(filled, total);
   const initial = vendor.companyName.trim().charAt(0).toUpperCase() || "V";
-  const standNumber =
-    vendor.standNumber ||
-    forms.map((form) => form.stand?.standNumber).filter(Boolean).join(", ") ||
-    "";
-  const sponsorName =
-    vendor.sponsorCompanyName ||
-    forms.map((form) => form.stand?.sponsorCompanyName).filter(Boolean).join("; ") ||
-    "";
+  const standNumber = vendor.standNumber || forms[0]?.stand?.standNumber || "";
+  const sponsorName = vendor.sponsorCompanyName || forms[0]?.stand?.sponsorCompanyName || "";
   const activity = latestActivityAt({
     updatedAt: vendor.lastActivityAt || vendor.updatedAt,
     submittedAt: forms.map((form) => form.submittedAt).find(Boolean) ?? null,

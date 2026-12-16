@@ -17,14 +17,51 @@ type QueueItem = {
   status: string;
   unread?: boolean;
   vendor: { companyName: string; contactName: string; email: string; phone: string };
-  exhibition: { name: string };
+  exhibition?: { name: string };
   form: { name: string };
   stand: { standNumber: string; sponsorCompanyName: string } | null;
   submittedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  filledCount?: number;
+  fieldCount?: number;
+  percent?: number;
 };
+
+type IncompleteItem = {
+  id: string;
+  status: string;
+  filledCount: number;
+  fieldCount: number;
+  percent: number;
+  form: { name: string };
+  vendor: { companyName: string; contactName: string; email: string; phone: string };
+  stand: { standNumber: string; sponsorCompanyName: string };
+  createdAt: string;
+  updatedAt: string;
+};
+
 type Option = { id: string; name?: string; companyName?: string; code?: string; versions?: { id: string; versionNumber: number }[] };
+
+type StatusFilter = "submitted" | "not-started" | "in-progress";
+
+function matchesSearch(row: QueueItem, needle: string) {
+  if (!needle) return true;
+  return [
+    row.vendor.companyName,
+    row.vendor.contactName,
+    row.vendor.email,
+    row.vendor.phone,
+    row.stand?.standNumber,
+    row.stand?.sponsorCompanyName,
+    row.form.name,
+    row.exhibition?.name,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase()
+    .includes(needle);
+}
 
 export default function ReviewsPage() {
   const client = useQueryClient();
@@ -37,6 +74,8 @@ export default function ReviewsPage() {
   const [error, setError] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
+  const [q, setQ] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("submitted");
 
   const [zippingId, setZippingId] = useState("");
   const [sharing, setSharing] = useState<QueueItem | null>(null);
@@ -68,56 +107,82 @@ export default function ReviewsPage() {
       setExporting(false);
     }
   }
-  const [q, setQ] = useState("");
   const [form, setForm] = useState({ vendorId: "", exhibitionId: "", formVersionId: "", deadline: "" });
   const queue = useQuery({
     queryKey: ["reviews", userId],
     queryFn: () => api<{ data: QueueItem[]; unreadCount?: number }>("/reviews"),
     enabled: Boolean(userId),
   });
+  const incomplete = useQuery({
+    queryKey: ["reviews", "incomplete", userId],
+    queryFn: () => api<{ data: IncompleteItem[] }>("/reviews/incomplete"),
+    enabled: Boolean(userId) && statusFilter !== "submitted",
+  });
+
+  const sourceRows = useMemo(() => {
+    if (statusFilter === "submitted") return queue.data?.data ?? [];
+    const rows = (incomplete.data?.data ?? []).map(
+      (row): QueueItem => ({
+        id: row.id,
+        status: row.status,
+        vendor: row.vendor,
+        form: row.form,
+        stand: row.stand,
+        submittedAt: null,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        filledCount: row.filledCount,
+        fieldCount: row.fieldCount,
+        percent: row.percent,
+      }),
+    );
+    if (statusFilter === "not-started") return rows.filter((row) => row.status === "INVITED");
+    return rows.filter((row) => row.status === "IN_PROGRESS");
+  }, [statusFilter, queue.data?.data, incomplete.data?.data]);
+
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    const rows = queue.data?.data ?? [];
-    if (!needle) return rows;
-    return rows.filter((row) =>
-      [
-        row.vendor.companyName,
-        row.vendor.contactName,
-        row.vendor.email,
-        row.vendor.phone,
-        row.stand?.standNumber,
-        row.stand?.sponsorCompanyName,
-        row.form.name,
-        row.exhibition.name,
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase()
-        .includes(needle),
-    );
-  }, [queue.data?.data, q]);
-  const reviews = usePagedRows(filtered, q);
+    return sourceRows.filter((row) => matchesSearch(row, needle));
+  }, [sourceRows, q]);
+  const reviews = usePagedRows(filtered, `${q}|${statusFilter}`);
   const unreadCount = queue.data?.unreadCount ?? queue.data?.data.filter((row) => row.unread).length ?? 0;
+  const showSubmittedActions = statusFilter === "submitted" && canExport;
+  const loading = statusFilter === "submitted" ? queue.isLoading : incomplete.isLoading;
+  const failed = statusFilter === "submitted" ? queue.isError : incomplete.isError;
+
   const vendors = useQuery({ queryKey: ["vendors", "assign"], queryFn: () => api<{ data: Option[] }>("/vendors?limit=100"), enabled: open });
   const exhibitions = useQuery({ queryKey: ["exhibitions"], queryFn: () => api<{ data: Option[] }>("/exhibitions"), enabled: open });
   const forms = useQuery({ queryKey: ["forms"], queryFn: () => api<{ data: Option[] }>("/forms"), enabled: open });
   const assign = useMutation({
     mutationFn: () => api("/assignments", { method: "POST", body: JSON.stringify({ ...form, deadline: form.deadline ? new Date(form.deadline).toISOString() : undefined }) }),
-    onSuccess: async () => { setOpen(false); setError(""); await client.invalidateQueries({ queryKey: ["reviews"] }); },
+    onSuccess: async () => {
+      setOpen(false);
+      setError("");
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["reviews"] }),
+        client.invalidateQueries({ queryKey: ["reviews", "incomplete"] }),
+      ]);
+    },
     onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not assign the form."),
   });
+
+  const description =
+    statusFilter === "submitted"
+      ? unreadCount
+        ? `${unreadCount} unread for you · Opening a submission marks it checked only for your account — other admins still see it unread.`
+        : "Submitted forms waiting for review. Viewing is private to each admin."
+      : statusFilter === "not-started"
+        ? "Contractors who were invited but have not started filling the form."
+        : "Contractors who started the form but have not submitted it yet.";
+
   return (
     <div>
       <PageHeader
         title="Check answers"
-        description={
-          unreadCount
-            ? `${unreadCount} unread for you · Opening a submission marks it checked only for your account — other admins still see it unread.`
-            : "Open a vendor to accept their form, or ask them to fix something. Viewing is private to each admin."
-        }
-        actions={canSend || canExport ? (
+        description={description}
+        actions={canSend || (canExport && statusFilter === "submitted") ? (
           <div className="flex flex-wrap items-center gap-2">
-            {canExport ? (
+            {canExport && statusFilter === "submitted" ? (
               <Button
                 onClick={() => void exportAnswers()}
                 disabled={exporting || reviews.total === 0}
@@ -140,6 +205,16 @@ export default function ReviewsPage() {
           onChange={(event) => setQ(event.target.value)}
           aria-label="Search check answers"
         />
+        <select
+          className={`${inputClass} sm:max-w-[220px]`}
+          aria-label="Form status filter"
+          value={statusFilter}
+          onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}
+        >
+          <option value="submitted">Submitted</option>
+          <option value="not-started">Not started</option>
+          <option value="in-progress">Started · not submitted</option>
+        </select>
       </FilterBar>
       <div className="table-wrap">
         <table className="data">
@@ -152,8 +227,9 @@ export default function ReviewsPage() {
               <th>Email</th>
               <th>Mobile number</th>
               <th>Status</th>
+              {statusFilter !== "submitted" ? <th>Progress</th> : null}
               <th>Created</th>
-              {canExport ? <th>Action</th> : null}
+              {showSubmittedActions ? <th>Action</th> : null}
             </tr>
           </thead>
           <tbody>
@@ -185,13 +261,21 @@ export default function ReviewsPage() {
                 <td data-label="Status">
                   <StatusBadge status={row.status} />
                 </td>
+                {statusFilter !== "submitted" ? (
+                  <td data-label="Progress">
+                    <span className="font-medium tabular-nums">{row.percent ?? 0}%</span>
+                    <span className="ml-1 text-xs text-muted">
+                      ({row.filledCount ?? 0}/{row.fieldCount ?? 0})
+                    </span>
+                  </td>
+                ) : null}
                 <td data-label="Created" className="whitespace-nowrap">
                   <span className="block">{formatDate(latestActivityAt(row))}</span>
                   {wasUpdatedAfter(row.submittedAt || row.createdAt, row.updatedAt) ? (
                     <span className="block text-xs font-normal text-muted">Updated</span>
                   ) : null}
                 </td>
-                {canExport ? (
+                {showSubmittedActions ? (
                   <td data-label="Action" className="sm:text-right">
                     <Button
                       size="sm"
@@ -217,8 +301,17 @@ export default function ReviewsPage() {
         </table>
       </div>
       <Pager page={reviews.page} pageCount={reviews.pageCount} total={reviews.total} rangeStart={reviews.rangeStart} rangeEnd={reviews.rangeEnd} onPage={reviews.setPage} />
-      {queue.isLoading ? <LoadingState label="Loading review queue…" description="Checking submitted vendor forms." /> : null}
-      {reviews.total === 0 && !queue.isLoading ? <p className="text-sm text-muted sm:mt-3">The queue is empty.</p> : null}
+      {loading ? <LoadingState label="Loading forms…" description="Checking contractor form status." /> : null}
+      <ErrorNote className="mt-3" message={failed ? "Could not load this list." : ""} />
+      {!loading && reviews.total === 0 ? (
+        <p className="text-sm text-muted sm:mt-3">
+          {statusFilter === "submitted"
+            ? "No submitted forms are waiting for review."
+            : statusFilter === "not-started"
+              ? "Every invited contractor has started their form."
+              : "No contractors are mid-form without submitting."}
+        </p>
+      ) : null}
       <Modal open={open} title="Send a form" onClose={() => setOpen(false)}>
         <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); assign.mutate(); }}>
           <ErrorNote message={error} />

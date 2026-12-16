@@ -346,10 +346,22 @@ async function main() {
     { width: 18 },
   ];
 
+  // One Excel row per stand (contractors with 3 stands appear as 3 separate rows).
+  const registeredRows = vendors.flatMap((vendor) => {
+    const stands =
+      vendor.stands.length > 0
+        ? vendor.stands.map((stand) => ({
+            standNumber: stand.standNumber,
+            sponsorCompanyName: stand.sponsorCompanyName,
+          }))
+        : [{ standNumber: vendor.standNumber, sponsorCompanyName: vendor.sponsorCompanyName }];
+    return stands.map((stand) => ({ vendor, stand }));
+  });
+
   addTitleBlock(
     registered,
     "Registered Contractors",
-    `${vendors.length} contractors  ·  Basic registration details  ·  ${fmtDate(generatedAt)}`,
+    `${registeredRows.length} stand rows  ·  ${vendors.length} contractors  ·  ${fmtDate(generatedAt)}`,
     regHeaders.length,
   );
 
@@ -357,16 +369,7 @@ async function main() {
   applyHeaderRow(registered, 4, regHeaders.length);
   registered.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: regHeaders.length } };
 
-  vendors.forEach((vendor, index) => {
-    const stand =
-      vendor.stands.length > 0
-        ? vendor.stands.map((s) => s.standNumber).filter(Boolean).join(", ")
-        : vendor.standNumber;
-    const sponsor =
-      vendor.stands.length > 0
-        ? vendor.stands.map((s) => s.sponsorCompanyName).filter(Boolean).join(", ")
-        : vendor.sponsorCompanyName;
-
+  registeredRows.forEach(({ vendor, stand }, index) => {
     const rowNumber = 5 + index;
     const row = registered.getRow(rowNumber);
     row.values = [
@@ -377,8 +380,8 @@ async function main() {
       vendor.email,
       vendor.additionalEmails.join("; "),
       vendor.phone,
-      stand,
-      sponsor,
+      stand.standNumber,
+      stand.sponsorCompanyName,
       vendor.city,
       vendor.country,
       label(vendor.status),

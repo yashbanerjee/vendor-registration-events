@@ -208,6 +208,10 @@ export class CatalogService {
         include: {
           exhibitions: true,
           categories: { include: { category: { select: { id: true, name: true } } } },
+          stands: {
+            orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+            select: { standNumber: true, sponsorCompanyName: true },
+          },
           assignments: {
             where: { status: { not: "REVOKED" } },
             orderBy: { createdAt: "desc" },

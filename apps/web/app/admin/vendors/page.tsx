@@ -37,11 +37,41 @@ type Vendor = {
   email: string;
   standNumber?: string;
   sponsorCompanyName?: string;
+  stands?: { standNumber: string; sponsorCompanyName: string }[];
   status: string;
   source: "MANUAL" | "SELF_REGISTERED";
   createdAt: string;
   assignments: Assignment[];
 };
+
+function standLines(vendor: {
+  standNumber?: string;
+  sponsorCompanyName?: string;
+  stands?: { standNumber: string; sponsorCompanyName: string }[];
+}) {
+  if (vendor.stands?.length) {
+    return vendor.stands
+      .filter((stand) => stand.standNumber.trim() || stand.sponsorCompanyName.trim())
+      .map((stand) => ({
+        standNumber: stand.standNumber.trim(),
+        sponsorCompanyName: stand.sponsorCompanyName.trim(),
+      }));
+  }
+  const stands = (vendor.standNumber || "")
+    .split(/[;,]/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const sponsors = (vendor.sponsorCompanyName || "")
+    .split(/[;,]/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (!stands.length && !sponsors.length) return [];
+  if (!stands.length) return sponsors.map((sponsor) => ({ standNumber: "", sponsorCompanyName: sponsor }));
+  return stands.map((standNumber, index) => ({
+    standNumber,
+    sponsorCompanyName: sponsors[index] ?? sponsors[0] ?? "",
+  }));
+}
 
 type FormOption = { id: string; name: string; status: string; versions?: { id: string; versionNumber: number }[] };
 type ExhibitionOption = { id: string; name: string };
@@ -554,18 +584,34 @@ export default function VendorsPage() {
       id: "stand",
       header: "Stand",
       cell: (info) => {
-        const value = info.row.original.standNumber;
-        return value ? <span className="whitespace-nowrap">{value}</span> : <span className="text-xs text-muted">—</span>;
+        const lines = standLines(info.row.original);
+        if (!lines.length) return <span className="text-xs text-muted">—</span>;
+        return (
+          <ol className="m-0 list-decimal space-y-0.5 pl-4 text-sm">
+            {lines.map((line, index) => (
+              <li key={`${line.standNumber}-${index}`} className="whitespace-nowrap">
+                {line.standNumber || "—"}
+              </li>
+            ))}
+          </ol>
+        );
       },
     }),
     helper.display({
       id: "sponsor",
       header: "Sponsor / Exhibitor",
       cell: (info) => {
-        const value = info.row.original.sponsorCompanyName;
-        return value
-          ? <span className="block truncate sm:max-w-[200px]" title={value}>{value}</span>
-          : <span className="text-xs text-muted">—</span>;
+        const lines = standLines(info.row.original);
+        if (!lines.length) return <span className="text-xs text-muted">—</span>;
+        return (
+          <ol className="m-0 list-decimal space-y-0.5 pl-4 text-sm">
+            {lines.map((line, index) => (
+              <li key={`${line.sponsorCompanyName}-${index}`} className="truncate sm:max-w-[200px]" title={line.sponsorCompanyName || undefined}>
+                {line.sponsorCompanyName || "—"}
+              </li>
+            ))}
+          </ol>
+        );
       },
     }),
     helper.display({
