@@ -49,7 +49,8 @@ export class PlatformService {
 
       const [
         organization,
-        contractorsRegistered,
+        standRows,
+        vendorsWithoutStands,
         verifiedVendors,
         waitingVendors,
         rerequestedVendors,
@@ -62,7 +63,13 @@ export class PlatformService {
         grouped,
       ] = await Promise.all([
         tx.organization.findUnique({ where: { id: organizationId }, select: { settings: true } }),
-        tx.vendor.count({ where: { organizationId, ...vendorScope } }),
+        // Match Contractors list: one count per stand (multi-stand contractors count more than once).
+        tx.vendorStand.count({
+          where: { organizationId, vendor: { organizationId, ...vendorScope } },
+        }),
+        tx.vendor.count({
+          where: { organizationId, ...vendorScope, stands: { none: {} } },
+        }),
         tx.formAssignment.findMany({
           where: { organizationId, status: "APPROVED", ...assignmentVendor },
           select: { vendorId: true },
@@ -135,6 +142,8 @@ export class PlatformService {
         tx.auditLog.findMany({ where: { organizationId, ...(await hiddenAuditFilter(tx, organizationId)) }, orderBy: { createdAt: "desc" }, take: 12 }),
         tx.formAssignment.groupBy({ by: ["status"], where: { organizationId, vendor: { hidden: false } }, _count: { _all: true } }),
       ]);
+
+      const contractorsRegistered = standRows + vendorsWithoutStands;
 
       const renderFieldIds = new Set<string>();
       for (const version of formVersions) {
