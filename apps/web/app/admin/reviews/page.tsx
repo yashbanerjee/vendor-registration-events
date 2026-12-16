@@ -43,7 +43,15 @@ type IncompleteItem = {
 
 type Option = { id: string; name?: string; companyName?: string; code?: string; versions?: { id: string; versionNumber: number }[] };
 
-type StatusFilter = "submitted" | "not-started" | "in-progress";
+type StatusFilter = "all" | "submitted" | "not-started" | "in-progress";
+
+const SUBMITTED_STATUSES = new Set([
+  "SUBMITTED_PENDING_REVIEW",
+  "RESUBMITTED_PENDING_REVIEW",
+  "CORRECTION_REQUESTED",
+  "APPROVED",
+  "REJECTED",
+]);
 
 function matchesSearch(row: QueueItem, needle: string) {
   if (!needle) return true;
@@ -61,6 +69,22 @@ function matchesSearch(row: QueueItem, needle: string) {
     .join(" ")
     .toLowerCase()
     .includes(needle);
+}
+
+function mapIncomplete(row: IncompleteItem): QueueItem {
+  return {
+    id: row.id,
+    status: row.status,
+    vendor: row.vendor,
+    form: row.form,
+    stand: row.stand,
+    submittedAt: null,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    filledCount: row.filledCount,
+    fieldCount: row.fieldCount,
+    percent: row.percent,
+  };
 }
 
 export default function ReviewsPage() {
@@ -113,31 +137,25 @@ export default function ReviewsPage() {
     queryFn: () => api<{ data: QueueItem[]; unreadCount?: number }>("/reviews"),
     enabled: Boolean(userId),
   });
+  const needsIncomplete = statusFilter === "all" || statusFilter === "not-started" || statusFilter === "in-progress";
   const incomplete = useQuery({
     queryKey: ["reviews", "incomplete", userId],
     queryFn: () => api<{ data: IncompleteItem[] }>("/reviews/incomplete"),
-    enabled: Boolean(userId) && statusFilter !== "submitted",
+    enabled: Boolean(userId) && needsIncomplete,
   });
 
   const sourceRows = useMemo(() => {
-    if (statusFilter === "submitted") return queue.data?.data ?? [];
-    const rows = (incomplete.data?.data ?? []).map(
-      (row): QueueItem => ({
-        id: row.id,
-        status: row.status,
-        vendor: row.vendor,
-        form: row.form,
-        stand: row.stand,
-        submittedAt: null,
-        createdAt: row.createdAt,
-        updatedAt: row.updatedAt,
-        filledCount: row.filledCount,
-        fieldCount: row.fieldCount,
-        percent: row.percent,
-      }),
+    const submitted = queue.data?.data ?? [];
+    const incompleteRows = (incomplete.data?.data ?? []).map(mapIncomplete);
+    if (statusFilter === "submitted") return submitted;
+    if (statusFilter === "not-started") return incompleteRows.filter((row) => row.status === "INVITED");
+    if (statusFilter === "in-progress") return incompleteRows.filter((row) => row.status === "IN_PROGRESS");
+    // All contractors: submitted + not started + in progress
+    const byId = new Map<string, QueueItem>();
+    for (const row of [...incompleteRows, ...submitted]) byId.set(row.id, row);
+    return [...byId.values()].sort(
+      (a, b) => new Date(latestActivityAt(b)).getTime() - new Date(latestActivityAt(a)).getTime(),
     );
-    if (statusFilter === "not-started") return rows.filter((row) => row.status === "INVITED");
-    return rows.filter((row) => row.status === "IN_PROGRESS");
   }, [statusFilter, queue.data?.data, incomplete.data?.data]);
 
   const filtered = useMemo(() => {
@@ -146,9 +164,20 @@ export default function ReviewsPage() {
   }, [sourceRows, q]);
   const reviews = usePagedRows(filtered, `${q}|${statusFilter}`);
   const unreadCount = queue.data?.unreadCount ?? queue.data?.data.filter((row) => row.unread).length ?? 0;
-  const showSubmittedActions = statusFilter === "submitted" && canExport;
-  const loading = statusFilter === "submitted" ? queue.isLoading : incomplete.isLoading;
-  const failed = statusFilter === "submitted" ? queue.isError : incomplete.isError;
+  const showProgress = statusFilter !== "submitted";
+  const showActionsColumn = (statusFilter === "submitted" || statusFilter === "all") && canExport;
+  const loading =
+    statusFilter === "submitted"
+      ? queue.isLoading
+      : statusFilter === "all"
+        ? queue.isLoading || incomplete.isLoading
+        : incomplete.isLoading;
+  const failed =
+    statusFilter === "submitted"
+      ? queue.isError
+      : statusFilter === "all"
+        ? queue.isError || incomplete.isError
+        : incomplete.isError;
 
   const vendors = useQuery({ queryKey: ["vendors", "assign"], queryFn: () => api<{ data: Option[] }>("/vendors?limit=100"), enabled: open });
   const exhibitions = useQuery({ queryKey: ["exhibitions"], queryFn: () => api<{ data: Option[] }>("/exhibitions"), enabled: open });
@@ -167,13 +196,15 @@ export default function ReviewsPage() {
   });
 
   const description =
-    statusFilter === "submitted"
-      ? unreadCount
-        ? `${unreadCount} unread for you · Opening a submission marks it checked only for your account — other admins still see it unread.`
-        : "Submitted forms waiting for review. Viewing is private to each admin."
-      : statusFilter === "not-started"
-        ? "Contractors who were invited but have not started filling the form."
-        : "Contractors who started the form but have not submitted it yet.";
+    statusFilter === "all"
+      ? "All contractors with a form — submitted, started, and not started."
+      : statusFilter === "submitted"
+        ? unreadCount
+          ? `${unreadCount} unread for you · Opening a submission marks it checked only for your account — other admins still see it unread.`
+          : "Submitted forms waiting for review. Viewing is private to each admin."
+        : statusFilter === "not-started"
+          ? "Contractors who were invited but have not started filling the form."
+          : "Contractors who started the form but have not submitted it yet.";
 
   return (
     <div>
@@ -206,12 +237,13 @@ export default function ReviewsPage() {
           aria-label="Search check answers"
         />
         <select
-          className={`${inputClass} sm:max-w-[220px]`}
+          className={`${inputClass} sm:max-w-[240px]`}
           aria-label="Form status filter"
           value={statusFilter}
           onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}
         >
           <option value="submitted">Submitted</option>
+          <option value="all">All contractors</option>
           <option value="not-started">Not started</option>
           <option value="in-progress">Started · not submitted</option>
         </select>
@@ -227,13 +259,15 @@ export default function ReviewsPage() {
               <th>Email</th>
               <th>Mobile number</th>
               <th>Status</th>
-              {statusFilter !== "submitted" ? <th>Progress</th> : null}
+              {showProgress ? <th>Progress</th> : null}
               <th>Created</th>
-              {showSubmittedActions ? <th>Action</th> : null}
+              {showActionsColumn ? <th>Action</th> : null}
             </tr>
           </thead>
           <tbody>
-            {reviews.rows.map((row) => (
+            {reviews.rows.map((row) => {
+              const isSubmitted = Boolean(row.submittedAt) || SUBMITTED_STATUSES.has(row.status);
+              return (
               <tr key={row.id} className={row.unread ? "bg-[var(--badge-info-bg)] font-semibold" : undefined}>
                 <td data-label="Sponsor name">
                   <span className="inline-flex items-center gap-2">
@@ -261,12 +295,18 @@ export default function ReviewsPage() {
                 <td data-label="Status">
                   <StatusBadge status={row.status} />
                 </td>
-                {statusFilter !== "submitted" ? (
+                {showProgress ? (
                   <td data-label="Progress">
-                    <span className="font-medium tabular-nums">{row.percent ?? 0}%</span>
-                    <span className="ml-1 text-xs text-muted">
-                      ({row.filledCount ?? 0}/{row.fieldCount ?? 0})
-                    </span>
+                    {typeof row.percent === "number" ? (
+                      <>
+                        <span className="font-medium tabular-nums">{row.percent}%</span>
+                        <span className="ml-1 text-xs text-muted">
+                          ({row.filledCount ?? 0}/{row.fieldCount ?? 0})
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-xs text-muted">—</span>
+                    )}
                   </td>
                 ) : null}
                 <td data-label="Created" className="whitespace-nowrap">
@@ -275,28 +315,35 @@ export default function ReviewsPage() {
                     <span className="block text-xs font-normal text-muted">Updated</span>
                   ) : null}
                 </td>
-                {showSubmittedActions ? (
+                {showActionsColumn ? (
                   <td data-label="Action" className="sm:text-right">
-                    <Button
-                      size="sm"
-                      className="mr-2"
-                      onClick={() => setSharing(row)}
-                      title={`Create a view-only link to ${row.vendor.companyName}'s submitted form`}
-                    >
-                      Share link
-                    </Button>
-                    <Button
-                      size="sm"
-                      disabled={zippingId === row.id}
-                      onClick={() => void exportContractor(row)}
-                      title={`Download ${row.vendor.companyName}'s answers and files as a zip`}
-                    >
-                      {zippingId === row.id ? "Preparing…" : "Download zip"}
-                    </Button>
+                    {isSubmitted ? (
+                      <>
+                        <Button
+                          size="sm"
+                          className="mr-2"
+                          onClick={() => setSharing(row)}
+                          title={`Create a view-only link to ${row.vendor.companyName}'s submitted form`}
+                        >
+                          Share link
+                        </Button>
+                        <Button
+                          size="sm"
+                          disabled={zippingId === row.id}
+                          onClick={() => void exportContractor(row)}
+                          title={`Download ${row.vendor.companyName}'s answers and files as a zip`}
+                        >
+                          {zippingId === row.id ? "Preparing…" : "Download zip"}
+                        </Button>
+                      </>
+                    ) : (
+                      <span className="text-xs text-muted">—</span>
+                    )}
                   </td>
                 ) : null}
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -305,11 +352,13 @@ export default function ReviewsPage() {
       <ErrorNote className="mt-3" message={failed ? "Could not load this list." : ""} />
       {!loading && reviews.total === 0 ? (
         <p className="text-sm text-muted sm:mt-3">
-          {statusFilter === "submitted"
-            ? "No submitted forms are waiting for review."
-            : statusFilter === "not-started"
-              ? "Every invited contractor has started their form."
-              : "No contractors are mid-form without submitting."}
+          {statusFilter === "all"
+            ? "No contractors with forms yet."
+            : statusFilter === "submitted"
+              ? "No submitted forms are waiting for review."
+              : statusFilter === "not-started"
+                ? "Every invited contractor has started their form."
+                : "No contractors are mid-form without submitting."}
         </p>
       ) : null}
       <Modal open={open} title="Send a form" onClose={() => setOpen(false)}>
