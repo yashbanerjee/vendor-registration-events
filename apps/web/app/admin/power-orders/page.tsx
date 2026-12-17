@@ -100,31 +100,32 @@ export default function PowerOrdersPage() {
   const powerForms = forms.filter((form) => /power|electrical/i.test(form.name));
   const activeForms = powerForms.length ? powerForms : forms;
   const rows = useMemo(() => {
+    // Newest first so, if the same contractor+stand appears twice, we keep the latest upload.
+    const sortedReturns = activeForms.flatMap((form) =>
+      form.returns.map((row) => ({ form, row, activity: latestActivityAt(row)?.getTime() ?? 0 })),
+    );
+    sortedReturns.sort((left, right) => right.activity - left.activity);
+
     const seenKeys = new Set<string>();
     const list: PowerOrderRow[] = [];
-    for (const form of activeForms) {
-      for (const row of form.returns) {
-        const stand = resolveStand(row);
-        const standKey = normalizeStandKey(stand.standNumber) || row.id;
-        // One row per stand: keep the newest upload if several files claim the same stand.
-        if (seenKeys.has(standKey)) continue;
-        seenKeys.add(standKey);
-        list.push({
-          ...row,
-          formId: form.id,
-          formName: form.name,
-          exhibitionName: form.exhibition.name,
-          standNumber: stand.standNumber,
-          sponsorCompanyName: stand.sponsorCompanyName,
-          rowKey: `${row.id}:${standKey}`,
-        });
-      }
+    for (const { form, row } of sortedReturns) {
+      const stand = resolveStand(row);
+      const standKey = normalizeStandKey(stand.standNumber) || "no-stand";
+      // Scope by vendor — never hide another contractor who shares / resolves to the same stand label.
+      const dedupeKey = `${row.vendor.id}:${standKey}:${form.id}`;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
+      list.push({
+        ...row,
+        formId: form.id,
+        formName: form.name,
+        exhibitionName: form.exhibition.name,
+        standNumber: stand.standNumber,
+        sponsorCompanyName: stand.sponsorCompanyName,
+        rowKey: `${row.id}:${standKey}`,
+      });
     }
-    return list.sort((left, right) => {
-      const leftAt = latestActivityAt(left)?.getTime() ?? 0;
-      const rightAt = latestActivityAt(right)?.getTime() ?? 0;
-      return rightAt - leftAt;
-    });
+    return list;
   }, [activeForms]);
   const filtered = rows.filter((row) => {
     const haystack = [

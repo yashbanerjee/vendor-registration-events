@@ -1269,7 +1269,8 @@ export class WorkflowService {
         },
         include: assignmentInclude,
         orderBy: [{ updatedAt: "desc" }, { submittedAt: "desc" }],
-        take: 100,
+        // High enough for multi-stand contractors (one assignment row per stand).
+        take: 500,
       });
       const unreadById = await this.unreadMap(
         tx,

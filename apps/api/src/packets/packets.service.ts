@@ -491,6 +491,10 @@ export class PacketsService {
   /** Admin list of uploaded / pending exhibition PDF returns (power-order style packets). */
   async listReturns(user: AuthContext, formId?: string) {
     return this.tenant.transaction(user.organizationId, async (tx) => {
+      // Pull Electrical Power Order files from the main contractor form into Power Orders
+      // when the contractor uploaded there but not via the separate PDF packet flow.
+      await this.syncMainFormPowerUploads(tx, user.organizationId);
+
       const forms = await tx.exhibitionForm.findMany({
         where: {
           organizationId: user.organizationId,
@@ -540,6 +544,7 @@ export class PacketsService {
       const readAt = new Map(reads.map((row) => [row.returnId, row.readAt.getTime()] as const));
 
       let unreadCount = 0;
+      let powerUnreadCount = 0;
       const mapped = forms.map((form) => {
         const isPowerOrder = POWER_ORDER_PACKET_NAME.test(form.name);
         const returns = form.returns
@@ -571,7 +576,10 @@ export class PacketsService {
             const activityAt = (row.uploadedAt || row.updatedAt || row.createdAt).getTime();
             const seenAt = readAt.get(row.id);
             const unread = Boolean(row.filename) && !user.vendorId && (seenAt === undefined || seenAt < activityAt);
-            if (unread) unreadCount += 1;
+            if (unread) {
+              unreadCount += 1;
+              if (isPowerOrder) powerUnreadCount += 1;
+            }
             return {
               id: row.id,
               unread,
@@ -606,6 +614,7 @@ export class PacketsService {
         data: {
           forms: mapped,
           unreadCount,
+          powerUnreadCount,
         },
       };
     });
@@ -627,7 +636,7 @@ export class PacketsService {
   async powerOrdersUnreadCount(user: AuthContext) {
     if (user.vendorId) return { data: { unreadCount: 0 } };
     const listed = await this.listReturns(user);
-    return { data: { unreadCount: listed.data.unreadCount ?? 0 } };
+    return { data: { unreadCount: listed.data.powerUnreadCount ?? listed.data.unreadCount ?? 0 } };
   }
 
   private async markPacketReturnRead(tx: Tx, user: AuthContext, returnId: string, activityAt: Date) {
@@ -851,6 +860,119 @@ export class PacketsService {
     const existing = await tx.exhibitionFormReturn.findFirst({ where: { exhibitionFormId, vendorId, organizationId } });
     if (existing) return existing;
     return tx.exhibitionFormReturn.create({ data: { organizationId, exhibitionFormId, vendorId } });
+  }
+
+  /**
+   * If a contractor uploaded Electrical Power Order on the main form field but has no
+   * Power Orders PDF packet file yet, copy that upload onto their exhibition form return
+   * so it appears in the Power Orders admin list (one row per vendor return — never drop
+   * another contractor who shares the same stand number).
+   */
+  private async syncMainFormPowerUploads(tx: Tx, organizationId: string) {
+    const powerForm = await tx.exhibitionForm.findFirst({
+      where: {
+        organizationId,
+        name: { contains: "Power", mode: "insensitive" },
+        exhibition: { status: { not: "ARCHIVED" } },
+      },
+      select: { id: true, exhibitionId: true },
+      orderBy: { createdAt: "desc" },
+    });
+    if (!powerForm) return;
+
+    const versions = await tx.formVersion.findMany({
+      where: { organizationId },
+      select: { schema: true },
+      take: 50,
+      orderBy: { createdAt: "desc" },
+    });
+    const fieldIds = new Set<string>();
+    for (const version of versions) {
+      const parsed = formSchemaDefinition.safeParse(version.schema);
+      if (!parsed.success) continue;
+      for (const field of parsed.data.fields) {
+        if (ELECTRIC_ORDER_FIELD_KEYS.has(field.key)) fieldIds.add(field.id);
+      }
+    }
+    if (!fieldIds.size) return;
+
+    const documents = await tx.document.findMany({
+      where: {
+        organizationId,
+        deletedAt: null,
+        status: { in: ["AVAILABLE", "REPLACED"] },
+        fieldId: { in: [...fieldIds] },
+        vendor: { archivedAt: null, hidden: false },
+      },
+      select: {
+        vendorId: true,
+        updatedAt: true,
+        versions: {
+          orderBy: { versionNumber: "desc" },
+          take: 1,
+          select: { filename: true, storageKey: true, mimeType: true, sizeBytes: true, checksum: true, createdAt: true },
+        },
+      },
+      orderBy: { updatedAt: "desc" },
+      take: 500,
+    });
+
+    const latestByVendor = new Map<string, (typeof documents)[number]>();
+    for (const document of documents) {
+      if (!document.versions[0]?.storageKey) continue;
+      if (!latestByVendor.has(document.vendorId)) latestByVendor.set(document.vendorId, document);
+    }
+    if (!latestByVendor.size) return;
+
+    const existing = await tx.exhibitionFormReturn.findMany({
+      where: {
+        organizationId,
+        exhibitionFormId: powerForm.id,
+        vendorId: { in: [...latestByVendor.keys()] },
+      },
+      select: { id: true, vendorId: true, storageKey: true, filename: true },
+    });
+    const byVendor = new Map(existing.map((row) => [row.vendorId, row]));
+
+    for (const [vendorId, document] of latestByVendor) {
+      const file = document.versions[0];
+      if (!file) continue;
+      const current = byVendor.get(vendorId);
+      if (current?.storageKey && current.filename) continue;
+
+      const uploadedAt = file.createdAt || document.updatedAt;
+      if (current) {
+        await tx.exhibitionFormReturn.update({
+          where: { id: current.id },
+          data: {
+            storageKey: file.storageKey,
+            filename: file.filename,
+            mimeType: file.mimeType || "application/pdf",
+            sizeBytes: file.sizeBytes,
+            checksum: file.checksum,
+            uploadedAt,
+            submittedAt: uploadedAt,
+            status: "SUBMITTED",
+          },
+        });
+      } else {
+        await tx.exhibitionFormReturn.create({
+          data: {
+            organizationId,
+            exhibitionFormId: powerForm.id,
+            vendorId,
+            storageKey: file.storageKey,
+            filename: file.filename,
+            mimeType: file.mimeType || "application/pdf",
+            sizeBytes: file.sizeBytes,
+            checksum: file.checksum,
+            uploadedAt,
+            submittedAt: uploadedAt,
+            status: "SUBMITTED",
+          },
+        });
+      }
+    }
   }
 
   private async store(user: AuthContext, file: Upload | undefined, options: { pdfOnly: boolean; keyPrefix: string }) {
