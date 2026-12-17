@@ -82,5 +82,6 @@ test("normalizeStands drops blanks and duplicate stand numbers", () => {
 
 test("legacy single fields become stand rows, and flatten joins them for lists", () => {
   assert.deepEqual(standsFromLegacy("A1; B2", "Acme; Beta"), two.stands);
+  assert.deepEqual(standsFromLegacy("A1, B2", "Acme, Beta"), two.stands);
   assert.deepEqual(flattenedDetails(two), { standNumber: "A1; B2", sponsorCompanyName: "Acme; Beta" });
 });

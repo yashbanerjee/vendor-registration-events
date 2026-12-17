@@ -77,11 +77,25 @@ function expandByStand(vendors: VendorProgress[]): StandRow[] {
       }));
     }
     const form = forms[0];
+    const standNumber = form?.stand?.standNumber || vendor.standNumber || "";
+    const sponsorCompanyName = form?.stand?.sponsorCompanyName || vendor.sponsorCompanyName || "";
+    // Never keep "H1-G02, TE-G08" in one card — split joined legacy values.
+    const standParts = standNumber.split(/[;,]/).map((part) => part.trim()).filter(Boolean);
+    const sponsorParts = sponsorCompanyName.split(/[;,]/).map((part) => part.trim()).filter(Boolean);
+    if (standParts.length > 1) {
+      return standParts.map((stand, index) => ({
+        ...vendor,
+        standNumber: stand,
+        sponsorCompanyName: sponsorParts[index] ?? sponsorParts[0] ?? "",
+        forms,
+        rowKey: `${vendor.id}:${form?.id ?? "none"}:${stand}`,
+      }));
+    }
     return [
       {
         ...vendor,
-        standNumber: form?.stand?.standNumber || vendor.standNumber || "",
-        sponsorCompanyName: form?.stand?.sponsorCompanyName || vendor.sponsorCompanyName || "",
+        standNumber,
+        sponsorCompanyName,
         forms,
         rowKey: `${vendor.id}:${form?.id ?? "none"}`,
       },

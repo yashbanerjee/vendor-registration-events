@@ -594,8 +594,9 @@ export class PacketsService {
                 companyName: row.vendor.companyName,
                 contactName: row.vendor.contactName,
                 email: row.vendor.email,
-                standNumber: stands.map((stand) => stand.standNumber).filter(Boolean).join(", "),
-                sponsorCompanyName: stands.map((stand) => stand.sponsorCompanyName).filter(Boolean).join("; "),
+                // Keep a single primary stand here — the UI expands `stands` to one row each.
+                standNumber: stands[0]?.standNumber || "",
+                sponsorCompanyName: stands[0]?.sponsorCompanyName || "",
                 stands,
               },
             };

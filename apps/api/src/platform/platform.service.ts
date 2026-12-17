@@ -217,8 +217,9 @@ export class PlatformService {
               return {
                 id: row.id,
                 vendorId: row.vendorId,
-                sponsorCompanyName: row.vendorStand?.sponsorCompanyName || row.vendor.sponsorCompanyName || "",
-                standNumber: row.vendorStand?.standNumber || row.vendor.standNumber || "",
+                // Prefer this stand copy only — never join every stand into one home-page cell.
+                sponsorCompanyName: row.vendorStand?.sponsorCompanyName || "",
+                standNumber: row.vendorStand?.standNumber || "",
                 contactName: row.vendor.contactName || "",
                 companyName: row.vendor.companyName,
                 email: row.vendor.email || "",
@@ -236,8 +237,8 @@ export class PlatformService {
           deadlines: deadlines.map((row) => ({
             id: row.id,
             vendorId: row.vendorId,
-            sponsorCompanyName: row.vendorStand?.sponsorCompanyName || row.vendor.sponsorCompanyName || "",
-            standNumber: row.vendorStand?.standNumber || row.vendor.standNumber || "",
+            sponsorCompanyName: row.vendorStand?.sponsorCompanyName || "",
+            standNumber: row.vendorStand?.standNumber || "",
             contactName: row.vendor.contactName || "",
             companyName: row.vendor.companyName,
             email: row.vendor.email || "",
@@ -389,15 +390,44 @@ export class PlatformService {
         return rowsToXlsx(standRows, columns, "Contractors");
       }
       if (kind === "vendors") {
-        const rows = await tx.vendor.findMany({ where: { organizationId: user.organizationId, hidden: false }, orderBy: { companyName: "asc" }, take: 5000 });
+        const rows = await tx.vendor.findMany({
+          where: { organizationId: user.organizationId, hidden: false },
+          orderBy: { companyName: "asc" },
+          take: 5000,
+          include: {
+            stands: {
+              orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+              select: { standNumber: true, sponsorCompanyName: true },
+            },
+          },
+        });
         const columns = ["reference", "companyName", "contactName", "email", "phone", "standNumber", "sponsorCompanyName", "status", "country"];
-        return rowsToXlsx(rows.map((row) => ({ ...row, additionalEmails: row.additionalEmails.join(";") })), columns, "Vendors");
+        const expanded = rows.flatMap((row) => {
+          const stands =
+            row.stands.length > 0
+              ? row.stands
+              : [{ standNumber: row.standNumber, sponsorCompanyName: row.sponsorCompanyName }];
+          return stands.map((stand) => ({
+            ...row,
+            standNumber: stand.standNumber || "",
+            sponsorCompanyName: stand.sponsorCompanyName || "",
+            additionalEmails: row.additionalEmails.join(";"),
+          }));
+        });
+        return rowsToXlsx(expanded, columns, "Vendors");
       }
       if (kind === "submissions") {
         const rows = await tx.formAssignment.findMany({
           where: { organizationId: user.organizationId, vendor: { hidden: false } },
           include: {
-            vendor: true,
+            vendor: {
+              include: {
+                stands: {
+                  orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+                  select: { standNumber: true, sponsorCompanyName: true },
+                },
+              },
+            },
             vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
           },
           take: 5000,
@@ -414,17 +444,34 @@ export class PlatformService {
           "approvedAt",
         ];
         return rowsToXlsx(
-          rows.map((row) => ({
-            sponsor: row.vendorStand?.sponsorCompanyName || row.vendor.sponsorCompanyName || "",
-            standNumber: row.vendorStand?.standNumber || row.vendor.standNumber || "",
-            vendor: row.vendor.companyName,
-            contactName: row.vendor.contactName,
-            email: row.vendor.email,
-            phone: row.vendor.phone,
-            status: row.status,
-            deadline: row.deadline?.toISOString() ?? "",
-            approvedAt: row.approvedAt?.toISOString() ?? "",
-          })),
+          rows.flatMap((row) => {
+            const stands = row.vendorStand
+              ? [
+                  {
+                    standNumber: row.vendorStand.standNumber || "",
+                    sponsorCompanyName: row.vendorStand.sponsorCompanyName || "",
+                  },
+                ]
+              : row.vendor.stands.length > 0
+                ? row.vendor.stands
+                : [
+                    {
+                      standNumber: row.vendor.standNumber || "",
+                      sponsorCompanyName: row.vendor.sponsorCompanyName || "",
+                    },
+                  ];
+            return stands.map((stand) => ({
+              sponsor: stand.sponsorCompanyName || "",
+              standNumber: stand.standNumber || "",
+              vendor: row.vendor.companyName,
+              contactName: row.vendor.contactName,
+              email: row.vendor.email,
+              phone: row.vendor.phone,
+              status: row.status,
+              deadline: row.deadline?.toISOString() ?? "",
+              approvedAt: row.approvedAt?.toISOString() ?? "",
+            }));
+          }),
           columns,
           "Submissions",
         );
@@ -568,8 +615,13 @@ export class PlatformService {
               reference: true,
               standNumber: true,
               sponsorCompanyName: true,
+              stands: {
+                orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+                select: { standNumber: true, sponsorCompanyName: true },
+              },
             },
           },
+          vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
           submission: {
             select: {
               revisions: {
@@ -584,10 +636,36 @@ export class PlatformService {
         take: 10_000,
       });
 
-      const answerRows = assignments.map((assignment) => {
+      const answerRows = assignments.flatMap((assignment) => {
         const raw = assignment.submission?.revisions[0]?.data;
         const values = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
-        return { vendor: assignment.vendor, values };
+        const stands = assignment.vendorStand
+          ? [
+              {
+                standNumber: assignment.vendorStand.standNumber || "",
+                sponsorCompanyName: assignment.vendorStand.sponsorCompanyName || "",
+              },
+            ]
+          : assignment.vendor.stands.length > 0
+            ? assignment.vendor.stands
+            : [
+                {
+                  standNumber: assignment.vendor.standNumber || "",
+                  sponsorCompanyName: assignment.vendor.sponsorCompanyName || "",
+                },
+              ];
+        return stands.map((stand) => ({
+          vendor: {
+            companyName: assignment.vendor.companyName,
+            contactName: assignment.vendor.contactName,
+            email: assignment.vendor.email,
+            phone: assignment.vendor.phone,
+            reference: assignment.vendor.reference,
+            standNumber: stand.standNumber,
+            sponsorCompanyName: stand.sponsorCompanyName,
+          },
+          values,
+        }));
       });
 
       const documentIds = new Set<string>();
@@ -670,7 +748,21 @@ export class PlatformService {
         where: { organizationId: user.organizationId, archivedAt: null, hidden: false },
         orderBy: { companyName: "asc" },
         take: 5000,
-        select: { id: true, reference: true, companyName: true, contactName: true, email: true, phone: true, standNumber: true, sponsorCompanyName: true, status: true },
+        select: {
+          id: true,
+          reference: true,
+          companyName: true,
+          contactName: true,
+          email: true,
+          phone: true,
+          standNumber: true,
+          sponsorCompanyName: true,
+          status: true,
+          stands: {
+            orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+            select: { standNumber: true, sponsorCompanyName: true },
+          },
+        },
       });
       if (!templates.length) return { data: { forms, formId: "", formName: "", columns: [], rows: [] as never[] } };
 
@@ -731,7 +823,7 @@ export class PlatformService {
         for (const document of documents) if (document.versions[0]) names.set(document.id, document.versions[0].filename);
       }
 
-      const rows = vendorRows.map((vendor) => {
+      const rows = vendorRows.flatMap((vendor) => {
         const assignment = latest.get(vendor.id);
         const raw = assignment?.submission?.revisions[0]?.data;
         const values = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
@@ -751,19 +843,42 @@ export class PlatformService {
           const field = parsed.data.fields.find((candidate) => candidate.key === key);
           return field ? cellText(valueOf(field), names) : "";
         };
-        return {
+        const standList =
+          vendor.stands.length > 0
+            ? vendor.stands.map((stand) => ({
+                standNumber: stand.standNumber,
+                sponsorCompanyName: stand.sponsorCompanyName,
+              }))
+            : (() => {
+                const stands = (vendor.standNumber || "")
+                  .split(/[;,]/)
+                  .map((part) => part.trim())
+                  .filter(Boolean);
+                const sponsors = (vendor.sponsorCompanyName || "")
+                  .split(/[;,]/)
+                  .map((part) => part.trim())
+                  .filter(Boolean);
+                if (!stands.length) {
+                  return [{ standNumber: "", sponsorCompanyName: sponsors[0] || typed("sponsor_exhibitor_company_name") }];
+                }
+                return stands.map((standNumber, index) => ({
+                  standNumber,
+                  sponsorCompanyName: sponsors[index] ?? sponsors[0] ?? typed("sponsor_exhibitor_company_name"),
+                }));
+              })();
+        return standList.map((stand) => ({
           vendorId: vendor.id,
           reference: vendor.reference,
           status: vendor.status,
           formStatus: assignment?.status ?? "",
-          sponsor: vendor.sponsorCompanyName || typed("sponsor_exhibitor_company_name"),
-          standNumber: vendor.standNumber || typed("stand_number"),
+          sponsor: stand.sponsorCompanyName || typed("sponsor_exhibitor_company_name"),
+          standNumber: stand.standNumber || typed("stand_number"),
           contractorName: vendor.contactName,
           companyName: vendor.companyName,
           email: vendor.email,
           phone: vendor.phone,
           answers,
-        };
+        }));
       });
 
       return {

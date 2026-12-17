@@ -2,13 +2,14 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { contractorZipDownloadFilename } from "@vmp/shared";
 import { ApiError, api, download } from "@/lib/api";
 import { useCan } from "@/lib/permissions";
 import { useSession } from "@/components/providers";
 import { Pager, usePagedRows } from "@/components/pager";
 import { ShareLinkDialog } from "@/components/share-link-dialog";
+import { expandRowsByStand } from "@/lib/stands";
 import { formatDate } from "@/lib/utils";
 import { Button, ErrorNote, LoadingState, PageHeader, StatCard, StatGrid } from "@/components/ui";
 
@@ -62,8 +63,26 @@ function DashboardView() {
     enabled: Boolean(userId),
   });
   const data = query.data?.data;
-  const submissions = usePagedRows(data?.recentSubmissions ?? []);
-  const deadlines = usePagedRows(data?.deadlines ?? []);
+  const recentRows = useMemo(
+    () =>
+      expandRowsByStand(
+        data?.recentSubmissions ?? [],
+        (row) => ({ standNumber: row.standNumber, sponsorCompanyName: row.sponsorCompanyName }),
+        (row, stand, index) => `${row.id}:${stand.standNumber}:${index}`,
+      ),
+    [data?.recentSubmissions],
+  );
+  const deadlineRows = useMemo(
+    () =>
+      expandRowsByStand(
+        data?.deadlines ?? [],
+        (row) => ({ standNumber: row.standNumber, sponsorCompanyName: row.sponsorCompanyName }),
+        (row, stand, index) => `${row.id}:${stand.standNumber}:${index}`,
+      ),
+    [data?.deadlines],
+  );
+  const submissions = usePagedRows(recentRows);
+  const deadlines = usePagedRows(deadlineRows);
   const counts = data?.counts;
   const [zippingId, setZippingId] = useState("");
   const [exportError, setExportError] = useState("");
@@ -126,7 +145,7 @@ function DashboardView() {
                   const waiting = row.status === "SUBMITTED_PENDING_REVIEW" || row.status === "RESUBMITTED_PENDING_REVIEW";
                   return (
                     <tr
-                      key={row.id}
+                      key={row.rowKey}
                       className={
                         row.unread
                           ? "bg-[var(--badge-info-bg)] font-semibold"
@@ -215,7 +234,7 @@ function DashboardView() {
               </thead>
               <tbody>
                 {deadlines.rows.map((row) => (
-                  <tr key={row.id}>
+                  <tr key={row.rowKey}>
                     <td data-label="Sponsor name">{row.sponsorCompanyName || "—"}</td>
                     <td data-label="Stand number">{row.standNumber || "—"}</td>
                     <td data-label="Contractor company name">

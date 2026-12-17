@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { api } from "@/lib/api";
+import { expandRowsByStand } from "@/lib/stands";
 import { formatDate } from "@/lib/utils";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Badge, ErrorNote, FilterBar, LoadingState, PageHeader, StatusBadge, inputClass } from "@/components/ui";
@@ -17,6 +18,7 @@ type SubmissionRow = {
   submittedAt: string | null;
   standNumber?: string;
   sponsorCompanyName?: string;
+  stands?: { standNumber: string; sponsorCompanyName: string }[];
   electrical?: ElectricalAnswer[];
   vendor: { id: string; reference: string; companyName: string; contactName: string; email: string };
   exhibition: { id: string; name: string } | null;
@@ -36,7 +38,19 @@ export default function SubmissionsPage() {
   const [fieldId, setFieldId] = useState("");
   const [fieldState, setFieldState] = useState("");
   const query = useQuery({ queryKey: ["submissions"], queryFn: () => api<{ data: SubmissionRow[] }>("/submissions") });
-  const rows = query.data?.data ?? [];
+  const rows = useMemo(
+    () =>
+      expandRowsByStand(
+        query.data?.data ?? [],
+        (row) => ({
+          standNumber: row.standNumber,
+          sponsorCompanyName: row.sponsorCompanyName,
+          stands: row.stands,
+        }),
+        (row, stand, index) => `${row.id ?? row.vendor.id}:${stand.standNumber}:${index}`,
+      ),
+    [query.data?.data],
+  );
   const fields = useMemo(() => {
     const seen = new Map<string, string>();
     for (const row of rows) {
@@ -135,7 +149,7 @@ export default function SubmissionsPage() {
             {page.rows.map((row) => {
               const watched = fieldId ? row.fields.find((field) => field.id === fieldId) : undefined;
               return (
-                <tr key={row.id ?? `${row.vendor.id}-${row.standNumber || "none"}`}>
+                <tr key={row.rowKey}>
                   <td>
                     <Link className="font-medium underline" href={row.id ? `/admin/reviews/${row.id}` : `/admin/vendors/${row.vendor.id}`}>
                       {row.vendor.companyName}

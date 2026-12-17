@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ApiError, api, download } from "@/lib/api";
+import { expandRowsByStand } from "@/lib/stands";
 import { formatDate, latestActivityAt, wasUpdatedAfter } from "@/lib/utils";
 import { useSession } from "@/components/providers";
 import { Pager, usePagedRows } from "@/components/pager";
@@ -20,6 +21,7 @@ type RenderRow = {
   assignmentId: string | null;
   vendor: { id: string; companyName: string; contactName: string; email: string; phone: string };
   stand: { standNumber: string; sponsorCompanyName: string };
+  stands?: { standNumber: string; sponsorCompanyName: string }[];
 };
 
 export default function RenderDesignPage() {
@@ -34,11 +36,29 @@ export default function RenderDesignPage() {
     queryFn: () => api<{ data: RenderRow[]; unreadCount?: number }>("/documents/renders-3d"),
     enabled: Boolean(userId),
   });
+  const standRows = useMemo(
+    () =>
+      expandRowsByStand(
+        query.data?.data ?? [],
+        (row) => ({
+          standNumber: row.stand.standNumber,
+          sponsorCompanyName: row.stand.sponsorCompanyName,
+          stands: row.stands,
+        }),
+        (row, stand, index) => `${row.id}:${stand.standNumber}:${index}`,
+      ).map((row) => ({
+        ...row,
+        stand: {
+          standNumber: row.standNumber,
+          sponsorCompanyName: row.sponsorCompanyName,
+        },
+      })),
+    [query.data?.data],
+  );
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    const list = query.data?.data ?? [];
-    if (!needle) return list;
-    return list.filter((row) =>
+    if (!needle) return standRows;
+    return standRows.filter((row) =>
       [
         row.vendor.companyName,
         row.vendor.contactName,
@@ -54,7 +74,7 @@ export default function RenderDesignPage() {
         .toLowerCase()
         .includes(needle),
     );
-  }, [query.data?.data, q]);
+  }, [standRows, q]);
   const rows = usePagedRows(filtered, q);
   const unreadCount = query.data?.unreadCount ?? query.data?.data.filter((row) => row.unread).length ?? 0;
 
@@ -125,7 +145,7 @@ export default function RenderDesignPage() {
           </thead>
           <tbody>
             {rows.rows.map((row) => (
-              <tr key={row.id} className={row.unread ? "bg-[var(--badge-info-bg)] font-semibold" : undefined}>
+              <tr key={row.rowKey} className={row.unread ? "bg-[var(--badge-info-bg)] font-semibold" : undefined}>
                 <td data-label="Sponsor name">
                   <span className="inline-flex items-center gap-2">
                     {row.unread ? <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-brand" aria-label="Unread" /> : null}

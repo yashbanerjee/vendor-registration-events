@@ -1170,6 +1170,10 @@ export class WorkflowService {
               email: true,
               standNumber: true,
               sponsorCompanyName: true,
+              stands: {
+                orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+                select: { standNumber: true, sponsorCompanyName: true },
+              },
             },
           },
           vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
@@ -1190,6 +1194,10 @@ export class WorkflowService {
           email: true,
           standNumber: true,
           sponsorCompanyName: true,
+          stands: {
+            orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+            select: { standNumber: true, sponsorCompanyName: true },
+          },
         },
         orderBy: { companyName: "asc" },
         take: 2000,
@@ -1210,8 +1218,17 @@ export class WorkflowService {
               value: formatAnswerForExport(values[field.id]),
             }))
         : [];
-      const standNumber = assignment.vendorStand?.standNumber || assignment.vendor.standNumber || "";
-      const sponsorCompanyName = assignment.vendorStand?.sponsorCompanyName || assignment.vendor.sponsorCompanyName || "";
+      // Prefer this assignment's stand copy; otherwise expose vendor stands for one-row-per-stand expansion.
+      const standNumber = assignment.vendorStand?.standNumber || "";
+      const sponsorCompanyName = assignment.vendorStand?.sponsorCompanyName || "";
+      const stands = assignment.vendorStand
+        ? [{ standNumber, sponsorCompanyName }]
+        : assignment.vendor.stands.length
+          ? assignment.vendor.stands.map((stand) => ({
+              standNumber: stand.standNumber || "",
+              sponsorCompanyName: stand.sponsorCompanyName || "",
+            }))
+          : standsFromLegacy(assignment.vendor.standNumber || "", assignment.vendor.sponsorCompanyName || "");
       return {
         id: assignment.id,
         status: assignment.status,
@@ -1219,8 +1236,15 @@ export class WorkflowService {
         submittedAt: assignment.submittedAt,
         standNumber,
         sponsorCompanyName,
+        stands,
         electrical,
-        vendor: assignment.vendor,
+        vendor: {
+          id: assignment.vendor.id,
+          reference: assignment.vendor.reference,
+          companyName: assignment.vendor.companyName,
+          contactName: assignment.vendor.contactName,
+          email: assignment.vendor.email,
+        },
         exhibition: assignment.exhibition,
         form: {
           versionId: assignment.formVersion.id,
@@ -1237,10 +1261,22 @@ export class WorkflowService {
       status: "NOT_ASSIGNED",
       submitted: false,
       submittedAt: null as Date | null,
-      standNumber: vendor.standNumber || "",
-      sponsorCompanyName: vendor.sponsorCompanyName || "",
+      standNumber: "",
+      sponsorCompanyName: "",
+      stands: vendor.stands.length
+        ? vendor.stands.map((stand) => ({
+            standNumber: stand.standNumber || "",
+            sponsorCompanyName: stand.sponsorCompanyName || "",
+          }))
+        : standsFromLegacy(vendor.standNumber || "", vendor.sponsorCompanyName || ""),
       electrical: [] as { key: string; label: string; value: string }[],
-      vendor,
+      vendor: {
+        id: vendor.id,
+        reference: vendor.reference,
+        companyName: vendor.companyName,
+        contactName: vendor.contactName,
+        email: vendor.email,
+      },
       exhibition: null,
       form: null,
       fields: [] as { id: string; label: string; filled: boolean }[],
@@ -1324,6 +1360,10 @@ export class WorkflowService {
               phone: true,
               standNumber: true,
               sponsorCompanyName: true,
+              stands: {
+                orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+                select: { standNumber: true, sponsorCompanyName: true },
+              },
             },
           },
           vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
@@ -1348,6 +1388,20 @@ export class WorkflowService {
         const filledCount = fields.filter((field) => field.filled).length;
         const fieldCount = fields.length;
         const percent = fieldCount ? Math.round((filledCount / fieldCount) * 100) : 0;
+        const stands = row.vendorStand
+          ? [
+              {
+                standNumber: row.vendorStand.standNumber || "",
+                sponsorCompanyName: row.vendorStand.sponsorCompanyName || "",
+              },
+            ]
+          : row.vendor.stands.length
+            ? row.vendor.stands.map((stand) => ({
+                standNumber: stand.standNumber || "",
+                sponsorCompanyName: stand.sponsorCompanyName || "",
+              }))
+            : standsFromLegacy(row.vendor.standNumber || "", row.vendor.sponsorCompanyName || "");
+        const stand = stands[0] ?? { standNumber: "", sponsorCompanyName: "" };
         return {
           id: row.id,
           status: row.status,
@@ -1361,10 +1415,8 @@ export class WorkflowService {
             email: row.vendor.email,
             phone: row.vendor.phone,
           },
-          stand: {
-            standNumber: row.vendorStand?.standNumber || row.vendor.standNumber || "",
-            sponsorCompanyName: row.vendorStand?.sponsorCompanyName || row.vendor.sponsorCompanyName || "",
-          },
+          stand,
+          stands,
           createdAt: row.createdAt,
           updatedAt: row.updatedAt,
         };
@@ -1843,7 +1895,10 @@ export class WorkflowService {
     assignment.formVersion = latest;
   }
 
-  /** Stand pair for this form copy only (not every stand on the contractor profile). */
+  /**
+   * Stand pairs for this form copy.
+   * Linked stand → that stand only. Unscoped legacy assignments → every stand so lists can expand one row each.
+   */
   private assignmentStands(assignment: {
     vendorStand: { standNumber: string; sponsorCompanyName: string } | null;
     vendor: { standNumber: string; sponsorCompanyName: string };
@@ -1854,8 +1909,7 @@ export class WorkflowService {
         sponsorCompanyName: assignment.vendorStand.sponsorCompanyName,
       }];
     }
-    const legacy = standsFromLegacy(assignment.vendor.standNumber, assignment.vendor.sponsorCompanyName);
-    return legacy.slice(0, 1);
+    return standsFromLegacy(assignment.vendor.standNumber, assignment.vendor.sponsorCompanyName);
   }
 
   private async load(tx: Tx, user: AuthContext, id: string) {
@@ -1915,6 +1969,7 @@ export class WorkflowService {
             sponsorCompanyName: stand.sponsorCompanyName,
           }
         : null,
+      stands: standDetails.stands,
       vendor: {
         id: assignment.vendor.id,
         reference: assignment.vendor.reference,

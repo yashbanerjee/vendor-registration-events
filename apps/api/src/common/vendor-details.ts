@@ -60,8 +60,14 @@ export function normalizeStands(stands: StandSponsor[]): StandSponsor[] {
 
 /** Build stands from the old single-field shape (or from joined display strings). */
 export function standsFromLegacy(standNumber: string, sponsorCompanyName: string): StandSponsor[] {
-  const stands = standNumber.split(";").map((part) => part.trim()).filter(Boolean);
-  const sponsors = sponsorCompanyName.split(";").map((part) => part.trim()).filter(Boolean);
+  const stands = standNumber
+    .split(/[;,]/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const sponsors = sponsorCompanyName
+    .split(/[;,]/)
+    .map((part) => part.trim())
+    .filter(Boolean);
   if (!stands.length && !sponsors.length) return [];
   if (!stands.length) return sponsors.map((sponsor) => ({ standNumber: "", sponsorCompanyName: sponsor }));
   return stands.map((stand, index) => ({

@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { api } from "@/lib/api";
+import { expandRowsByStand } from "@/lib/stands";
 import { formatDate } from "@/lib/utils";
 import { Pager, usePagedRows } from "@/components/pager";
 import { ErrorNote, FilterBar, LoadingState, PageHeader, StatusBadge, inputClass } from "@/components/ui";
@@ -17,6 +18,7 @@ type IncompleteItem = {
   form: { name: string };
   vendor: { companyName: string; contactName: string; email: string; phone: string };
   stand: { standNumber: string; sponsorCompanyName: string };
+  stands?: { standNumber: string; sponsorCompanyName: string }[];
   createdAt: string;
   updatedAt: string;
 };
@@ -27,11 +29,29 @@ export default function NotSubmittedPage() {
     queryKey: ["reviews", "incomplete"],
     queryFn: () => api<{ data: IncompleteItem[] }>("/reviews/incomplete"),
   });
+  const standRows = useMemo(
+    () =>
+      expandRowsByStand(
+        query.data?.data ?? [],
+        (row) => ({
+          standNumber: row.stand.standNumber,
+          sponsorCompanyName: row.stand.sponsorCompanyName,
+          stands: row.stands,
+        }),
+        (row, stand, index) => `${row.id}:${stand.standNumber}:${index}`,
+      ).map((row) => ({
+        ...row,
+        stand: {
+          standNumber: row.standNumber,
+          sponsorCompanyName: row.sponsorCompanyName,
+        },
+      })),
+    [query.data?.data],
+  );
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    const rows = query.data?.data ?? [];
-    if (!needle) return rows;
-    return rows.filter((row) =>
+    if (!needle) return standRows;
+    return standRows.filter((row) =>
       [
         row.vendor.companyName,
         row.vendor.contactName,
@@ -46,7 +66,7 @@ export default function NotSubmittedPage() {
         .toLowerCase()
         .includes(needle),
     );
-  }, [query.data?.data, q]);
+  }, [standRows, q]);
   const rows = usePagedRows(filtered, q);
 
   return (
@@ -83,7 +103,7 @@ export default function NotSubmittedPage() {
           </thead>
           <tbody>
             {rows.rows.map((row) => (
-              <tr key={row.id}>
+              <tr key={row.rowKey}>
                 <td data-label="Sponsor name">{row.stand.sponsorCompanyName || "—"}</td>
                 <td data-label="Stand number">{row.stand.standNumber || "—"}</td>
                 <td data-label="Contractor company name">

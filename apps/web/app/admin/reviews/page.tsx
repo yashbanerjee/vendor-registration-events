@@ -7,6 +7,7 @@ import { contractorZipDownloadFilename } from "@vmp/shared";
 import { ApiError, api, download } from "@/lib/api";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, FilterBar, LoadingState, Modal, PageHeader, StatusBadge, inputClass } from "@/components/ui";
+import { expandRowsByStand } from "@/lib/stands";
 import { formatBrandName, formatDate, latestActivityAt, wasUpdatedAfter } from "@/lib/utils";
 import { useCan } from "@/lib/permissions";
 import { useSession } from "@/components/providers";
@@ -20,6 +21,7 @@ type QueueItem = {
   exhibition?: { name: string };
   form: { name: string };
   stand: { standNumber: string; sponsorCompanyName: string } | null;
+  stands?: { standNumber: string; sponsorCompanyName: string }[];
   submittedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -37,6 +39,7 @@ type IncompleteItem = {
   form: { name: string };
   vendor: { companyName: string; contactName: string; email: string; phone: string };
   stand: { standNumber: string; sponsorCompanyName: string };
+  stands?: { standNumber: string; sponsorCompanyName: string }[];
   createdAt: string;
   updatedAt: string;
 };
@@ -78,6 +81,7 @@ function mapIncomplete(row: IncompleteItem): QueueItem {
     vendor: row.vendor,
     form: row.form,
     stand: row.stand,
+    stands: row.stands,
     submittedAt: null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -168,10 +172,30 @@ export default function ReviewsPage() {
     );
   }, [statusFilter, queue.data?.data, incomplete.data?.data]);
 
+  const standRows = useMemo(
+    () =>
+      expandRowsByStand(
+        sourceRows,
+        (row) => ({
+          standNumber: row.stand?.standNumber,
+          sponsorCompanyName: row.stand?.sponsorCompanyName,
+          stands: row.stands,
+        }),
+        (row, stand, index) => `${row.id}:${stand.standNumber}:${index}`,
+      ).map((row) => ({
+        ...row,
+        stand: {
+          standNumber: row.standNumber,
+          sponsorCompanyName: row.sponsorCompanyName,
+        },
+      })),
+    [sourceRows],
+  );
+
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    return sourceRows.filter((row) => matchesSearch(row, needle));
-  }, [sourceRows, q]);
+    return standRows.filter((row) => matchesSearch(row, needle));
+  }, [standRows, q]);
   const reviews = usePagedRows(filtered, `${q}|${statusFilter}`);
   const unreadCount = queue.data?.unreadCount ?? queue.data?.data.filter((row) => row.unread).length ?? 0;
   const showProgress = statusFilter !== "submitted";
@@ -226,7 +250,7 @@ export default function ReviewsPage() {
           <div className="flex flex-wrap items-center gap-2">
             {showExport ? (
               <Button
-                onClick={() => void exportAnswers(filtered.map((row) => row.id))}
+                onClick={() => void exportAnswers([...new Set(filtered.map((row) => row.id))])}
                 disabled={exporting || filtered.length === 0}
                 title="Download a zip of the contractors currently listed: answers.xlsx (empty cells when nothing was uploaded) plus every uploaded file"
               >
@@ -279,7 +303,7 @@ export default function ReviewsPage() {
             {reviews.rows.map((row) => {
               const isSubmitted = Boolean(row.submittedAt) || SUBMITTED_STATUSES.has(row.status);
               return (
-              <tr key={row.id} className={row.unread ? "bg-[var(--badge-info-bg)] font-semibold" : undefined}>
+              <tr key={row.rowKey} className={row.unread ? "bg-[var(--badge-info-bg)] font-semibold" : undefined}>
                 <td data-label="Sponsor name">
                   <span className="inline-flex items-center gap-2">
                     {row.unread ? <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-brand" aria-label="Unread" /> : null}

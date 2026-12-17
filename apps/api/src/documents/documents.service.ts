@@ -296,6 +296,10 @@ export class DocumentsService {
               phone: true,
               standNumber: true,
               sponsorCompanyName: true,
+              stands: {
+                orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+                select: { standNumber: true, sponsorCompanyName: true },
+              },
             },
           },
           assignment: {
@@ -326,8 +330,25 @@ export class DocumentsService {
       const data = documents.map((row) => {
         const seen = readAt.get(row.id);
         const unread = seen === undefined || seen < row.updatedAt.getTime();
-        const standNumber = row.assignment?.vendorStand?.standNumber || row.vendor.standNumber || "";
-        const sponsorCompanyName = row.assignment?.vendorStand?.sponsorCompanyName || row.vendor.sponsorCompanyName || "";
+        const stands = row.assignment?.vendorStand
+          ? [
+              {
+                standNumber: row.assignment.vendorStand.standNumber || "",
+                sponsorCompanyName: row.assignment.vendorStand.sponsorCompanyName || "",
+              },
+            ]
+          : row.vendor.stands.length > 0
+            ? row.vendor.stands.map((stand) => ({
+                standNumber: stand.standNumber || "",
+                sponsorCompanyName: stand.sponsorCompanyName || "",
+              }))
+            : [
+                {
+                  standNumber: row.vendor.standNumber || "",
+                  sponsorCompanyName: row.vendor.sponsorCompanyName || "",
+                },
+              ];
+        const stand = stands[0] ?? { standNumber: "", sponsorCompanyName: "" };
         return {
           id: row.id,
           unread,
@@ -344,7 +365,8 @@ export class DocumentsService {
             email: row.vendor.email,
             phone: row.vendor.phone,
           },
-          stand: { standNumber, sponsorCompanyName },
+          stand,
+          stands,
           assignmentId: row.assignmentId,
         };
       });

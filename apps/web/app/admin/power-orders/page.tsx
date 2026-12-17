@@ -62,25 +62,34 @@ function vendorStandOptions(row: ReturnRow): StandOption[] {
       return true;
     });
   }
-  return [
-    {
-      standNumber: row.vendor.standNumber || "",
-      sponsorCompanyName: row.vendor.sponsorCompanyName || "",
-    },
-  ];
+  // Legacy: stand / sponsor may be joined with commas or semicolons — never keep them as one cell.
+  const stands = (row.vendor.standNumber || "")
+    .split(/[;,]/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const sponsors = (row.vendor.sponsorCompanyName || "")
+    .split(/[;,]/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (!stands.length && !sponsors.length) return [{ standNumber: "", sponsorCompanyName: "" }];
+  if (!stands.length) return sponsors.map((sponsor) => ({ standNumber: "", sponsorCompanyName: sponsor }));
+  return stands.map((standNumber, index) => ({
+    standNumber,
+    sponsorCompanyName: sponsors[index] ?? sponsors[0] ?? "",
+  }));
 }
 
-/** Bind each upload to the stand mentioned in the filename (never show it under other stands). */
-function resolveStand(row: ReturnRow): StandOption {
+/**
+ * One Power Orders row per stand.
+ * If the filename names a stand, that upload is shown only on that stand;
+ * otherwise every contractor stand gets its own row (never "H1-G02, TE-G08" in one cell).
+ */
+function standsForReturn(row: ReturnRow): StandOption[] {
   const options = vendorStandOptions(row);
+  if (!options.length) return [{ standNumber: "", sponsorCompanyName: "" }];
   const matched = matchStandFromFilename(row.filename || "", options);
-  if (matched) return matched;
-  if (options.length === 1) return options[0];
-  return {
-    standNumber: row.vendor.standNumber || options.map((stand) => stand.standNumber).filter(Boolean).join(", "),
-    sponsorCompanyName:
-      row.vendor.sponsorCompanyName || options.map((stand) => stand.sponsorCompanyName).filter(Boolean).join("; "),
-  };
+  if (matched) return [matched];
+  return options;
 }
 
 export default function PowerOrdersPage() {
@@ -109,21 +118,22 @@ export default function PowerOrdersPage() {
     const seenKeys = new Set<string>();
     const list: PowerOrderRow[] = [];
     for (const { form, row } of sortedReturns) {
-      const stand = resolveStand(row);
-      const standKey = normalizeStandKey(stand.standNumber) || "no-stand";
-      // Scope by vendor — never hide another contractor who shares / resolves to the same stand label.
-      const dedupeKey = `${row.vendor.id}:${standKey}:${form.id}`;
-      if (seenKeys.has(dedupeKey)) continue;
-      seenKeys.add(dedupeKey);
-      list.push({
-        ...row,
-        formId: form.id,
-        formName: form.name,
-        exhibitionName: form.exhibition.name,
-        standNumber: stand.standNumber,
-        sponsorCompanyName: stand.sponsorCompanyName,
-        rowKey: `${row.id}:${standKey}`,
-      });
+      for (const stand of standsForReturn(row)) {
+        const standKey = normalizeStandKey(stand.standNumber) || `no-stand:${stand.sponsorCompanyName}`;
+        // Scope by vendor — never hide another contractor who shares the same stand label.
+        const dedupeKey = `${row.vendor.id}:${standKey}:${form.id}`;
+        if (seenKeys.has(dedupeKey)) continue;
+        seenKeys.add(dedupeKey);
+        list.push({
+          ...row,
+          formId: form.id,
+          formName: form.name,
+          exhibitionName: form.exhibition.name,
+          standNumber: stand.standNumber,
+          sponsorCompanyName: stand.sponsorCompanyName,
+          rowKey: `${row.id}:${standKey}`,
+        });
+      }
     }
     return list;
   }, [activeForms]);

@@ -290,7 +290,7 @@ export default function ContractorDataPage() {
                 {rows.map((row, rowIndex) => {
                   const stripe = rowIndex % 2 === 1;
                   return (
-                    <tr key={row.vendorId} className="group">
+                    <tr key={`${row.vendorId}:${row.standNumber}:${rowIndex}`} className="group">
                       {columns.map((column, index) => {
                         const raw = column.read(row);
                         const value = cellText(raw);
