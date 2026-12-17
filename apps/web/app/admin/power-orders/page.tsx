@@ -12,6 +12,12 @@ import { Button, ErrorNote, FilterBar, LoadingState, PageHeader, StatusBadge, in
 
 type StandOption = { standNumber: string; sponsorCompanyName: string };
 
+type PowerGridFile = {
+  id: string;
+  filename: string;
+  uploadedAt: string | null;
+};
+
 type ReturnRow = {
   id: string;
   unread?: boolean;
@@ -20,6 +26,7 @@ type ReturnRow = {
   uploadedAt: string | null;
   submittedAt: string | null;
   updatedAt?: string | null;
+  powerGrid?: PowerGridFile | null;
   vendor: {
     id: string;
     reference: string;
@@ -147,6 +154,7 @@ export default function PowerOrdersPage() {
       row.sponsorCompanyName,
       row.formName,
       row.filename,
+      row.powerGrid?.filename,
     ]
       .filter(Boolean)
       .join(" ")
@@ -158,8 +166,9 @@ export default function PowerOrdersPage() {
     return true;
   });
   const page = usePagedRows(filtered, `${q}|${status}|${opened}`);
-  const sentCount = filtered.filter((row) => row.status === "SUBMITTED").length;
+  const sentCount = filtered.filter((row) => row.status === "SUBMITTED" || Boolean(row.powerGrid)).length;
   const notOpenedCount = filtered.filter((row) => row.unread).length;
+  const gridCount = filtered.filter((row) => Boolean(row.powerGrid)).length;
 
   async function refreshOpened() {
     await Promise.all([
@@ -168,9 +177,13 @@ export default function PowerOrdersPage() {
     ]);
   }
 
+  function isPowerReturnId(id: string) {
+    return Boolean(id) && !id.startsWith("grid-only:");
+  }
+
   async function downloadPdf(row: PowerOrderRow) {
-    if (!row.filename) return;
-    setDownloading(row.rowKey);
+    if (!row.filename || !isPowerReturnId(row.id)) return;
+    setDownloading(`${row.rowKey}:power`);
     try {
       const filename = powerOrderDownloadFilename({
         sponsor: row.sponsorCompanyName,
@@ -185,6 +198,29 @@ export default function PowerOrdersPage() {
     }
   }
 
+  async function downloadPowerGrid(row: PowerOrderRow) {
+    const grid = row.powerGrid;
+    if (!grid?.id) return;
+    setDownloading(`${row.rowKey}:grid`);
+    try {
+      const safeName = grid.filename || "Electrical_Grid_Plan.pdf";
+      const filename = powerOrderDownloadFilename({
+        sponsor: row.sponsorCompanyName,
+        stand: row.standNumber,
+        contractor: row.vendor.contactName || row.vendor.companyName,
+        filename: /grid/i.test(safeName) ? safeName : `Power_Grid_${safeName}`,
+      });
+      await download(`/documents/${grid.id}/content?disposition=attachment`, filename);
+      try {
+        await api(`/documents/${grid.id}/read`, { method: "POST" });
+      } catch {
+        // Download still works if the read receipt fails.
+      }
+    } finally {
+      setDownloading("");
+    }
+  }
+
   return (
     <div>
       <PageHeader
@@ -192,7 +228,7 @@ export default function PowerOrdersPage() {
         description={
           notOpenedCount
             ? `${notOpenedCount} not opened for you · Download marks opened only for your account — other admins still see Not opened.`
-            : "Filled Electrical Power Supply Order PDFs. Opened / Not opened is tracked separately for each admin."
+            : "Filled Electrical Power Supply Order PDFs and Electrical Grid Plans. Opened / Not opened is tracked separately for each admin."
         }
       />
       <FilterBar>
@@ -227,7 +263,7 @@ export default function PowerOrdersPage() {
         </select>
       </FilterBar>
       <p className="mb-3 text-sm text-muted">
-        {sentCount} sent · {notOpenedCount} not opened · {filtered.length} total
+        {sentCount} sent · {gridCount} power grid · {notOpenedCount} not opened · {filtered.length} total
       </p>
       <ErrorNote className="mb-3" message={query.isError ? "Could not load uploaded PDFs." : ""} />
       {query.isLoading ? <LoadingState label="Loading uploaded PDFs…" description="Fetching contractor returns." /> : null}
@@ -246,7 +282,10 @@ export default function PowerOrdersPage() {
             </tr>
           </thead>
           <tbody>
-            {page.rows.map((row) => (
+            {page.rows.map((row) => {
+              const hasPower = Boolean(row.filename && isPowerReturnId(row.id));
+              const hasGrid = Boolean(row.powerGrid?.id);
+              return (
               <tr key={row.rowKey} className={row.unread ? "bg-[var(--badge-info-bg)] font-semibold" : undefined}>
                 <td>
                   <span className="inline-flex items-center gap-2">
@@ -283,21 +322,53 @@ export default function PowerOrdersPage() {
                   )}
                 </td>
                 <td data-label="File">
-                  <span className="block max-w-[14rem] truncate text-sm" title={row.filename || undefined}>
-                    {row.filename || "—"}
+                  <span className="block max-w-[14rem] truncate text-sm" title={row.filename || row.powerGrid?.filename || undefined}>
+                    {row.filename || (hasGrid ? row.powerGrid?.filename : null) || "—"}
                   </span>
+                  {hasPower && hasGrid ? (
+                    <span className="mt-0.5 block text-[0.65rem] font-medium uppercase tracking-[0.08em] text-muted">
+                      Power order + Power grid
+                    </span>
+                  ) : hasGrid && !hasPower ? (
+                    <span className="mt-0.5 block text-[0.65rem] font-medium uppercase tracking-[0.08em] text-muted">
+                      Power grid only
+                    </span>
+                  ) : null}
                 </td>
                 <td data-label="Download" className="sm:text-right">
-                  {row.filename ? (
-                    <Button size="sm" disabled={downloading === row.rowKey} onClick={() => void downloadPdf(row)}>
-                      {downloading === row.rowKey ? "Preparing…" : "Download"}
-                    </Button>
+                  {hasPower || hasGrid ? (
+                    <div className="inline-flex flex-col items-stretch gap-1.5 sm:items-end">
+                      {hasPower ? (
+                        <Button
+                          size="sm"
+                          disabled={downloading === `${row.rowKey}:power`}
+                          onClick={() => void downloadPdf(row)}
+                        >
+                          {downloading === `${row.rowKey}:power` ? "Preparing…" : "Download"}
+                        </Button>
+                      ) : null}
+                      {hasGrid ? (
+                        <Button
+                          size="sm"
+                          variant={hasPower ? "secondary" : "primary"}
+                          disabled={downloading === `${row.rowKey}:grid`}
+                          onClick={() => void downloadPowerGrid(row)}
+                        >
+                          {downloading === `${row.rowKey}:grid`
+                            ? "Preparing…"
+                            : hasPower
+                              ? "Power grid"
+                              : "Download power grid"}
+                        </Button>
+                      ) : null}
+                    </div>
                   ) : (
                     <span className="text-sm text-muted">Not uploaded</span>
                   )}
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>

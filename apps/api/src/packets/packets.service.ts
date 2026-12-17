@@ -23,6 +23,8 @@ type Upload = { buffer: Buffer; originalname: string; mimetype: string; size: nu
 const noteSchema = z.object({ note: z.string().trim().min(1).max(2000) });
 /** Matches the in-form Electrical Power Order / Power Supply Order file field. */
 const ELECTRIC_ORDER_FIELD_KEYS = new Set(["electrical_power_order_form", "electrical_order_form"]);
+/** Electrical Grid Plan upload on Mandatory design documents. */
+const ELECTRICAL_GRID_FIELD_KEYS = new Set(["electrical_layout"]);
 const POWER_ORDER_PACKET_NAME = /electric(al)?\s+power(\s+supply)?\s+order/i;
 
 @Injectable()
@@ -543,6 +545,62 @@ export class PacketsService {
         : [];
       const readAt = new Map(reads.map((row) => [row.returnId, row.readAt.getTime()] as const));
 
+      // Latest Electrical Grid Plan document per contractor (from the main form upload).
+      const gridFieldIds = await this.electricalGridFieldIds(tx, user.organizationId);
+      const gridDocs = gridFieldIds.length
+        ? await tx.document.findMany({
+            where: {
+              organizationId: user.organizationId,
+              deletedAt: null,
+              status: { in: ["AVAILABLE", "REPLACED"] },
+              fieldId: { in: gridFieldIds },
+              vendor: { archivedAt: null, hidden: false },
+            },
+            select: {
+              id: true,
+              vendorId: true,
+              updatedAt: true,
+              createdAt: true,
+              vendor: {
+                select: {
+                  id: true,
+                  reference: true,
+                  companyName: true,
+                  contactName: true,
+                  email: true,
+                  standNumber: true,
+                  sponsorCompanyName: true,
+                  stands: {
+                    orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+                    select: { standNumber: true, sponsorCompanyName: true },
+                  },
+                },
+              },
+              versions: {
+                orderBy: { versionNumber: "desc" },
+                take: 1,
+                select: { filename: true, createdAt: true },
+              },
+            },
+            orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
+            take: 500,
+          })
+        : [];
+      const gridByVendor = new Map<
+        string,
+        { id: string; filename: string; uploadedAt: Date; vendor: (typeof gridDocs)[number]["vendor"] }
+      >();
+      for (const doc of gridDocs) {
+        if (gridByVendor.has(doc.vendorId)) continue;
+        const filename = doc.versions[0]?.filename || "Electrical_Grid_Plan.pdf";
+        gridByVendor.set(doc.vendorId, {
+          id: doc.id,
+          filename,
+          uploadedAt: doc.versions[0]?.createdAt || doc.updatedAt || doc.createdAt,
+          vendor: doc.vendor,
+        });
+      }
+
       let unreadCount = 0;
       let powerUnreadCount = 0;
       const mapped = forms.map((form) => {
@@ -580,6 +638,7 @@ export class PacketsService {
               unreadCount += 1;
               if (isPowerOrder) powerUnreadCount += 1;
             }
+            const grid = gridByVendor.get(row.vendor.id) ?? null;
             return {
               id: row.id,
               unread,
@@ -588,6 +647,9 @@ export class PacketsService {
               uploadedAt: row.uploadedAt,
               submittedAt: row.submittedAt,
               updatedAt: row.updatedAt,
+              powerGrid: grid
+                ? { id: grid.id, filename: grid.filename, uploadedAt: grid.uploadedAt }
+                : null,
               vendor: {
                 id: row.vendor.id,
                 reference: row.vendor.reference,
@@ -601,6 +663,54 @@ export class PacketsService {
               },
             };
           });
+
+        // Power Orders: also list contractors who only uploaded an Electrical Grid Plan.
+        if (isPowerOrder) {
+          const withPower = new Set(returns.map((row) => row.vendor.id));
+          for (const [vendorId, grid] of gridByVendor) {
+            if (withPower.has(vendorId)) continue;
+            const rawStands =
+              grid.vendor.stands.length > 0
+                ? grid.vendor.stands.map((stand) => ({
+                    standNumber: stand.standNumber || "",
+                    sponsorCompanyName: stand.sponsorCompanyName || "",
+                  }))
+                : [
+                    {
+                      standNumber: grid.vendor.standNumber || "",
+                      sponsorCompanyName: grid.vendor.sponsorCompanyName || "",
+                    },
+                  ];
+            const seen = new Set<string>();
+            const stands = rawStands.filter((stand) => {
+              const key = stand.standNumber.trim().toLowerCase() || stand.sponsorCompanyName.trim().toLowerCase();
+              if (!key || seen.has(key)) return false;
+              seen.add(key);
+              return true;
+            });
+            returns.push({
+              id: `grid-only:${grid.id}`,
+              unread: false,
+              status: "SUBMITTED",
+              filename: "",
+              uploadedAt: grid.uploadedAt,
+              submittedAt: grid.uploadedAt,
+              updatedAt: grid.uploadedAt,
+              powerGrid: { id: grid.id, filename: grid.filename, uploadedAt: grid.uploadedAt },
+              vendor: {
+                id: grid.vendor.id,
+                reference: grid.vendor.reference,
+                companyName: grid.vendor.companyName,
+                contactName: grid.vendor.contactName,
+                email: grid.vendor.email,
+                standNumber: stands[0]?.standNumber || "",
+                sponsorCompanyName: stands[0]?.sponsorCompanyName || "",
+                stands,
+              },
+            });
+          }
+        }
+
         return {
           id: form.id,
           name: form.name,
@@ -619,6 +729,24 @@ export class PacketsService {
         },
       };
     });
+  }
+
+  private async electricalGridFieldIds(tx: Tx, organizationId: string) {
+    const versions = await tx.formVersion.findMany({
+      where: { organizationId },
+      select: { schema: true },
+      take: 50,
+      orderBy: [{ publishedAt: "desc" }, { versionNumber: "desc" }],
+    });
+    const ids = new Set<string>();
+    for (const version of versions) {
+      const parsed = formSchemaDefinition.safeParse(version.schema);
+      if (!parsed.success) continue;
+      for (const field of parsed.data.fields) {
+        if (ELECTRICAL_GRID_FIELD_KEYS.has(field.key)) ids.add(field.id);
+      }
+    }
+    return [...ids];
   }
 
   async markReturnOpened(user: AuthContext, returnId: string) {
