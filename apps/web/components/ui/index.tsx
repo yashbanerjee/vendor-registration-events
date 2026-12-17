@@ -28,8 +28,8 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 }
 
 const controlClass = "w-full min-w-0 rounded-md border border-[var(--field-border)] bg-field font-sans text-foreground transition-[border-color,box-shadow] placeholder:text-dim focus:border-[#009ef0] focus:shadow-[0_0_0_3px_rgba(0,158,240,0.22)] focus:outline-none disabled:cursor-not-allowed disabled:bg-[var(--field-disabled)] disabled:text-muted";
-export const inputClass = `h-10 px-3 text-sm leading-10 max-sm:h-11 max-sm:text-base max-sm:leading-[2.75rem] ${controlClass}`;
-export const textareaClass = `min-h-28 resize-y px-3 py-2.5 text-sm leading-5 max-sm:text-base ${controlClass}`;
+export const inputClass = `h-9 px-2.5 text-[0.8125rem] leading-9 max-sm:h-11 max-sm:text-base max-sm:leading-[2.75rem] ${controlClass}`;
+export const textareaClass = `min-h-24 resize-y px-2.5 py-2 text-[0.8125rem] leading-5 max-sm:text-base ${controlClass}`;
 
 export function Badge({ tone, children }: { tone: "success" | "warning" | "danger" | "info" | "neutral"; children: React.ReactNode }) {
   return <ShadcnBadge variant={tone}>{children}</ShadcnBadge>;
@@ -102,16 +102,16 @@ export function EmptyState({ title, body, action }: { title: string; body: strin
 /** Summary tile. Every dashboard uses this so the tiles are the same size everywhere. */
 export function StatCard({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
   return (
-    <div className="panel flex min-w-0 flex-col px-3.5 py-3.5 sm:px-4 sm:py-4">
+    <div className="panel flex min-w-0 flex-col px-3 py-2.5 sm:px-3.5 sm:py-3">
       <p className="eyebrow">{label}</p>
-      <p className="mt-1.5 text-2xl font-bold leading-8 tracking-tight text-[var(--heading)] sm:text-3xl sm:leading-9">{value}</p>
-      {hint ? <p className="mt-1 text-xs leading-5 text-muted">{hint}</p> : null}
+      <p className="mt-1 text-xl font-bold leading-7 tracking-tight text-[var(--heading)] sm:text-2xl sm:leading-8">{value}</p>
+      {hint ? <p className="mt-0.5 text-[0.7rem] leading-4 text-muted">{hint}</p> : null}
     </div>
   );
 }
 
 export function StatGrid({ children }: { children: React.ReactNode }) {
-  return <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">{children}</div>;
+  return <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">{children}</div>;
 }
 
 export function ErrorNote({ message, className }: { message?: string; className?: string }) {
@@ -133,15 +133,15 @@ export function PageHeader({ title, description, eyebrow, actions }: { title: st
   const displayTitle = formatBrandName(title) || title;
   const keepCase = isBrandName(title);
   return (
-    <div className="mb-4 flex flex-wrap items-start justify-between gap-x-4 gap-y-3 sm:mb-5">
+    <div className="mb-3 flex flex-wrap items-start justify-between gap-x-3 gap-y-2 sm:mb-3.5">
       <div className="min-w-0 max-w-2xl">
-        {eyebrow ? <p className="eyebrow mb-1">{eyebrow}</p> : null}
-        <h1 className={cn("break-words text-xl font-bold leading-7 text-[var(--heading)]", keepCase ? "brand-name tracking-[0.04em]" : "uppercase tracking-[0.02em]")}>{displayTitle}</h1>
-        <span className="brand-rule mt-2" aria-hidden />
-        {description ? <p className="mt-2.5 break-words text-sm leading-5 text-muted">{formatBrandName(description) || description}</p> : null}
+        {eyebrow ? <p className="eyebrow mb-0.5">{eyebrow}</p> : null}
+        <h1 className={cn("break-words text-lg font-bold leading-6 text-[var(--heading)]", keepCase ? "brand-name tracking-[0.04em]" : "uppercase tracking-[0.02em]")}>{displayTitle}</h1>
+        <span className="brand-rule mt-1.5" aria-hidden />
+        {description ? <p className="mt-1.5 break-words text-[0.8125rem] leading-5 text-muted">{formatBrandName(description) || description}</p> : null}
       </div>
       {/* Phones give actions their own full-width row under the title so every page lines up the same way. */}
-      {actions ? <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:max-w-full">{actions}</div> : null}
+      {actions ? <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto sm:max-w-full">{actions}</div> : null}
     </div>
   );
 }

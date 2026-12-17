@@ -1220,11 +1220,11 @@ input[type="file"]:disabled {
   }
 
   /* :where() keeps these at low specificity so utility classes on a cell still apply. */
-  :where(table.data) { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+  :where(table.data) { width: 100%; border-collapse: collapse; font-size: 0.8125rem; }
   :where(table.data) th {
     text-align: left;
-    font-size: 0.68rem;
-    letter-spacing: 0.14em;
+    font-size: 0.62rem;
+    letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--muted);
     font-weight: 700;
@@ -1232,8 +1232,66 @@ input[type="file"]:disabled {
     white-space: nowrap;
   }
   :where(table.data) th,
-  :where(table.data) td { padding: 0.7rem 0.75rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  :where(table.data) td { padding: 0.4rem 0.55rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
   :where(table.data) tr:last-child td { border-bottom: 0; }
+
+  /*
+   * Admin compact density — slightly smaller type and tighter spacing so more
+   * rows / cards fit on screen without changing the vendor portal forms.
+   */
+  .admin-compact {
+    font-size: 0.9375rem; /* 15px when root is 16px */
+  }
+  .admin-compact .eyebrow {
+    font-size: 0.58rem;
+    letter-spacing: 0.12em;
+  }
+  .admin-compact h1 {
+    font-size: 1.05rem !important;
+    line-height: 1.35rem !important;
+  }
+  .admin-compact .brand-rule {
+    margin-top: 0.35rem;
+  }
+  .admin-compact .section-title {
+    font-size: 0.72rem;
+    margin-bottom: 0.45rem;
+  }
+  .admin-compact .panel {
+    padding: 0.65rem 0.75rem;
+  }
+  .admin-compact .panel .text-xl,
+  .admin-compact .panel .sm\:text-2xl {
+    font-size: 1.25rem !important;
+    line-height: 1.5rem !important;
+  }
+  .admin-compact table.data {
+    font-size: 0.75rem;
+  }
+  .admin-compact table.data th {
+    font-size: 0.58rem;
+    letter-spacing: 0.1em;
+  }
+  .admin-compact table.data th,
+  .admin-compact table.data td {
+    padding: 0.32rem 0.45rem;
+  }
+  .admin-compact .table-wrap {
+    border-radius: 4px;
+  }
+  .admin-compact input.h-9,
+  .admin-compact select.h-9,
+  .admin-compact input.h-10,
+  .admin-compact select.h-10 {
+    height: 2rem;
+    font-size: 0.78rem;
+    line-height: 2rem;
+    padding-left: 0.55rem;
+    padding-right: 0.55rem;
+  }
+  .admin-compact button {
+    font-size: 0.72rem;
+  }
 
   @media (min-width: 640px) {
     :where(table.data) tbody tr:hover { background: var(--hover); }

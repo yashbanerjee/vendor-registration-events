@@ -26,7 +26,7 @@ export type NavItem = {
 };
 
 // Every page fills the space beside the sidebar at any screen size; the gutters match the top bar's.
-const PAGE_CONTAINER = "w-full px-4 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-4 sm:px-6 lg:px-8";
+const PAGE_CONTAINER = "w-full px-3 pb-[max(1.75rem,env(safe-area-inset-bottom))] pt-3 sm:px-5 lg:px-6";
 
 function SignOutButton({ labelled, onBeforeOpen }: { labelled?: boolean; onBeforeOpen?: () => void }) {
   const router = useRouter();
@@ -171,7 +171,7 @@ export function ShellFrame({ items, home, children }: { items: NavItem[]; home: 
   const visibleItems = items.filter((item) => (!item.adminOnly || isAdmin) && (!item.permission || item.permission.some((key) => allowed.has(key))));
 
   return (
-    <div className="flex h-dvh min-h-0 overflow-hidden font-sans md:grid md:grid-cols-[auto_1fr]">
+    <div className="admin-compact flex h-dvh min-h-0 overflow-hidden font-sans md:grid md:grid-cols-[auto_1fr]">
       <ShellNav
         items={visibleItems}
         home={home}
@@ -480,7 +480,7 @@ function ShellMain({
       <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {/* Every page sits in this one container, so all views share the same width and gutters. */}
         <div className={PAGE_CONTAINER}>
-          <nav className="mb-3 text-[0.64rem] font-bold uppercase leading-4 tracking-[0.16em] text-dim" aria-label="Breadcrumb">
+          <nav className="mb-2 text-[0.6rem] font-bold uppercase leading-4 tracking-[0.14em] text-dim" aria-label="Breadcrumb">
             <Link className="hover:text-foreground" href={home}>Home</Link>
             {crumbs.slice(1).map((crumb) => {
               const label = crumbLabel(crumb);
