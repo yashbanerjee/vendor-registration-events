@@ -207,12 +207,12 @@ export default function PowerOrdersPage() {
     if (!grid?.id) return;
     setDownloading(`${row.rowKey}:grid`);
     try {
-      const safeName = grid.filename || "Electrical_Grid_Plan.pdf";
+      // Same download naming as power order: Sponsor_Stand_Contractor_….pdf
       const filename = powerOrderDownloadFilename({
         sponsor: row.sponsorCompanyName,
         stand: row.standNumber,
         contractor: row.vendor.contactName || row.vendor.companyName,
-        filename: /grid/i.test(safeName) ? safeName : `Power_Grid_${safeName}`,
+        filename: "Electrical_Grid_Plan.pdf",
       });
       await download(`/documents/${grid.id}/content?disposition=attachment`, filename);
       try {
@@ -330,39 +330,27 @@ export default function PowerOrdersPage() {
                 </td>
                 <td data-label="Power order">
                   {hasPower ? (
-                    <div className="grid min-w-0 gap-1.5">
-                      <span className="block max-w-[12rem] truncate text-sm" title={row.filename || undefined}>
-                        {row.filename}
-                      </span>
-                      <Button
-                        size="sm"
-                        className="w-fit"
-                        disabled={downloading === `${row.rowKey}:power`}
-                        onClick={() => void downloadPdf(row)}
-                      >
-                        {downloading === `${row.rowKey}:power` ? "Preparing…" : "Download"}
-                      </Button>
-                    </div>
+                    <Button
+                      size="sm"
+                      disabled={downloading === `${row.rowKey}:power`}
+                      onClick={() => void downloadPdf(row)}
+                    >
+                      {downloading === `${row.rowKey}:power` ? "Preparing…" : "Download"}
+                    </Button>
                   ) : (
                     <span className="text-sm text-muted">—</span>
                   )}
                 </td>
                 <td data-label="Power grid">
                   {hasGrid ? (
-                    <div className="grid min-w-0 gap-1.5">
-                      <span className="block max-w-[12rem] truncate text-sm" title={row.powerGrid?.filename || undefined}>
-                        {row.powerGrid?.filename || "Electrical Grid Plan"}
-                      </span>
-                      <Button
-                        size="sm"
-                        className="w-fit"
-                        variant="secondary"
-                        disabled={downloading === `${row.rowKey}:grid`}
-                        onClick={() => void downloadPowerGrid(row)}
-                      >
-                        {downloading === `${row.rowKey}:grid` ? "Preparing…" : "Download"}
-                      </Button>
-                    </div>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={downloading === `${row.rowKey}:grid`}
+                      onClick={() => void downloadPowerGrid(row)}
+                    >
+                      {downloading === `${row.rowKey}:grid` ? "Preparing…" : "Download"}
+                    </Button>
                   ) : (
                     <span className="text-sm text-muted">—</span>
                   )}
