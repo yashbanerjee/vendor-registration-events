@@ -41,7 +41,12 @@ export default function SubmissionsPage() {
   const rows = useMemo(
     () =>
       expandRowsByStand(
-        query.data?.data ?? [],
+        [...(query.data?.data ?? [])].sort((left, right) => {
+          const leftAt = new Date(left.submittedAt || 0).getTime();
+          const rightAt = new Date(right.submittedAt || 0).getTime();
+          if (leftAt !== rightAt) return rightAt - leftAt;
+          return left.vendor.companyName.localeCompare(right.vendor.companyName);
+        }),
         (row) => ({
           standNumber: row.standNumber,
           sponsorCompanyName: row.sponsorCompanyName,

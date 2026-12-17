@@ -1161,6 +1161,8 @@ export class WorkflowService {
           id: true,
           status: true,
           submittedAt: true,
+          createdAt: true,
+          updatedAt: true,
           vendor: {
             select: {
               id: true,
@@ -1181,7 +1183,7 @@ export class WorkflowService {
           formVersion: { select: { id: true, versionNumber: true, schema: true, template: { select: { name: true } } } },
           submission: { select: { revisions: { orderBy: { revisionNumber: "desc" }, take: 1, select: { data: true } } } },
         },
-        orderBy: [{ submittedAt: "desc" }, { updatedAt: "desc" }, { vendor: { companyName: "asc" } }],
+        orderBy: [{ submittedAt: "desc" }, { updatedAt: "desc" }, { createdAt: "desc" }],
         take: 2000,
       });
       const vendorRows = await tx.vendor.findMany({
@@ -1194,12 +1196,13 @@ export class WorkflowService {
           email: true,
           standNumber: true,
           sponsorCompanyName: true,
+          createdAt: true,
           stands: {
             orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
             select: { standNumber: true, sponsorCompanyName: true },
           },
         },
-        orderBy: { companyName: "asc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: 2000,
       });
       return [assignmentRows, vendorRows] as const;
@@ -1234,6 +1237,7 @@ export class WorkflowService {
         status: assignment.status,
         submitted: submitted.has(assignment.status),
         submittedAt: assignment.submittedAt,
+        createdAt: assignment.createdAt,
         standNumber,
         sponsorCompanyName,
         stands,
@@ -1261,6 +1265,7 @@ export class WorkflowService {
       status: "NOT_ASSIGNED",
       submitted: false,
       submittedAt: null as Date | null,
+      createdAt: vendor.createdAt,
       standNumber: "",
       sponsorCompanyName: "",
       stands: vendor.stands.length
@@ -1283,10 +1288,12 @@ export class WorkflowService {
       filledCount: 0,
       fieldCount: 0,
     }));
-    // Latest submissions first; anything not yet submitted stays below.
+    // Newest activity first (submittedAt, else createdAt); oldest last.
     const data = [...rows, ...waiting].sort((left, right) => {
-      const leftAt = left.submittedAt ? new Date(left.submittedAt).getTime() : 0;
-      const rightAt = right.submittedAt ? new Date(right.submittedAt).getTime() : 0;
+      const leftStamp = left.submittedAt ?? left.createdAt;
+      const rightStamp = right.submittedAt ?? right.createdAt;
+      const leftAt = leftStamp ? new Date(leftStamp).getTime() : 0;
+      const rightAt = rightStamp ? new Date(rightStamp).getTime() : 0;
       if (leftAt !== rightAt) return rightAt - leftAt;
       if (left.submitted !== right.submitted) return left.submitted ? -1 : 1;
       return left.vendor.companyName.localeCompare(right.vendor.companyName);

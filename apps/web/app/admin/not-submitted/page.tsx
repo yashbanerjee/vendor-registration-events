@@ -32,7 +32,10 @@ export default function NotSubmittedPage() {
   const standRows = useMemo(
     () =>
       expandRowsByStand(
-        query.data?.data ?? [],
+        [...(query.data?.data ?? [])].sort(
+          (left, right) =>
+            new Date(right.updatedAt || right.createdAt).getTime() - new Date(left.updatedAt || left.createdAt).getTime(),
+        ),
         (row) => ({
           standNumber: row.stand.standNumber,
           sponsorCompanyName: row.stand.sponsorCompanyName,

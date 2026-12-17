@@ -810,7 +810,7 @@ export class PlatformService {
       const forms = templates.map((template) => ({ id: template.id, name: template.name }));
       const vendorRows = await tx.vendor.findMany({
         where: { organizationId: user.organizationId, archivedAt: null, hidden: false },
-        orderBy: { companyName: "asc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: 5000,
         select: {
           id: true,
@@ -822,6 +822,7 @@ export class PlatformService {
           standNumber: true,
           sponsorCompanyName: true,
           status: true,
+          createdAt: true,
           stands: {
             orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
             select: { standNumber: true, sponsorCompanyName: true },

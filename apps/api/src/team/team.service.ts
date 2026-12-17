@@ -258,7 +258,7 @@ export class TeamService {
       const members = (await tx.user.findMany({
         where: { organizationId: user.organizationId, vendorId: null },
         include: { roles: { include: { role: { include: roleInclude } } } },
-        orderBy: [{ createdAt: "asc" }],
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       })) as unknown as MemberRow[];
       const rows = members.map((member) => this.memberView(user, member)).filter((item) => item.visible).map((item) => item.row);
       return { data: rows };

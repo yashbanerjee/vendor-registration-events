@@ -123,9 +123,11 @@ function expandVendorsByStand(vendors: Vendor[]): VendorStandRow[] {
     });
   });
   // No duplicate stand numbers — keep the first-registered contractor for that stand.
+  // Newest contractors first (then stand label within the same registration).
   return dedupeRowsByStandFirstRegistered(expanded).sort((left, right) => {
-    const company = left.companyName.localeCompare(right.companyName, undefined, { sensitivity: "base" });
-    if (company) return company;
+    const leftAt = left.createdAt ? new Date(left.createdAt).getTime() : 0;
+    const rightAt = right.createdAt ? new Date(right.createdAt).getTime() : 0;
+    if (leftAt !== rightAt) return rightAt - leftAt;
     return (left.standNumber || "").localeCompare(right.standNumber || "", undefined, { sensitivity: "base" });
   });
 }
