@@ -12,6 +12,7 @@ import { ContractorStandsEditor } from "@/components/contractor-stands-editor";
 import { DeadlineCountdown } from "@/components/deadline-countdown";
 import type { VendorAssignment } from "@/components/vendor-assignment-form";
 import { PacketCard, type Packet } from "@/components/vendor-packets";
+import { ComplianceFieldsPopup, PowerRequirementPopup, useVendorStandsComplete } from "@/components/vendor-portal-popups";
 import { Button, EmptyState, ErrorNote, LoadingState, Notice, StatusBadge } from "@/components/ui";
 import { formatBrandName, formatDate } from "@/lib/utils";
 
@@ -30,11 +31,24 @@ function MasterForm() {
   const pdfRef = useRef<HTMLDivElement>(null);
   const assignments = useQuery({ queryKey: ["my-assignments"], queryFn: () => api<{ data: VendorAssignment[] }>("/assignments") });
   const packets = useQuery({ queryKey: ["my-pdf-forms"], queryFn: () => api<{ data: Packet[] }>("/my/pdf-forms") });
+  const stands = useVendorStandsComplete();
   const forms = (assignments.data?.data ?? []).filter((assignment) => assignment.status !== "REVOKED");
   const pdfForms = packets.data?.data ?? [];
   const profile = forms[0];
   const loading = assignments.isLoading;
   const failed = assignments.isError;
+  const complianceNeeded = forms.some((assignment) => {
+    if (!["INVITED", "IN_PROGRESS", "CORRECTION_REQUESTED", "EXPIRED"].includes(assignment.status)) return false;
+    const address = assignment.form.schema.fields.find((field) => field.key === "national_address");
+    const vat = assignment.form.schema.fields.find((field) => field.key === "vat_certificate");
+    if (!address && !vat) return false;
+    const values = assignment.values ?? {};
+    const addressMissing = address && (typeof values[address.id] !== "string" || !String(values[address.id]).trim());
+    const vatValue = vat ? values[vat.id] : null;
+    const vatMissing =
+      vat && !(vatValue && typeof vatValue === "object" && !Array.isArray(vatValue) && (vatValue as { documentId?: string }).documentId);
+    return Boolean(addressMissing || vatMissing);
+  });
 
   useEffect(() => {
     if (!focusPdf || !pdfForms.length) return;
@@ -52,6 +66,12 @@ function MasterForm() {
       </header>
 
       <ContractorDetailsPopup />
+      <ComplianceFieldsPopup assignments={forms} standsComplete={stands.complete} />
+      <PowerRequirementPopup
+        packets={pdfForms}
+        standsComplete={stands.complete}
+        complianceComplete={!complianceNeeded}
+      />
       <ContractorStandsEditor />
       <Notice message={submitted ? "Your form was submitted." : ""} />
       <ErrorNote
