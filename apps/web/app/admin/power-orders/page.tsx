@@ -8,7 +8,7 @@ import { api, download } from "@/lib/api";
 import { formatDate, latestActivityAt, wasUpdatedAfter } from "@/lib/utils";
 import { useSession } from "@/components/providers";
 import { Pager, usePagedRows } from "@/components/pager";
-import { Button, ErrorNote, FilterBar, LoadingState, PageHeader, StatusBadge, inputClass } from "@/components/ui";
+import { Button, ErrorNote, FilterBar, LoadingState, PageHeader, StatCard, StatGrid, StatusBadge, inputClass } from "@/components/ui";
 
 type StandOption = { standNumber: string; sponsorCompanyName: string };
 
@@ -166,9 +166,13 @@ export default function PowerOrdersPage() {
     return true;
   });
   const page = usePagedRows(filtered, `${q}|${status}|${opened}`);
-  const sentCount = filtered.filter((row) => row.status === "SUBMITTED" || Boolean(row.powerGrid)).length;
+  const powerOrderCount = filtered.filter((row) => Boolean(row.filename && isPowerReturnId(row.id))).length;
+  const sentCount = filtered.filter((row) => row.status === "SUBMITTED").length;
   const notOpenedCount = filtered.filter((row) => row.unread).length;
   const gridCount = filtered.filter((row) => Boolean(row.powerGrid)).length;
+  const gridOnlyCount = filtered.filter(
+    (row) => Boolean(row.powerGrid) && !(row.filename && isPowerReturnId(row.id)),
+  ).length;
 
   async function refreshOpened() {
     await Promise.all([
@@ -231,7 +235,13 @@ export default function PowerOrdersPage() {
             : "Filled Electrical Power Supply Order PDFs and Electrical Grid Plans. Opened / Not opened is tracked separately for each admin."
         }
       />
-      <FilterBar>
+      <StatGrid>
+        <StatCard label="Power orders" value={powerOrderCount} hint={`${sentCount} marked sent`} />
+        <StatCard label="Power grid" value={gridCount} hint={gridOnlyCount ? `${gridOnlyCount} grid only` : "Electrical grid plans"} />
+        <StatCard label="Not opened" value={notOpenedCount} hint="For your account" />
+        <StatCard label="Total rows" value={filtered.length} />
+      </StatGrid>
+      <FilterBar className="mt-3">
         <input
           className={`${inputClass} col-span-2 sm:max-w-sm`}
           placeholder="Search contractor, email, stand, or sponsor"
@@ -262,9 +272,6 @@ export default function PowerOrdersPage() {
           <option value="opened">Opened</option>
         </select>
       </FilterBar>
-      <p className="mb-3 text-sm text-muted">
-        {sentCount} sent · {gridCount} power grid · {notOpenedCount} not opened · {filtered.length} total
-      </p>
       <ErrorNote className="mb-3" message={query.isError ? "Could not load uploaded PDFs." : ""} />
       {query.isLoading ? <LoadingState label="Loading uploaded PDFs…" description="Fetching contractor returns." /> : null}
       <div className="table-wrap">
@@ -277,8 +284,8 @@ export default function PowerOrdersPage() {
               <th>Status</th>
               <th>Uploaded</th>
               <th>Opened</th>
-              <th>File</th>
-              <th aria-label="Download" />
+              <th>Power order</th>
+              <th>Power grid</th>
             </tr>
           </thead>
           <tbody>
@@ -321,49 +328,43 @@ export default function PowerOrdersPage() {
                     <span className="text-sm text-muted">Opened</span>
                   )}
                 </td>
-                <td data-label="File">
-                  <span className="block max-w-[14rem] truncate text-sm" title={row.filename || row.powerGrid?.filename || undefined}>
-                    {row.filename || (hasGrid ? row.powerGrid?.filename : null) || "—"}
-                  </span>
-                  {hasPower && hasGrid ? (
-                    <span className="mt-0.5 block text-[0.65rem] font-medium uppercase tracking-[0.08em] text-muted">
-                      Power order + Power grid
-                    </span>
-                  ) : hasGrid && !hasPower ? (
-                    <span className="mt-0.5 block text-[0.65rem] font-medium uppercase tracking-[0.08em] text-muted">
-                      Power grid only
-                    </span>
-                  ) : null}
-                </td>
-                <td data-label="Download" className="sm:text-right">
-                  {hasPower || hasGrid ? (
-                    <div className="inline-flex flex-col items-stretch gap-1.5 sm:items-end">
-                      {hasPower ? (
-                        <Button
-                          size="sm"
-                          disabled={downloading === `${row.rowKey}:power`}
-                          onClick={() => void downloadPdf(row)}
-                        >
-                          {downloading === `${row.rowKey}:power` ? "Preparing…" : "Download"}
-                        </Button>
-                      ) : null}
-                      {hasGrid ? (
-                        <Button
-                          size="sm"
-                          variant={hasPower ? "secondary" : "primary"}
-                          disabled={downloading === `${row.rowKey}:grid`}
-                          onClick={() => void downloadPowerGrid(row)}
-                        >
-                          {downloading === `${row.rowKey}:grid`
-                            ? "Preparing…"
-                            : hasPower
-                              ? "Power grid"
-                              : "Download power grid"}
-                        </Button>
-                      ) : null}
+                <td data-label="Power order">
+                  {hasPower ? (
+                    <div className="grid min-w-0 gap-1.5">
+                      <span className="block max-w-[12rem] truncate text-sm" title={row.filename || undefined}>
+                        {row.filename}
+                      </span>
+                      <Button
+                        size="sm"
+                        className="w-fit"
+                        disabled={downloading === `${row.rowKey}:power`}
+                        onClick={() => void downloadPdf(row)}
+                      >
+                        {downloading === `${row.rowKey}:power` ? "Preparing…" : "Download"}
+                      </Button>
                     </div>
                   ) : (
-                    <span className="text-sm text-muted">Not uploaded</span>
+                    <span className="text-sm text-muted">—</span>
+                  )}
+                </td>
+                <td data-label="Power grid">
+                  {hasGrid ? (
+                    <div className="grid min-w-0 gap-1.5">
+                      <span className="block max-w-[12rem] truncate text-sm" title={row.powerGrid?.filename || undefined}>
+                        {row.powerGrid?.filename || "Electrical Grid Plan"}
+                      </span>
+                      <Button
+                        size="sm"
+                        className="w-fit"
+                        variant="secondary"
+                        disabled={downloading === `${row.rowKey}:grid`}
+                        onClick={() => void downloadPowerGrid(row)}
+                      >
+                        {downloading === `${row.rowKey}:grid` ? "Preparing…" : "Download"}
+                      </Button>
+                    </div>
+                  ) : (
+                    <span className="text-sm text-muted">—</span>
                   )}
                 </td>
               </tr>
