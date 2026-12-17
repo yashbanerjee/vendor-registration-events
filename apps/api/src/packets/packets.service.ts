@@ -884,7 +884,7 @@ export class PacketsService {
       where: { organizationId },
       select: { schema: true },
       take: 50,
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ publishedAt: "desc" }, { versionNumber: "desc" }],
     });
     const fieldIds = new Set<string>();
     for (const version of versions) {
