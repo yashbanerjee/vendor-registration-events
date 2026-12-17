@@ -1,4 +1,4 @@
-import { formSchemaDefinition, type FormSchemaDefinition } from "@vmp/shared";
+import { formSchemaDefinition, normalizeStandKey, type FormSchemaDefinition } from "@vmp/shared";
 import type { Tx } from "../prisma/prisma.service";
 
 /**
@@ -56,6 +56,103 @@ export function normalizeStands(stands: StandSponsor[]): StandSponsor[] {
     out.push({ standNumber, sponsorCompanyName });
   }
   return out;
+}
+
+export type StandConflict = {
+  standNumber: string;
+  existingStandNumber: string;
+  vendorId: string;
+  companyName: string;
+  contactName: string;
+  email: string;
+};
+
+/**
+ * Find contractors who already hold any of these stand numbers (same org).
+ * Matching is case/spacing insensitive (`TE-P04` ≡ `TE P04`).
+ */
+export async function findStandConflicts(
+  tx: Tx,
+  organizationId: string,
+  standNumbers: string[],
+  excludeVendorId?: string,
+): Promise<StandConflict[]> {
+  const wanted = new Map<string, string>();
+  for (const standNumber of standNumbers) {
+    const key = normalizeStandKey(standNumber);
+    if (!key) continue;
+    if (!wanted.has(key)) wanted.set(key, standNumber.trim());
+  }
+  if (!wanted.size) return [];
+
+  const conflicts: StandConflict[] = [];
+  const claimed = new Set<string>();
+
+  const rows = await tx.vendorStand.findMany({
+    where: {
+      organizationId,
+      ...(excludeVendorId ? { vendorId: { not: excludeVendorId } } : {}),
+      vendor: { archivedAt: null, hidden: false },
+    },
+    select: {
+      standNumber: true,
+      vendor: { select: { id: true, companyName: true, contactName: true, email: true } },
+    },
+  });
+  for (const row of rows) {
+    const key = normalizeStandKey(row.standNumber);
+    const display = wanted.get(key);
+    if (!display || claimed.has(key)) continue;
+    claimed.add(key);
+    conflicts.push({
+      standNumber: display,
+      existingStandNumber: row.standNumber,
+      vendorId: row.vendor.id,
+      companyName: row.vendor.companyName,
+      contactName: row.vendor.contactName,
+      email: row.vendor.email,
+    });
+  }
+
+  // Older accounts may only have joined values on the vendor row.
+  const legacy = await tx.vendor.findMany({
+    where: {
+      organizationId,
+      archivedAt: null,
+      hidden: false,
+      ...(excludeVendorId ? { id: { not: excludeVendorId } } : {}),
+      stands: { none: {} },
+      standNumber: { not: "" },
+    },
+    select: { id: true, standNumber: true, companyName: true, contactName: true, email: true },
+  });
+  for (const vendor of legacy) {
+    for (const stand of standsFromLegacy(vendor.standNumber, "")) {
+      const key = normalizeStandKey(stand.standNumber);
+      const display = wanted.get(key);
+      if (!display || claimed.has(key)) continue;
+      claimed.add(key);
+      conflicts.push({
+        standNumber: display,
+        existingStandNumber: stand.standNumber,
+        vendorId: vendor.id,
+        companyName: vendor.companyName,
+        contactName: vendor.contactName,
+        email: vendor.email,
+      });
+    }
+  }
+
+  return conflicts;
+}
+
+/** Human message when a stand is already taken. */
+export function standTakenMessage(conflicts: StandConflict[]) {
+  const stands = [...new Set(conflicts.map((row) => row.standNumber).filter(Boolean))];
+  if (stands.length === 1) {
+    return `A contractor is already registered with stand number ${stands[0]}.`;
+  }
+  return `A contractor is already registered with stand number${stands.length ? `s ${stands.join(", ")}` : ""}.`;
 }
 
 /** Build stands from the old single-field shape (or from joined display strings). */

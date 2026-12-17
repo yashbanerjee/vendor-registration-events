@@ -8,6 +8,7 @@ import {
   mergeProvidedDetails,
   normalizeStands,
   standOptionsFrom,
+  standTakenMessage,
   standsFromLegacy,
   withoutProvidedDetails,
 } from "./vendor-details";
@@ -84,4 +85,41 @@ test("legacy single fields become stand rows, and flatten joins them for lists",
   assert.deepEqual(standsFromLegacy("A1; B2", "Acme; Beta"), two.stands);
   assert.deepEqual(standsFromLegacy("A1, B2", "Acme, Beta"), two.stands);
   assert.deepEqual(flattenedDetails(two), { standNumber: "A1; B2", sponsorCompanyName: "Acme; Beta" });
+});
+
+test("standTakenMessage names one or many stands", () => {
+  assert.equal(
+    standTakenMessage([
+      {
+        standNumber: "TE-G01",
+        existingStandNumber: "TE-G01",
+        vendorId: "v1",
+        companyName: "Acme",
+        contactName: "Ann",
+        email: "a@example.com",
+      },
+    ]),
+    "A contractor is already registered with stand number TE-G01.",
+  );
+  assert.equal(
+    standTakenMessage([
+      {
+        standNumber: "A1",
+        existingStandNumber: "A1",
+        vendorId: "v1",
+        companyName: "Acme",
+        contactName: "Ann",
+        email: "a@example.com",
+      },
+      {
+        standNumber: "B2",
+        existingStandNumber: "B2",
+        vendorId: "v2",
+        companyName: "Beta",
+        contactName: "Bob",
+        email: "b@example.com",
+      },
+    ]),
+    "A contractor is already registered with stand numbers A1, B2.",
+  );
 });

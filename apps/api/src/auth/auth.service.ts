@@ -5,11 +5,15 @@ import type { Request, Response } from "express";
 import { z } from "zod";
 import { formSchemaDefinition, passwordSchema } from "@vmp/shared";
 import {
+  findStandConflicts,
   flattenedDetails,
   loadStandOptions,
   normalizeStands,
   replaceVendorStands,
   standComplete,
+  standTakenMessage,
+  type StandConflict,
+  type StandSponsor,
   type VendorStandRow,
 } from "../common/vendor-details";
 import { env } from "../config/env";
@@ -424,6 +428,21 @@ export class AuthService {
           throw new BadRequestException(`Choose a stand number from the list (${stand.standNumber}).`);
         }
       }
+      const conflicts = await findStandConflicts(
+        tx,
+        link.organizationId,
+        stands.map((stand) => stand.standNumber),
+      );
+      if (conflicts.length) {
+        return {
+          kind: "stand_taken" as const,
+          organizationId: link.organizationId,
+          exhibitionName: link.exhibition.name,
+          formName: link.formVersion.template.name,
+          stands,
+          conflicts,
+        };
+      }
       const flat = flattenedDetails({ stands });
       const existingUser = await tx.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } } });
       if (existingUser) throw accountExists();
@@ -550,12 +569,146 @@ export class AuthService {
           assignmentId: assignment.id,
         },
       });
-      return { user, assignmentId: assignment.id };
+      return { kind: "ok" as const, user, assignmentId: assignment.id };
     });
+
+    if (result.kind === "stand_taken") {
+      await this.notifyStandClash({
+        organizationId: result.organizationId,
+        exhibitionName: result.exhibitionName,
+        formName: result.formName,
+        contactName,
+        companyName,
+        email,
+        phone: input.phone,
+        stands: result.stands,
+        conflicts: result.conflicts,
+      });
+      await this.processor.flush(5);
+      throw new ConflictException({
+        message: standTakenMessage(result.conflicts),
+        code: "STAND_TAKEN",
+        details: {
+          stands: result.conflicts.map((row) => row.standNumber),
+        },
+      });
+    }
+
     await this.createSession(result.user.id, request, response);
     // Always attempt delivery now. Flush never throws; queue workers still pick up anything left pending.
     await this.processor.flush(5);
     return { data: { registered: true, assignmentId: result.assignmentId } };
+  }
+
+  /** Alert organizers when registration is blocked because a stand is already taken. */
+  private async notifyStandClash(input: {
+    organizationId: string;
+    exhibitionName: string;
+    formName: string;
+    contactName: string;
+    companyName: string;
+    email: string;
+    phone: string;
+    stands: StandSponsor[];
+    conflicts: StandConflict[];
+  }) {
+    const stamp = new Date().toISOString().slice(0, 19);
+    const standNumbers = [...new Set(input.conflicts.map((row) => row.standNumber))].join(", ");
+    const existingContractors = input.conflicts
+      .map((row) => `${row.companyName || row.contactName || row.email} (${row.existingStandNumber})`)
+      .join("; ");
+    const attemptedStands = input.stands
+      .map((stand) => `${stand.standNumber}${stand.sponsorCompanyName ? ` — ${stand.sponsorCompanyName}` : ""}`)
+      .join("; ");
+    const vars = {
+      standNumbers,
+      existingContractors,
+      contactName: input.contactName,
+      companyName: input.companyName,
+      email: input.email,
+      phone: input.phone,
+      attemptedStands,
+      exhibitionName: input.exhibitionName,
+      formName: input.formName,
+    };
+    const origin = env().WEB_ORIGIN.replace(/\/$/, "");
+    const contractorsPath = "/admin/vendors";
+
+    await this.tenant.unscoped(async (tx) => {
+      const organization = await tx.organization.findUnique({
+        where: { id: input.organizationId },
+        select: { settings: true },
+      });
+      const copy = composeEmailTemplate("stand-clash-admin", vars, parseStored(organization?.settings).emailTemplates);
+      const recipients = await tx.user.findMany({
+        where: {
+          organizationId: input.organizationId,
+          status: "ACTIVE",
+          vendorId: null,
+          OR: [
+            { roles: { some: { role: { name: "ORG_ADMIN" } } } },
+            { roles: { some: { role: { permissions: { some: { permission: { key: "submissions.review" } } } } } } },
+          ],
+        },
+        select: { id: true, email: true },
+      });
+      const extras = env()
+        .SUBMISSION_NOTIFY_EMAILS.split(",")
+        .map((address) => address.trim().toLowerCase())
+        .filter(Boolean);
+      const seen = new Set<string>();
+      const queue: Array<{ email: string; userId?: string }> = [];
+      for (const admin of recipients) {
+        const key = admin.email.trim().toLowerCase();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        queue.push({ email: admin.email, userId: admin.id });
+      }
+      for (const address of extras) {
+        if (seen.has(address)) continue;
+        seen.add(address);
+        queue.push({ email: address });
+      }
+      for (const recipient of queue) {
+        const idempotencyKey = `stand-clash:${input.organizationId}:${standNumbers}:${input.email}:${stamp}:${recipient.email.toLowerCase()}`;
+        await this.outbox.enqueue(tx, {
+          organizationId: input.organizationId,
+          type: "email.stand-clash",
+          idempotencyKey,
+          payload: {
+            to: recipient.email,
+            userId: recipient.userId,
+            template: "stand-clash-admin",
+            audience: "admin",
+            subject: copy.subject,
+            title: copy.title,
+            text: copy.body,
+            actionLabel: copy.actionLabel,
+            vars,
+            link: contractorsPath,
+            actionUrl: `${origin}${contractorsPath}`,
+            idempotencyKey,
+          },
+        });
+      }
+      await this.audit.record(tx, {
+        organizationId: input.organizationId,
+        actorId: null,
+        actorRole: "SYSTEM",
+        action: "vendor.registration_stand_taken",
+        resourceType: "vendor",
+        resourceId: input.conflicts[0]?.vendorId,
+        vendorId: input.conflicts[0]?.vendorId,
+        newValue: {
+          attemptedEmail: input.email,
+          attemptedCompany: input.companyName,
+          attemptedName: input.contactName,
+          attemptedPhone: input.phone,
+          attemptedStands: input.stands,
+          conflicts: input.conflicts,
+        },
+      });
+    });
   }
 
   async forgotPassword(body: unknown) {

@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { z } from "zod";
 import { formSchemaDefinition } from "@vmp/shared";
 import { AuditService } from "../audit/audit.service";
@@ -6,11 +6,13 @@ import type { AuthContext } from "../common/auth";
 import {
   detailsComplete,
   detailsFromValues,
+  findStandConflicts,
   loadStandOptions,
   normalizeStands,
   replaceVendorStands,
   standComplete,
   standOptionsFrom,
+  standTakenMessage,
   standsFromLegacy,
   syncStandAssignments,
   type StandSponsor,
@@ -148,6 +150,19 @@ export class VendorDetailsService {
         }
       }
       const vendorId = this.vendorId(user);
+      const conflicts = await findStandConflicts(
+        tx,
+        user.organizationId,
+        stands.map((stand) => stand.standNumber),
+        vendorId,
+      );
+      if (conflicts.length) {
+        throw new ConflictException({
+          message: standTakenMessage(conflicts),
+          code: "STAND_TAKEN",
+          details: { stands: conflicts.map((row) => row.standNumber) },
+        });
+      }
       const saved = await replaceVendorStands(tx, user.organizationId, vendorId, stands);
       await syncStandAssignments(tx, {
         organizationId: user.organizationId,

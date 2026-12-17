@@ -104,6 +104,12 @@ export default function RegisterPage() {
       if (caught instanceof ApiError && (caught.code === "ACCOUNT_EXISTS" || /already exists/i.test(caught.message))) {
         setAccountExists(true);
         setError("Your account already exists. Please login.");
+      } else if (caught instanceof ApiError && (caught.code === "STAND_TAKEN" || /already registered with stand/i.test(caught.message))) {
+        setError(
+          caught.message && !/something went wrong/i.test(caught.message)
+            ? caught.message
+            : "A contractor is already registered with this stand number. Please choose a different stand.",
+        );
       } else {
         setError(vendorErrorMessage(caught, "Registration failed. Please try again."));
       }

@@ -28,6 +28,11 @@ export function vendorErrorMessage(error: unknown, fallback = "Something went wr
     if (code === "ACCOUNT_EXISTS") {
       return raw && isHumanMessage(raw) ? raw : "Your account already exists. Please login.";
     }
+    if (code === "STAND_TAKEN") {
+      return raw && isHumanMessage(raw)
+        ? raw
+        : "A contractor is already registered with this stand number. Please choose a different stand.";
+    }
     if (status === 409 || code === "CONFLICT" || code === "FORM_INVALID" || code === "FIELD_LOCKED" || code === "WORKFLOW") {
       return raw && isHumanMessage(raw) ? raw : "This action could not be completed. Please check the file and try again.";
     }
@@ -96,6 +101,11 @@ function messageForApiError(error: ApiLikeError, fallback: string) {
   }
   if (code === "STORAGE" || /could not be stored|file storage|storage bucket|storage credentials/i.test(raw)) {
     return "The file could not be saved. Please try again.";
+  }
+  if (code === "STAND_TAKEN") {
+    return raw && isHumanMessage(raw)
+      ? raw
+      : "A contractor is already registered with this stand number. Please choose a different stand.";
   }
   if (status === 409 || code === "CONFLICT" || code === "WORKFLOW" || code === "FORM_INVALID" || code === "FIELD_LOCKED") {
     return raw && isHumanMessage(raw) && !looksLikeApiPayload(raw) ? raw : "This action could not be completed. Refresh the page and try again.";

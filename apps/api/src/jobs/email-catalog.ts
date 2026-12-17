@@ -10,6 +10,7 @@ export type EmailTemplateKey =
   | "credentials"
   | "password-reset"
   | "self-registration"
+  | "stand-clash-admin"
   | "approved"
   | "approved-admin"
   | "rejected"
@@ -207,6 +208,27 @@ export const EMAIL_TEMPLATES: EmailTemplateDefinition[] = [
       { key: "exhibitionName", label: "Event name" },
       { key: "link", label: "Assigned form URL" },
       { key: "portal", label: "Vendor portal URL" },
+    ],
+  },
+  {
+    key: "stand-clash-admin",
+    label: "Stand already registered (admin alert)",
+    description: "Sent to organizers when someone tries to register with a stand number that another contractor already holds.",
+    audience: "admin",
+    actionLabel: "Open contractors",
+    subject: "Stand number already registered – {{standNumbers}}",
+    title: "Registration blocked: stand already taken",
+    body: "Hello,\n\nA new contractor tried to register using a stand number that is already registered.\n\nTaken stand number(s): {{standNumbers}}\nAlready registered contractor(s): {{existingContractors}}\n\nDetails entered on the registration form:\n• Name: {{contactName}}\n• Contractor company: {{companyName}}\n• Email: {{email}}\n• Mobile: {{phone}}\n• Stand(s) & sponsor(s): {{attemptedStands}}\n• Exhibition: {{exhibitionName}}\n• Form: {{formName}}\n\nTheir account was not created. Please follow up if needed.\n\nBest regards,\nContractor portal",
+    variables: [
+      { key: "standNumbers", label: "Taken stand numbers" },
+      { key: "existingContractors", label: "Existing contractors for those stands" },
+      { key: "contactName", label: "New registrant name" },
+      { key: "companyName", label: "New registrant company" },
+      { key: "email", label: "New registrant email" },
+      { key: "phone", label: "New registrant mobile" },
+      { key: "attemptedStands", label: "Stands and sponsors they entered" },
+      { key: "exhibitionName", label: "Exhibition name" },
+      { key: "formName", label: "Form name" },
     ],
   },
   {
