@@ -1,5 +1,7 @@
 /** Shared stand helpers — always prefer one stand per list row. */
 
+import { normalizeStandKey } from "@vmp/shared";
+
 export type StandPair = {
   standNumber: string;
   sponsorCompanyName: string;
@@ -71,4 +73,31 @@ export function expandRowsByStand<T extends Record<string, unknown>>(
       rowKey: rowKey(row, stand, index),
     }));
   });
+}
+
+/**
+ * Keep one row per stand number. When several contractors share a stand,
+ * keep the first-registered (earliest createdAt). Rows with no stand number stay.
+ */
+export function dedupeRowsByStandFirstRegistered<T extends { standNumber?: string | null; createdAt?: string | Date | null }>(
+  rows: T[],
+): T[] {
+  const ordered = [...rows].sort((left, right) => {
+    const leftAt = left.createdAt ? new Date(left.createdAt).getTime() : Number.POSITIVE_INFINITY;
+    const rightAt = right.createdAt ? new Date(right.createdAt).getTime() : Number.POSITIVE_INFINITY;
+    return leftAt - rightAt;
+  });
+  const seen = new Set<string>();
+  const unique: T[] = [];
+  for (const row of ordered) {
+    const key = normalizeStandKey(row.standNumber || "");
+    if (!key) {
+      unique.push(row);
+      continue;
+    }
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(row);
+  }
+  return unique;
 }

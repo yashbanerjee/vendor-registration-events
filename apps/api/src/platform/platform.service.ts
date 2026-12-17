@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
-import { contractorZipDownloadFilename, exportableFields, formatAnswerForExport, formatBrandName, formSchemaDefinition } from "@vmp/shared";
+import { contractorZipDownloadFilename, exportableFields, formatAnswerForExport, formatBrandName, formSchemaDefinition, normalizeStandKey } from "@vmp/shared";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import nodemailer from "nodemailer";
@@ -49,8 +49,7 @@ export class PlatformService {
 
       const [
         organization,
-        standRows,
-        vendorsWithoutStands,
+        vendorStandRows,
         verifiedVendors,
         waitingVendors,
         rerequestedVendors,
@@ -63,12 +62,19 @@ export class PlatformService {
         grouped,
       ] = await Promise.all([
         tx.organization.findUnique({ where: { id: organizationId }, select: { settings: true } }),
-        // Match Contractors list: one count per stand (multi-stand contractors count more than once).
-        tx.vendorStand.count({
-          where: { organizationId, vendor: { organizationId, ...vendorScope } },
-        }),
-        tx.vendor.count({
-          where: { organizationId, ...vendorScope, stands: { none: {} } },
+        // Same shape as Contractors list: expand stands, then unique by stand (first-registered wins).
+        tx.vendor.findMany({
+          where: { organizationId, ...vendorScope },
+          select: {
+            id: true,
+            createdAt: true,
+            standNumber: true,
+            sponsorCompanyName: true,
+            stands: {
+              orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+              select: { standNumber: true, sponsorCompanyName: true, createdAt: true },
+            },
+          },
         }),
         tx.formAssignment.findMany({
           where: { organizationId, status: "APPROVED", ...assignmentVendor },
@@ -143,7 +149,48 @@ export class PlatformService {
         tx.formAssignment.groupBy({ by: ["status"], where: { organizationId, vendor: { hidden: false } }, _count: { _all: true } }),
       ]);
 
-      const contractorsRegistered = standRows + vendorsWithoutStands;
+      // Match Contractors list: one row per unique stand; first-registered contractor wins on clashes.
+      type CountRow = { key: string; vendorCreatedAt: number };
+      const countCandidates: CountRow[] = [];
+      for (const vendor of vendorStandRows) {
+        const pairs =
+          vendor.stands.length > 0
+            ? vendor.stands.map((stand) => ({
+                standNumber: stand.standNumber || "",
+                sponsor: stand.sponsorCompanyName || "",
+              }))
+            : (() => {
+                const stands = (vendor.standNumber || "")
+                  .split(/[;,]/)
+                  .map((part) => part.trim())
+                  .filter(Boolean);
+                const sponsors = (vendor.sponsorCompanyName || "")
+                  .split(/[;,]/)
+                  .map((part) => part.trim())
+                  .filter(Boolean);
+                if (!stands.length) {
+                  return [{ standNumber: "", sponsor: sponsors[0] || "" }];
+                }
+                return stands.map((standNumber, index) => ({
+                  standNumber,
+                  sponsor: sponsors[index] ?? sponsors[0] ?? "",
+                }));
+              })();
+        for (const pair of pairs) {
+          const standKey = normalizeStandKey(pair.standNumber);
+          countCandidates.push({
+            key: standKey || `no-stand:${vendor.id}`,
+            vendorCreatedAt: vendor.createdAt.getTime(),
+          });
+        }
+      }
+      countCandidates.sort((left, right) => left.vendorCreatedAt - right.vendorCreatedAt);
+      const uniqueKeys = new Set<string>();
+      for (const row of countCandidates) {
+        if (uniqueKeys.has(row.key)) continue;
+        uniqueKeys.add(row.key);
+      }
+      const contractorsRegistered = uniqueKeys.size;
 
       const renderFieldIds = new Set<string>();
       for (const version of formVersions) {
@@ -356,7 +403,7 @@ export class PlatformService {
       if (kind === "contractors") {
         const rows = await tx.vendor.findMany({
           where: { organizationId: user.organizationId, archivedAt: null, hidden: false },
-          orderBy: { companyName: "asc" },
+          orderBy: [{ createdAt: "asc" }, { companyName: "asc" }],
           take: 10_000,
           select: {
             contactName: true,
@@ -365,6 +412,7 @@ export class PlatformService {
             phone: true,
             standNumber: true,
             sponsorCompanyName: true,
+            createdAt: true,
             stands: {
               orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
               select: { standNumber: true, sponsorCompanyName: true },
@@ -372,8 +420,8 @@ export class PlatformService {
           },
         });
         const columns = ["Name", "Company name", "Email", "Mobile", "Stand number", "Sponsor / Exhibitor company name"];
-        // One Excel row per stand so multi-stand contractors appear as separate rows.
-        const standRows = rows.flatMap((row) => {
+        // One Excel row per unique stand; duplicate stand numbers keep the first-registered contractor.
+        const expanded = rows.flatMap((row) => {
           const stands =
             row.stands.length > 0
               ? row.stands
@@ -387,12 +435,20 @@ export class PlatformService {
             "Sponsor / Exhibitor company name": stand.sponsorCompanyName || "",
           }));
         });
+        const seen = new Set<string>();
+        const standRows = expanded.filter((row) => {
+          const key = normalizeStandKey(row["Stand number"] || "");
+          if (!key) return true;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
         return rowsToXlsx(standRows, columns, "Contractors");
       }
       if (kind === "vendors") {
         const rows = await tx.vendor.findMany({
           where: { organizationId: user.organizationId, hidden: false },
-          orderBy: { companyName: "asc" },
+          orderBy: [{ createdAt: "asc" }, { companyName: "asc" }],
           take: 5000,
           include: {
             stands: {
@@ -414,7 +470,15 @@ export class PlatformService {
             additionalEmails: row.additionalEmails.join(";"),
           }));
         });
-        return rowsToXlsx(expanded, columns, "Vendors");
+        const seen = new Set<string>();
+        const unique = expanded.filter((row) => {
+          const key = normalizeStandKey(row.standNumber || "");
+          if (!key) return true;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+        return rowsToXlsx(unique, columns, "Vendors");
       }
       if (kind === "submissions") {
         const rows = await tx.formAssignment.findMany({

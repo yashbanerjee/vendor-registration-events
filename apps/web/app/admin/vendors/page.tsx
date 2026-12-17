@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, download } from "@/lib/api";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, FilterBar, LoadingState, Modal, ModalActions, Notice, PageHeader, Spinner, StatusBadge, inputClass } from "@/components/ui";
+import { dedupeRowsByStandFirstRegistered } from "@/lib/stands";
 import { formatBrandName, formatDate } from "@/lib/utils";
 import { useCan } from "@/lib/permissions";
 
@@ -96,7 +97,7 @@ function assignmentForStand(vendor: Vendor, standNumber: string, standIndex: num
 }
 
 function expandVendorsByStand(vendors: Vendor[]): VendorStandRow[] {
-  return vendors.flatMap((vendor) => {
+  const expanded = vendors.flatMap((vendor) => {
     const lines = standLines(vendor);
     if (!lines.length) {
       return [
@@ -120,6 +121,12 @@ function expandVendorsByStand(vendors: Vendor[]): VendorStandRow[] {
         assignments: assignment ? [assignment] : [],
       };
     });
+  });
+  // No duplicate stand numbers — keep the first-registered contractor for that stand.
+  return dedupeRowsByStandFirstRegistered(expanded).sort((left, right) => {
+    const company = left.companyName.localeCompare(right.companyName, undefined, { sensitivity: "base" });
+    if (company) return company;
+    return (left.standNumber || "").localeCompare(right.standNumber || "", undefined, { sensitivity: "base" });
   });
 }
 

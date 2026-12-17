@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import ExcelJS from "exceljs";
 import { PrismaClient } from "@prisma/client";
+import { normalizeStandKey } from "@vmp/shared";
 
 const databaseUrl = `${(process.env.DATABASE_URL ?? "").split("?")[0]}?connect_timeout=90&pool_timeout=90&connection_limit=1`;
 const prisma = new PrismaClient({ datasources: { db: { url: databaseUrl } } });
@@ -171,7 +172,7 @@ async function main() {
           source: true,
           createdAt: true,
           stands: {
-            orderBy: { sortOrder: "asc" },
+            orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
             select: { standNumber: true, sponsorCompanyName: true },
           },
         },
@@ -208,6 +209,7 @@ async function main() {
               phone: true,
               standNumber: true,
               sponsorCompanyName: true,
+              createdAt: true,
             },
           },
           vendorStand: {
@@ -240,6 +242,59 @@ async function main() {
   );
 
   const { org, vendors, assignments } = data;
+
+  // One row per unique stand; duplicate stand numbers keep the first-registered contractor.
+  type RegisteredRow = {
+    vendor: (typeof vendors)[number];
+    stand: { standNumber: string; sponsorCompanyName: string };
+  };
+  const expandedRegistered: RegisteredRow[] = vendors
+    .slice()
+    .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime())
+    .flatMap((vendor) => {
+      const stands =
+        vendor.stands.length > 0
+          ? vendor.stands.map((stand) => ({
+              standNumber: stand.standNumber,
+              sponsorCompanyName: stand.sponsorCompanyName,
+            }))
+          : (() => {
+              const standParts = (vendor.standNumber || "")
+                .split(/[;,]/)
+                .map((part) => part.trim())
+                .filter(Boolean);
+              const sponsorParts = (vendor.sponsorCompanyName || "")
+                .split(/[;,]/)
+                .map((part) => part.trim())
+                .filter(Boolean);
+              if (!standParts.length) {
+                return [{ standNumber: "", sponsorCompanyName: sponsorParts[0] || "" }];
+              }
+              return standParts.map((standNumber, index) => ({
+                standNumber,
+                sponsorCompanyName: sponsorParts[index] ?? sponsorParts[0] ?? "",
+              }));
+            })();
+      return stands.map((stand) => ({ vendor, stand }));
+    });
+  const seenStands = new Set<string>();
+  const registeredRows: RegisteredRow[] = [];
+  for (const row of expandedRegistered) {
+    const key = normalizeStandKey(row.stand.standNumber || "");
+    if (!key) {
+      registeredRows.push(row);
+      continue;
+    }
+    if (seenStands.has(key)) continue;
+    seenStands.add(key);
+    registeredRows.push(row);
+  }
+  registeredRows.sort((left, right) => {
+    const company = left.vendor.companyName.localeCompare(right.vendor.companyName, undefined, { sensitivity: "base" });
+    if (company) return company;
+    return (left.stand.standNumber || "").localeCompare(right.stand.standNumber || "", undefined, { sensitivity: "base" });
+  });
+
   const reRequestCount = assignments.filter((a) => a.status === "CORRECTION_REQUESTED").length;
   const submittedCount = assignments.length;
   const approvedCount = assignments.filter((a) => a.status === "APPROVED").length;
@@ -274,7 +329,8 @@ async function main() {
   overview.getRow(4).height = 5;
 
   const cards: Array<{ title: string; value: number; color: string; bg: string }> = [
-    { title: "Registered contractors", value: vendors.length, color: COLORS.navy, bg: "E8EEF7" },
+    { title: "Registered contractors (unique stands)", value: registeredRows.length, color: COLORS.navy, bg: "E8EEF7" },
+    { title: "Contractor accounts", value: vendors.length, color: COLORS.slate, bg: COLORS.slateBg },
     { title: "Forms submitted", value: submittedCount, color: COLORS.blue, bg: COLORS.blueBg },
     { title: "Waiting for review", value: waitingCount, color: COLORS.purple, bg: COLORS.purpleBg },
     { title: "Re-request (needs changes)", value: reRequestCount, color: COLORS.amber, bg: COLORS.amberBg },
@@ -298,12 +354,14 @@ async function main() {
     valueCell.alignment = { vertical: "middle", horizontal: "center" };
   });
 
-  overview.getCell("B17").value = "Sheets in this workbook";
-  overview.getCell("B17").font = { name: "Calibri", size: 12, bold: true, color: { argb: COLORS.navy } };
-  overview.getCell("B18").value = "1. Registered Contractors — everyone who registered, with basic contact details";
-  overview.getCell("B19").value = "2. Form Submissions — contractors who submitted a form, including re-request status";
-  overview.getCell("B20").value = "Status colours: amber = re-request · blue = waiting · purple = resubmitted · green = approved · red = rejected";
-  for (const r of [18, 19, 20]) {
+  overview.getCell("B20").value = "Sheets in this workbook";
+  overview.getCell("B20").font = { name: "Calibri", size: 12, bold: true, color: { argb: COLORS.navy } };
+  overview.getCell("B21").value =
+    "1. Registered Contractors — one row per unique stand (duplicate stands keep the first-registered contractor)";
+  overview.getCell("B22").value = "2. Form Submissions — contractors who submitted a form, including re-request status";
+  overview.getCell("B23").value =
+    "Status colours: amber = re-request · blue = waiting · purple = resubmitted · green = approved · red = rejected";
+  for (const r of [21, 22, 23]) {
     overview.getCell(`B${r}`).font = { name: "Calibri", size: 10, color: { argb: COLORS.muted } };
   }
 
@@ -346,22 +404,10 @@ async function main() {
     { width: 18 },
   ];
 
-  // One Excel row per stand (contractors with 3 stands appear as 3 separate rows).
-  const registeredRows = vendors.flatMap((vendor) => {
-    const stands =
-      vendor.stands.length > 0
-        ? vendor.stands.map((stand) => ({
-            standNumber: stand.standNumber,
-            sponsorCompanyName: stand.sponsorCompanyName,
-          }))
-        : [{ standNumber: vendor.standNumber, sponsorCompanyName: vendor.sponsorCompanyName }];
-    return stands.map((stand) => ({ vendor, stand }));
-  });
-
   addTitleBlock(
     registered,
     "Registered Contractors",
-    `${registeredRows.length} stand rows  ·  ${vendors.length} contractors  ·  ${fmtDate(generatedAt)}`,
+    `${registeredRows.length} unique stand rows  ·  ${vendors.length} contractor accounts  ·  ${fmtDate(generatedAt)}`,
     regHeaders.length,
   );
 
