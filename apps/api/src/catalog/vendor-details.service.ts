@@ -163,7 +163,9 @@ export class VendorDetailsService {
           details: { stands: conflicts.map((row) => row.standNumber) },
         });
       }
-      const saved = await replaceVendorStands(tx, user.organizationId, vendorId, stands);
+      const saved = await replaceVendorStands(tx, user.organizationId, vendorId, stands, {
+        actorId: user.id,
+      });
       await syncStandAssignments(tx, {
         organizationId: user.organizationId,
         vendorId,

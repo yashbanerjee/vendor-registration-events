@@ -1,11 +1,11 @@
 /**
- * Urgent re-upload for La Gloire / TE-G04 — amount filled but quantity missing.
+ * Reminder for La Gloire / TE-G04 — five electric options still have empty Qty.
  *
  * Test:
- *   npx tsx --env-file=.env scripts/send-te-g04-qty-reupload.ts --test-to=saadbhati1002@gmail.com
+ *   npx tsx --env-file=.env scripts/send-lagloire-qty-fix.ts --test-to=you@example.com
  *
  * Live (also marks Power Order as REUPLOAD):
- *   npx tsx --env-file=.env scripts/send-te-g04-qty-reupload.ts --send
+ *   npx tsx --env-file=.env scripts/send-lagloire-qty-fix.ts --send
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -152,35 +152,44 @@ async function main() {
   // Authenticated blank-form download in the portal (also attached to this email).
   const blankPdfUrl = `${PUBLIC_ORIGIN}/api/v1/pdf-forms/${prepared.powerForm.id}/file?disposition=attachment`;
   const formName = prepared.powerForm.name || FORM_NAME;
-  const note =
-    `We received your ${formName} for stand ${stand} (${sponsor}). ` +
-    `On the 100A/380V Three Phase Power Point line the amount is filled (4,000.00) but the Qty field is empty. ` +
-    `Please fill the Qty for every line that has an amount, then upload the corrected PDF again.`;
+  const exhibitionName = prepared.powerForm.exhibition.name;
+  const contact = prepared.vendor.contactName || prepared.vendor.companyName;
+  const note = [
+    `We reviewed your ${formName} for stand ${stand} (${sponsor}).`,
+    "",
+    "Issue: five electric options still have no Qty filled:",
+    "• 63A Single Phase Power Point",
+    "• 32A /380 Phase Power Point",
+    "• 63A /380 Phase Power Point",
+    "• 200A/380V Three Phase Power Point",
+    "• Electrical connection (no cables/breakers)",
+    "",
+    "Please complete the Qty column for every electric option (enter 0 if you do not need that option), then re-upload the corrected Electrical Power document using the portal link below.",
+  ].join("\n");
 
   const bodyText =
-    `Dear ${prepared.vendor.companyName},\n\n` +
-    `This is an URGENT request from the ${prepared.powerForm.exhibition.name} administration team.\n\n` +
+    `Dear ${contact},\n\n` +
+    `Greetings from the ${exhibitionName} administration team.\n\n` +
     `${note}\n\n` +
-    `Please download the blank/updated ${formName} using the link below (the same PDF is also attached), ` +
-    `complete Qty and amounts correctly for stand ${stand}, upload the filled PDF in the portal, and press Send.\n\n` +
-    `Download blank/updated PDF:\n${blankPdfUrl}\n\n` +
-    `Upload portal:\n${uploadUrl}\n\n` +
-    `Thank you for your immediate attention.\n\n` +
-    `Best regards,\nExhibition Administration Team\n${prepared.powerForm.exhibition.name}`;
+    `Re-upload link (open this, upload the corrected PDF, then press Send):\n${uploadUrl}\n\n` +
+    `Blank form (also attached):\n${blankPdfUrl}\n\n` +
+    `Thank you for your prompt attention.\n\n` +
+    `Best regards,\nExhibition Administration Team\n${exhibitionName}`;
 
   const vars = {
     itemName: formName,
-    exhibitionName: prepared.powerForm.exhibition.name,
+    exhibitionName,
     note,
     bodyText,
     companyName: prepared.vendor.companyName,
     formName,
   };
   const copy = composeEmailTemplate("packet-reupload", vars, parseStored(prepared.org.settings).emailTemplates);
+  void copy;
   const subject = SEND
-    ? `URGENT: Please update Qty on ${formName} – stand ${stand}`
-    : `[TEST for ${prepared.vendor.email}] URGENT: Please update Qty on ${formName} – stand ${stand}`;
-  const title = `URGENT: Update quantity on ${formName}`;
+    ? `Action required: Fill Qty on ${formName} – stand ${stand}`
+    : `[TEST for ${prepared.vendor.email}] Action required: Fill Qty on ${formName} – stand ${stand}`;
+  const title = `Please fill Qty and re-upload ${formName}`;
   const finalBody =
     bodyText +
     (SEND
@@ -217,8 +226,8 @@ async function main() {
     organizationName: prepared.org.name,
     title,
     body: finalBody,
-    actionUrl: blankPdfUrl,
-    actionLabel: "Download updated PDF",
+    actionUrl: uploadUrl,
+    actionLabel: "Re-upload electrical document",
     fromAddress: graph.sender,
     logoUrl: logo,
   });
@@ -266,10 +275,10 @@ async function main() {
         resourceId: prepared.formReturn?.id,
         vendorId: prepared.vendor.id,
         newValue: {
-          source: "send-te-g04-qty-reupload",
+          source: "send-lagloire-qty-fix",
           mode: SEND ? "live" : "test",
           stand,
-          reason: "amount filled without quantity on 100A/380V line",
+          reason: "five electric options still have empty Qty fields",
           blankPdfUrl,
           uploadUrl,
         },

@@ -14,6 +14,13 @@ import { effectiveSettings, parseStored } from "../platform/org-settings";
 import { TenantService } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
 import { WorkflowService } from "../workflow/workflow.service";
+import {
+  findStandConflicts,
+  normalizeStands,
+  replaceVendorStands,
+  standTakenMessage,
+  syncStandAssignments,
+} from "../common/vendor-details";
 import { assignVendorCategories, assignVendorCategoryNames, refreshCategoryLabels, UnknownCategoryError } from "./categories";
 
 const argonOptions = { algorithm: Algorithm.Argon2id, memoryCost: 19_456, timeCost: 2, parallelism: 1 };
@@ -45,6 +52,11 @@ const phoneSchema = z.string().trim().max(40).optional().transform((value, ctx) 
   return normalized;
 });
 
+const standInputSchema = z.object({
+  standNumber: z.string().trim().min(1).max(100),
+  sponsorCompanyName: z.string().trim().min(2).max(200),
+});
+
 const vendorFields = z.object({
   reference: z.string().min(2).max(40).regex(/^[A-Za-z0-9_-]+$/).optional(),
   companyName: z.string().min(2).max(200),
@@ -63,6 +75,8 @@ const vendorFields = z.object({
   exhibitionIds: z.array(z.string().uuid()).max(50).optional(),
   exhibitionId: z.string().uuid().optional(),
   formVersionId: z.string().uuid().optional(),
+  /** When set, replaces contractor stands and propagates to forms / power orders / files. */
+  stands: z.array(standInputSchema).min(1).max(20).optional(),
 });
 
 const vendorSchema = vendorFields.superRefine((value, ctx) => {
@@ -370,6 +384,28 @@ export class CatalogService {
           ...(input.reference ? { reference: input.reference } : {}),
         },
       });
+      if (input.stands) {
+        const stands = normalizeStands(input.stands);
+        const conflicts = await findStandConflicts(
+          tx,
+          user.organizationId,
+          stands.map((stand) => stand.standNumber),
+          id,
+        );
+        if (conflicts.length) {
+          throw new ConflictException({
+            message: standTakenMessage(conflicts),
+            code: "STAND_TAKEN",
+            details: { stands: conflicts.map((row) => row.standNumber) },
+          });
+        }
+        await replaceVendorStands(tx, user.organizationId, id, stands, { actorId: user.id });
+        await syncStandAssignments(tx, {
+          organizationId: user.organizationId,
+          vendorId: id,
+          createdById: user.id,
+        });
+      }
       if (input.categoryIds !== undefined || input.category !== undefined) {
         await this.applyCategories(tx, user.organizationId, vendor.id, input);
       }
@@ -393,8 +429,17 @@ export class CatalogService {
         resourceType: "vendor",
         resourceId: id,
         vendorId: id,
+        newValue: input.stands ? { stands: input.stands } : undefined,
       });
-      return vendor;
+      return tx.vendor.findFirstOrThrow({
+        where: { id, organizationId: user.organizationId },
+        include: {
+          stands: {
+            orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+            select: { id: true, standNumber: true, sponsorCompanyName: true },
+          },
+        },
+      });
     });
     return { data: updated };
   }

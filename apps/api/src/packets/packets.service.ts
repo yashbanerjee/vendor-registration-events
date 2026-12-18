@@ -562,6 +562,9 @@ export class PacketsService {
           createdAt: true,
           exhibition: { select: { id: true, name: true } },
           returns: {
+            where: {
+              vendor: { archivedAt: null, hidden: false },
+            },
             include: {
               vendor: {
                 select: {

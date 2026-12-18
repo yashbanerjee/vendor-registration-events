@@ -134,8 +134,15 @@ function standUploadsForReturn(row: ReturnRow): StandUpload[] {
 
   for (const file of row.files ?? []) {
     if (!file.filename?.trim()) continue;
+    // Prefer the live contractor stand list so renamed stands still map correctly.
     const matched =
-      matchStandFromFilename(file.filename, options) || matchStandFromFilename(file.name || "", options);
+      matchStandFromFilename(file.filename, options) ||
+      matchStandFromFilename(file.name || "", options) ||
+      options.find((stand) => {
+        const sponsorKey = normalizeStandKey(stand.sponsorCompanyName);
+        return Boolean(sponsorKey) && normalizeStandKey(file.name || "").includes(sponsorKey);
+      }) ||
+      null;
     if (!matched) continue;
     const key = normalizeStandKey(matched.standNumber) || normalizeStandKey(matched.sponsorCompanyName);
     if (!key || covered.has(key)) continue;

@@ -24,6 +24,7 @@ import {
   detailsFromValues,
   hasText,
   mergeProvidedDetails,
+  withLiveStandAnswers,
   providedDetailFields,
   replaceVendorStands,
   standsFromLegacy,
@@ -204,7 +205,9 @@ export class WorkflowService {
       const found = await tx.formAssignment.findMany({
         where: {
           organizationId: user.organizationId,
-          ...(user.vendorId ? { vendorId: user.vendorId, vendor: { archivedAt: null } } : { vendor: { hidden: false } }),
+          ...(user.vendorId
+            ? { vendorId: user.vendorId, vendor: { archivedAt: null } }
+            : { vendor: { archivedAt: null, hidden: false } }),
           ...(query.status ? { status: query.status as AssignmentStatus } : user.vendorId ? { status: { not: "REVOKED" } } : {}),
           ...(filters.length ? { AND: filters } : {}),
         },
@@ -825,8 +828,10 @@ export class WorkflowService {
         const editable = new Set(open.fields.map((field) => field.fieldId));
         for (const field of providedDetailFields(schema, vendorDetails)) {
           if (editable.has(field.id)) continue;
-          if (previous[field.id] === undefined) delete values[field.id];
-          else values[field.id] = previous[field.id];
+          // Locked stand / sponsor fields always follow the live contractor profile.
+          const live = withLiveStandAnswers(schema, vendorDetails, {});
+          if (live[field.id] === undefined) delete values[field.id];
+          else values[field.id] = live[field.id];
         }
         assertLockedFieldsUnchanged({ fields: schema.fields, previous, next: values, editableFieldIds: editable });
         validateSubmission({ schema, values, editableFieldIds: editable });
@@ -845,7 +850,9 @@ export class WorkflowService {
       // Remember stand / sponsor on the profile so they are not asked again.
       const typedDetails = detailsFromValues(schema, storedValues);
       if (!hasText(assignment.vendor.standNumber) && !hasText(assignment.vendor.sponsorCompanyName) && typedDetails.stands?.length) {
-        await replaceVendorStands(tx, assignment.organizationId, assignment.vendorId, typedDetails.stands);
+        await replaceVendorStands(tx, assignment.organizationId, assignment.vendorId, typedDetails.stands, {
+          actorId: user.id,
+        });
       }
       await this.assertDocuments(tx, assignment, schema, storedValues);
       const submission = await this.ensureSubmission(tx, assignment.organizationId, assignment.id);
@@ -2000,7 +2007,8 @@ export class WorkflowService {
         versionNumber: assignment.formVersion.versionNumber,
         schema,
       },
-      values: (latest?.data as Record<string, unknown> | undefined) ?? {},
+      // Stand / sponsor always come from the live contractor profile for this form copy.
+      values: withLiveStandAnswers(fullSchema, standDetails, (latest?.data as Record<string, unknown> | undefined) ?? {}),
       revisionNumber: latest?.revisionNumber ?? 0,
       revisions: (assignment.submission?.revisions ?? []).map((revision) => ({
         id: revision.id,
