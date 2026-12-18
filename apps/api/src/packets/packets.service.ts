@@ -289,13 +289,65 @@ export class PacketsService {
     const row = await this.tenant.transaction(user.organizationId, async (tx) => {
       const found = await tx.exhibitionFormFile.findFirst({
         where: { id: fileId, organizationId: user.organizationId },
-        include: { formReturn: true },
+        include: {
+          formReturn: {
+            include: {
+              form: { select: { name: true } },
+              vendor: {
+                select: {
+                  companyName: true,
+                  contactName: true,
+                  standNumber: true,
+                  sponsorCompanyName: true,
+                  stands: {
+                    orderBy: { sortOrder: "asc" },
+                    select: { standNumber: true, sponsorCompanyName: true },
+                  },
+                },
+              },
+            },
+          },
+        },
       });
-      if (!found) throw new NotFoundException();
+      if (!found || !found.storageKey) throw new NotFoundException();
       if (user.vendorId && found.formReturn.vendorId !== user.vendorId) throw new NotFoundException();
+      if (!user.vendorId) {
+        await this.markPacketReturnRead(
+          tx,
+          user,
+          found.formReturn.id,
+          found.uploadedAt || found.formReturn.uploadedAt || found.updatedAt,
+        );
+      }
       return found;
     });
-    return this.readStored(user.organizationId, row.storageKey, row.filename, row.mimeType);
+    const standOptions =
+      row.formReturn.vendor.stands.length > 0
+        ? row.formReturn.vendor.stands.map((stand) => ({
+            standNumber: stand.standNumber || "",
+            sponsorCompanyName: stand.sponsorCompanyName || "",
+          }))
+        : [
+            {
+              standNumber: row.formReturn.vendor.standNumber || "",
+              sponsorCompanyName: row.formReturn.vendor.sponsorCompanyName || "",
+            },
+          ];
+    const matched =
+      matchStandFromFilename(row.filename, standOptions) ||
+      matchStandFromFilename(row.name, standOptions);
+    const stand = matched?.standNumber || "";
+    const sponsor = matched?.sponsorCompanyName || "";
+    const contractor = row.formReturn.vendor.contactName || row.formReturn.vendor.companyName || "";
+    const filename = POWER_ORDER_PACKET_NAME.test(row.formReturn.form.name)
+      ? powerOrderDownloadFilename({
+          sponsor,
+          stand,
+          contractor,
+          filename: row.filename,
+        })
+      : row.filename;
+    return this.readStored(user.organizationId, row.storageKey, filename, row.mimeType);
   }
 
   async uploadFilled(user: AuthContext, formId: string, file: Upload | undefined) {
@@ -526,6 +578,20 @@ export class PacketsService {
                   },
                 },
               },
+              // Per-stand power PDFs (extra uploads) — needed so TE-S01 / TE-D05 etc. show as their own rows.
+              files: {
+                where: { storageKey: { not: "" }, filename: { not: "" } },
+                orderBy: [{ uploadedAt: "desc" }, { createdAt: "desc" }],
+                select: {
+                  id: true,
+                  name: true,
+                  filename: true,
+                  status: true,
+                  uploadedAt: true,
+                  updatedAt: true,
+                  createdAt: true,
+                },
+              },
             },
             orderBy: [{ submittedAt: "desc" }, { updatedAt: "desc" }],
           },
@@ -650,13 +716,21 @@ export class PacketsService {
               powerGrid: grid
                 ? { id: grid.id, filename: grid.filename, uploadedAt: grid.uploadedAt }
                 : null,
+              files: (row.files ?? []).map((file) => ({
+                id: file.id,
+                name: file.name || "",
+                filename: file.filename || "",
+                status: viewStatus(file.status, file.uploadedAt, null, Boolean(file.filename)),
+                uploadedAt: file.uploadedAt,
+                updatedAt: file.updatedAt,
+              })),
               vendor: {
                 id: row.vendor.id,
                 reference: row.vendor.reference,
                 companyName: row.vendor.companyName,
                 contactName: row.vendor.contactName,
                 email: row.vendor.email,
-                // Keep a single primary stand here — the UI expands `stands` to one row each.
+                // Keep a single primary stand here — the UI expands `stands` / `files` to one row each.
                 standNumber: stands[0]?.standNumber || "",
                 sponsorCompanyName: stands[0]?.sponsorCompanyName || "",
                 stands,
@@ -697,6 +771,7 @@ export class PacketsService {
               submittedAt: grid.uploadedAt,
               updatedAt: grid.uploadedAt,
               powerGrid: { id: grid.id, filename: grid.filename, uploadedAt: grid.uploadedAt },
+              files: [],
               vendor: {
                 id: grid.vendor.id,
                 reference: grid.vendor.reference,

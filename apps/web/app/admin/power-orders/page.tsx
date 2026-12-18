@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { matchStandFromFilename, normalizeStandKey, powerOrderDownloadFilename } from "@vmp/shared";
+import { compactStandKey, matchStandFromFilename, normalizeStandKey, powerOrderDownloadFilename } from "@vmp/shared";
 import { api, download } from "@/lib/api";
 import { formatDate, latestActivityAt, wasUpdatedAfter } from "@/lib/utils";
 import { useSession } from "@/components/providers";
@@ -18,6 +18,15 @@ type PowerGridFile = {
   uploadedAt: string | null;
 };
 
+type PowerFile = {
+  id: string;
+  name: string;
+  filename: string;
+  status: string;
+  uploadedAt: string | null;
+  updatedAt?: string | null;
+};
+
 type ReturnRow = {
   id: string;
   unread?: boolean;
@@ -27,6 +36,7 @@ type ReturnRow = {
   submittedAt: string | null;
   updatedAt?: string | null;
   powerGrid?: PowerGridFile | null;
+  files?: PowerFile[];
   vendor: {
     id: string;
     reference: string;
@@ -54,6 +64,8 @@ type PowerOrderRow = ReturnRow & {
   standNumber: string;
   sponsorCompanyName: string;
   rowKey: string;
+  /** When set, download this ExhibitionFormFile instead of the return-level PDF. */
+  fileId?: string | null;
 };
 
 function vendorStandOptions(row: ReturnRow): StandOption[] {
@@ -86,17 +98,122 @@ function vendorStandOptions(row: ReturnRow): StandOption[] {
   }));
 }
 
+type StandUpload = StandOption & {
+  filename: string;
+  status: string;
+  uploadedAt: string | null;
+  updatedAt?: string | null;
+  fileId?: string | null;
+};
+
 /**
- * One Power Orders row per stand.
- * If the filename names a stand, that upload is shown only on that stand;
- * otherwise every contractor stand gets its own row (never "H1-G02, TE-G08" in one cell).
+ * One Power Orders row per stand PDF.
+ * Prefer per-stand extra files (TE-S01 / TE-D05), then the return-level PDF (e.g. TE-G03).
+ * If nothing names a stand, fall back to one row per contractor stand.
  */
-function standsForReturn(row: ReturnRow): StandOption[] {
+function standUploadsForReturn(row: ReturnRow): StandUpload[] {
   const options = vendorStandOptions(row);
-  if (!options.length) return [{ standNumber: "", sponsorCompanyName: "" }];
-  const matched = matchStandFromFilename(row.filename || "", options);
-  if (matched) return [matched];
-  return options;
+  if (!options.length) {
+    return row.filename
+      ? [
+          {
+            standNumber: "",
+            sponsorCompanyName: "",
+            filename: row.filename,
+            status: row.status,
+            uploadedAt: row.uploadedAt,
+            updatedAt: row.updatedAt,
+            fileId: null,
+          },
+        ]
+      : [{ standNumber: "", sponsorCompanyName: "", filename: "", status: row.status, uploadedAt: row.uploadedAt, updatedAt: row.updatedAt, fileId: null }];
+  }
+
+  const uploads: StandUpload[] = [];
+  const covered = new Set<string>();
+
+  for (const file of row.files ?? []) {
+    if (!file.filename?.trim()) continue;
+    const matched =
+      matchStandFromFilename(file.filename, options) || matchStandFromFilename(file.name || "", options);
+    if (!matched) continue;
+    const key = normalizeStandKey(matched.standNumber) || normalizeStandKey(matched.sponsorCompanyName);
+    if (!key || covered.has(key)) continue;
+    covered.add(key);
+    uploads.push({
+      standNumber: matched.standNumber,
+      sponsorCompanyName: matched.sponsorCompanyName,
+      filename: file.filename,
+      status: file.status || row.status,
+      uploadedAt: file.uploadedAt || row.uploadedAt,
+      updatedAt: file.updatedAt || row.updatedAt,
+      fileId: file.id,
+    });
+  }
+
+  if (row.filename?.trim()) {
+    const matched = matchStandFromFilename(row.filename, options);
+    if (matched) {
+      const key = normalizeStandKey(matched.standNumber) || normalizeStandKey(matched.sponsorCompanyName);
+      if (key && !covered.has(key)) {
+        covered.add(key);
+        uploads.push({
+          standNumber: matched.standNumber,
+          sponsorCompanyName: matched.sponsorCompanyName,
+          filename: row.filename,
+          status: row.status,
+          uploadedAt: row.uploadedAt,
+          updatedAt: row.updatedAt,
+          fileId: null,
+        });
+      }
+    } else if (!uploads.length) {
+      // Legacy: unnamed return PDF — show on every stand for this contractor.
+      for (const stand of options) {
+        const key = normalizeStandKey(stand.standNumber) || normalizeStandKey(stand.sponsorCompanyName);
+        if (!key || covered.has(key)) continue;
+        covered.add(key);
+        uploads.push({
+          ...stand,
+          filename: row.filename,
+          status: row.status,
+          uploadedAt: row.uploadedAt,
+          updatedAt: row.updatedAt,
+          fileId: null,
+        });
+      }
+    }
+  }
+
+  return uploads.length
+    ? uploads
+    : options.map((stand) => ({
+        ...stand,
+        filename: "",
+        status: row.status,
+        uploadedAt: row.uploadedAt,
+        updatedAt: row.updatedAt,
+        fileId: null,
+      }));
+}
+
+function searchHaystack(row: PowerOrderRow) {
+  return [
+    row.vendor.companyName,
+    row.vendor.email,
+    row.vendor.contactName,
+    row.vendor.reference,
+    row.standNumber,
+    normalizeStandKey(row.standNumber),
+    compactStandKey(row.standNumber),
+    row.sponsorCompanyName,
+    row.formName,
+    row.filename,
+    row.powerGrid?.filename,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
 }
 
 export default function PowerOrdersPage() {
@@ -125,7 +242,7 @@ export default function PowerOrdersPage() {
     const seenKeys = new Set<string>();
     const list: PowerOrderRow[] = [];
     for (const { form, row } of sortedReturns) {
-      for (const stand of standsForReturn(row)) {
+      for (const stand of standUploadsForReturn(row)) {
         const standKey = normalizeStandKey(stand.standNumber) || `no-stand:${stand.sponsorCompanyName}`;
         // Scope by vendor — never hide another contractor who shares the same stand label.
         const dedupeKey = `${row.vendor.id}:${standKey}:${form.id}`;
@@ -133,33 +250,33 @@ export default function PowerOrdersPage() {
         seenKeys.add(dedupeKey);
         list.push({
           ...row,
+          filename: stand.filename || row.filename,
+          status: stand.status || row.status,
+          uploadedAt: stand.uploadedAt || row.uploadedAt,
+          updatedAt: stand.updatedAt || row.updatedAt,
+          fileId: stand.fileId ?? null,
           formId: form.id,
           formName: form.name,
           exhibitionName: form.exhibition.name,
           standNumber: stand.standNumber,
           sponsorCompanyName: stand.sponsorCompanyName,
-          rowKey: `${row.id}:${standKey}`,
+          rowKey: `${row.id}:${stand.fileId || "return"}:${standKey}`,
         });
       }
     }
     return list;
   }, [activeForms]);
   const filtered = rows.filter((row) => {
-    const haystack = [
-      row.vendor.companyName,
-      row.vendor.email,
-      row.vendor.contactName,
-      row.vendor.reference,
-      row.standNumber,
-      row.sponsorCompanyName,
-      row.formName,
-      row.filename,
-      row.powerGrid?.filename,
-    ]
-      .filter(Boolean)
-      .join(" ")
-      .toLowerCase();
-    if (q.trim() && !haystack.includes(q.trim().toLowerCase())) return false;
+    const queryText = q.trim().toLowerCase();
+    if (queryText) {
+      const haystack = searchHaystack(row);
+      const normalizedQuery = normalizeStandKey(queryText).toLowerCase();
+      const matches =
+        haystack.includes(queryText) ||
+        (normalizedQuery.length > 0 &&
+          (haystack.includes(normalizedQuery) || haystack.includes(normalizedQuery.replace(/-/g, ""))));
+      if (!matches) return false;
+    }
     if (status && row.status !== status) return false;
     if (opened === "opened" && row.unread) return false;
     if (opened === "not-opened" && !row.unread) return false;
@@ -195,7 +312,10 @@ export default function PowerOrdersPage() {
         contractor: row.vendor.contactName || row.vendor.companyName,
         filename: row.filename,
       });
-      await download(`/pdf-returns/${row.id}/file?disposition=attachment`, filename);
+      const path = row.fileId
+        ? `/pdf-files/${row.fileId}/file?disposition=attachment`
+        : `/pdf-returns/${row.id}/file?disposition=attachment`;
+      await download(path, filename);
       await refreshOpened();
     } finally {
       setDownloading("");
