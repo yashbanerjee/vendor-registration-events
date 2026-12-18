@@ -79,12 +79,19 @@ export function ComplianceFieldsPopup({
     if (typeof existing === "string" && existing.trim()) setAddress(existing.trim());
   }, [primary, addressField]);
 
+  const existingVatName = (() => {
+    if (!primary || !vatField) return "";
+    const value = primary.values?.[vatField.id];
+    if (!value || typeof value !== "object" || Array.isArray(value)) return "";
+    return String((value as { filename?: string }).filename || "").trim();
+  })();
+
   const save = useMutation({
     mutationFn: async () => {
       if (!primary) throw new Error("No open form.");
       if (!address.trim()) throw new Error("Enter your national address.");
-      if (!file) throw new Error("Upload your VAT certificate PDF.");
-      if (file.type && file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      if (!file && !existingVatName) throw new Error("Upload your VAT certificate PDF.");
+      if (file && file.type && file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
         throw new Error("VAT Certificate must be a PDF.");
       }
 
@@ -93,7 +100,7 @@ export function ComplianceFieldsPopup({
         const vatTarget = fieldByKey(assignment, VAT_KEY);
         let vatValue = assignment.values?.[vatTarget?.id ?? ""] ?? null;
 
-        if (vatTarget) {
+        if (vatTarget && file) {
           const body = new FormData();
           body.set("file", file);
           body.set("assignmentId", assignment.id);
@@ -144,7 +151,7 @@ export function ComplianceFieldsPopup({
           event.preventDefault();
           setError("");
           if (!address.trim()) return setError("Enter your national address.");
-          if (!file) return setError("Upload your VAT certificate PDF.");
+          if (!file && !existingVatName) return setError("Upload your VAT certificate PDF.");
           save.mutate();
         }}
       >
@@ -172,14 +179,14 @@ export function ComplianceFieldsPopup({
           </Field>
         ) : null}
         {vatField ? (
-          <Field label="VAT Certificate *" hint="PDF only">
+          <Field label="VAT Certificate *" hint={existingVatName && !file ? `Current file: ${existingVatName}` : "PDF only"}>
             <input
               ref={fileRef}
               className={inputClass}
               type="file"
               accept=".pdf,application/pdf"
               disabled={save.isPending}
-              required
+              required={!existingVatName}
               onChange={(event) => setFile(event.target.files?.[0] ?? null)}
             />
             {file ? <p className="mt-1 truncate text-xs text-muted">{file.name}</p> : null}

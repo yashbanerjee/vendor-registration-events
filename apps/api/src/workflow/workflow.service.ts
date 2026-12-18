@@ -5,6 +5,7 @@ import {
   assertLockedFieldsUnchanged,
   stripUnknownAnswers,
   assertTransition,
+  canVendorEdit,
   collectDocumentIds,
   exportableFields,
   fieldAnswers,
@@ -782,10 +783,16 @@ export class WorkflowService {
       const assignment = await this.load(tx, user, id);
       await this.adoptLatestPublished(tx, assignment);
       this.assertVendorActor(user, assignment.vendorId);
-      // Past deadline must not block editing — contractors can still complete the form.
-      if (assignment.status !== "INVITED" && assignment.status !== "IN_PROGRESS" && assignment.status !== "EXPIRED") {
+      // Past deadline / correction requests must not block completing required details (address, VAT, etc.).
+      if (!canVendorEdit(assignment.status as AssignmentStatus)) {
         throw new ConflictException("This form is not open for editing.");
       }
+      // Correction-requested stays in that status (contractor still needs to Submit again).
+      // Invited / expired reopen into in-progress.
+      const nextStatus: AssignmentStatus =
+        assignment.status === "CORRECTION_REQUESTED"
+          ? "CORRECTION_REQUESTED"
+          : "IN_PROGRESS";
       if (assignment.status === "INVITED" || assignment.status === "EXPIRED") {
         assertTransition(assignment.status, "IN_PROGRESS");
       }
@@ -803,7 +810,7 @@ export class WorkflowService {
       await this.appendRevision(tx, assignment, submission.id, draftValues, user.id);
       const updated = await tx.formAssignment.updateMany({
         where: { id, lockVersion: input.lockVersion, status: assignment.status },
-        data: { status: "IN_PROGRESS", lockVersion: { increment: 1 } },
+        data: { status: nextStatus, lockVersion: { increment: 1 } },
       });
       if (updated.count !== 1) throw new ConflictException("This record was updated by someone else. Reload and try again.");
       await this.audit.record(tx, {

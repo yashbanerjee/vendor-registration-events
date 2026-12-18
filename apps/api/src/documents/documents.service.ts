@@ -65,16 +65,14 @@ export class DocumentsService {
           include: { formVersion: true, submission: { include: { corrections: { where: { status: "OPEN" }, include: { fields: true } } } } },
         });
         if (!assignment) throw new NotFoundException();
-        // Past deadline (EXPIRED) must still allow uploads — same rule as draft/submit.
+        // Same edit window as draft save: invited / in progress / expired / correction requested
+        // (so the National Address + VAT popup can upload while a correction is open).
         const openForUpload =
-          assignment.status === "INVITED" || assignment.status === "IN_PROGRESS" || assignment.status === "EXPIRED";
-        const editable =
-          openForUpload
-            ? true
-            : assignment.status === "CORRECTION_REQUESTED" &&
-              !!fields.fieldId &&
-              assignment.submission?.corrections[0]?.fields.some((field) => field.fieldId === fields.fieldId);
-        if (user.vendorId && !editable) throw new ConflictException("This form is not accepting files.");
+          assignment.status === "INVITED" ||
+          assignment.status === "IN_PROGRESS" ||
+          assignment.status === "EXPIRED" ||
+          assignment.status === "CORRECTION_REQUESTED";
+        if (user.vendorId && !openForUpload) throw new ConflictException("This form is not accepting files.");
         if (fields.fieldId) {
           const schema = formSchemaDefinition.parse(assignment.formVersion.schema);
           const field = schema.fields.find((item) => item.id === fields.fieldId);
