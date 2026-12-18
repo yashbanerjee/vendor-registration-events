@@ -13,6 +13,11 @@ import type { AuthContext } from "../common/auth";
 import { decryptString, safeEqualText } from "../common/crypto";
 import { env } from "../config/env";
 import { hiddenAuditFilter } from "../common/hidden-vendors";
+import {
+  latestDocumentsByAssignmentField,
+  parseSchema,
+  withLatestFileAnswers,
+} from "../common/latest-files";
 import { AuditService } from "../audit/audit.service";
 import { listEmailTemplates } from "../jobs/email-catalog";
 import { EMAIL_LOGO_PATH, publicAssetUrl, renderEmail } from "../jobs/email-templates";
@@ -700,9 +705,19 @@ export class PlatformService {
         take: 10_000,
       });
 
+      const latestFiles = await latestDocumentsByAssignmentField(
+        tx,
+        user.organizationId,
+        assignments.map((row) => row.id),
+      );
+      const schema = parseSchema(version.schema);
+
       const answerRows = assignments.flatMap((assignment) => {
         const raw = assignment.submission?.revisions[0]?.data;
-        const values = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+        const baseValues = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+        const values = schema
+          ? withLatestFileAnswers(schema, baseValues, latestFiles, assignment.id)
+          : baseValues;
         const stands = assignment.vendorStand
           ? [
               {
@@ -1022,26 +1037,47 @@ export class PlatformService {
         const raw = assignment.submission?.revisions[0]?.data;
         for (const ref of fileRefs(raw)) documentIds.add(ref.documentId);
       }
-      // Also include every file uploaded on these forms (even if a field cell is empty).
+      // Prefer CURRENT uploads only — replaced/older files stay out of zip downloads.
       const linkedDocs = ordered.length
         ? await tx.document.findMany({
             where: {
               organizationId: user.organizationId,
               assignmentId: { in: ordered.map((row) => row.id) },
               deletedAt: null,
-              status: { in: ["AVAILABLE", "REPLACED"] },
+              status: "AVAILABLE",
             },
             select: {
               id: true,
               assignmentId: true,
+              fieldId: true,
+              updatedAt: true,
               versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true, storageKey: true } },
             },
+            orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
           })
         : [];
-      for (const document of linkedDocs) documentIds.add(document.id);
+      // One file per assignment+field (latest wins), plus any AVAILABLE extras.
+      const latestByField = new Map<string, (typeof linkedDocs)[number]>();
+      for (const document of linkedDocs) {
+        if (!document.assignmentId) continue;
+        const key = `${document.assignmentId}:${document.fieldId || ""}`;
+        if (!latestByField.has(key)) latestByField.set(key, document);
+        documentIds.add(document.id);
+      }
+      // Remap answer refs that still point at replaced ids onto the latest AVAILABLE file.
+      for (const assignment of ordered) {
+        const raw = assignment.submission?.revisions[0]?.data;
+        for (const ref of fileRefs(raw)) {
+          if (documentIds.has(ref.documentId)) continue;
+          const match = linkedDocs.find(
+            (doc) => doc.assignmentId === assignment.id && doc.fieldId && latestByField.get(`${assignment.id}:${doc.fieldId}`)?.id === doc.id,
+          );
+          if (match) documentIds.add(match.id);
+        }
+      }
       const documents = documentIds.size
         ? await tx.document.findMany({
-            where: { organizationId: user.organizationId, id: { in: [...documentIds] }, deletedAt: null, status: { in: ["AVAILABLE", "REPLACED"] } },
+            where: { organizationId: user.organizationId, id: { in: [...documentIds] }, deletedAt: null, status: "AVAILABLE" },
             select: {
               id: true,
               assignmentId: true,
@@ -1049,6 +1085,11 @@ export class PlatformService {
             },
           })
         : [];
+      const latestFiles = await latestDocumentsByAssignmentField(
+        tx,
+        user.organizationId,
+        ordered.map((row) => row.id),
+      );
       await this.audit.record(tx, {
         organizationId: user.organizationId,
         actorId: user.id,
@@ -1059,7 +1100,7 @@ export class PlatformService {
         ...(single ? { vendorId: ordered[0]?.vendorId } : {}),
         newValue: { submissionCount: ordered.length, fileCount: documents.length, filtered: Boolean(selectedIds) },
       });
-      return { assignments: ordered, documents };
+      return { assignments: ordered, documents, latestFiles };
     });
 
     // Name every file once, inside a folder per vendor, so the spreadsheet and the zip always agree.
@@ -1128,7 +1169,11 @@ export class PlatformService {
       ]);
       for (const assignment of group) {
         const raw = assignment.submission?.revisions[0]?.data;
-        const values = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+        const baseValues = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+        const ownSchema = parseSchema(assignment.formVersion.schema);
+        const values = ownSchema
+          ? withLatestFileAnswers(ownSchema, baseValues, data.latestFiles, assignment.id)
+          : baseValues;
         // An older form version may use different field ids, so match on the field key too.
         const own = formSchemaDefinition.safeParse(assignment.formVersion.schema);
         const idByKey = new Map(own.success ? own.data.fields.map((field) => [field.key, field.id]) : []);

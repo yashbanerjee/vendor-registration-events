@@ -255,6 +255,20 @@ export class PacketsService {
             },
           },
           form: { select: { name: true } },
+          files: {
+            where: { storageKey: { not: "" }, filename: { not: "" } },
+            orderBy: [{ uploadedAt: "desc" }, { updatedAt: "desc" }, { createdAt: "desc" }],
+            select: {
+              id: true,
+              name: true,
+              filename: true,
+              storageKey: true,
+              mimeType: true,
+              uploadedAt: true,
+              updatedAt: true,
+              createdAt: true,
+            },
+          },
         },
       });
       if (!found || !found.storageKey) throw new NotFoundException();
@@ -264,25 +278,53 @@ export class PacketsService {
       }
       return found;
     });
+
+    // Prefer the newest per-stand extra file when it is newer than the return-level PDF.
+    const newestFile = row.files[0];
+    const returnUploaded = (row.uploadedAt || row.updatedAt || row.createdAt)?.getTime?.() ?? 0;
+    const fileUploaded = (newestFile?.uploadedAt || newestFile?.updatedAt || newestFile?.createdAt)?.getTime?.() ?? 0;
+    const useFile = Boolean(newestFile?.storageKey) && fileUploaded >= returnUploaded;
+
+    const standOptions =
+      row.vendor.stands.length > 0
+        ? row.vendor.stands.map((stand) => ({
+            standNumber: stand.standNumber || "",
+            sponsorCompanyName: stand.sponsorCompanyName || "",
+          }))
+        : [
+            {
+              standNumber: row.vendor.standNumber || "",
+              sponsorCompanyName: row.vendor.sponsorCompanyName || "",
+            },
+          ];
+    const matched = useFile
+      ? matchStandFromFilename(newestFile!.filename, standOptions) ||
+        matchStandFromFilename(newestFile!.name || "", standOptions)
+      : matchStandFromFilename(row.filename, standOptions);
     const stand =
-      row.vendor.stands.map((stand) => stand.standNumber).filter(Boolean).join(", ") ||
+      matched?.standNumber ||
+      row.vendor.stands.map((item) => item.standNumber).filter(Boolean).join(", ") ||
       row.vendor.standNumber ||
       "";
     const sponsor =
-      row.vendor.stands.map((stand) => stand.sponsorCompanyName).filter(Boolean).join("; ") ||
+      matched?.sponsorCompanyName ||
+      row.vendor.stands.map((item) => item.sponsorCompanyName).filter(Boolean).join("; ") ||
       row.vendor.sponsorCompanyName ||
       "";
     const contractor = row.vendor.contactName || row.vendor.companyName || "";
+    const sourceFilename = useFile ? newestFile!.filename : row.filename;
+    const storageKey = useFile ? newestFile!.storageKey : row.storageKey;
+    const mimeType = useFile ? newestFile!.mimeType : row.mimeType;
     // Power-requirement downloads: sponsor_stand_contractor_original.pdf
     const filename = POWER_ORDER_PACKET_NAME.test(row.form.name)
       ? powerOrderDownloadFilename({
           sponsor,
           stand,
           contractor,
-          filename: row.filename,
+          filename: sourceFilename,
         })
-      : row.filename;
-    return this.readStored(user.organizationId, row.storageKey, filename, row.mimeType);
+      : sourceFilename;
+    return this.readStored(user.organizationId, storageKey, filename, mimeType);
   }
 
   async downloadFile(user: AuthContext, fileId: string) {

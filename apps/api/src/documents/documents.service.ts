@@ -10,6 +10,7 @@ import { OutboxProcessor, OutboxService } from "../jobs/jobs.service";
 import { effectiveSettings, parseStored } from "../platform/org-settings";
 import { TenantService, type Tx } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
+import { resolveLatestDocumentId } from "../common/latest-files";
 import { fileMatchesAccept, isPreviewableMime, mimeForFilename, scanBuffer } from "./scan";
 
 @Injectable()
@@ -282,7 +283,8 @@ export class DocumentsService {
         where: {
           organizationId: user.organizationId,
           deletedAt: null,
-          status: { in: ["AVAILABLE", "REPLACED"] },
+          // Only current uploads — Download / View must not surface replaced files.
+          status: "AVAILABLE",
           fieldId: { in: fieldIds },
           vendor: { archivedAt: null, hidden: false },
         },
@@ -315,19 +317,31 @@ export class DocumentsService {
         take: 500,
       });
 
-      const reads = documents.length
+      // One row per assignment+field (or vendor+field) so each Download is the latest upload.
+      const latestOnly: typeof documents = [];
+      const seenKey = new Set<string>();
+      for (const row of documents) {
+        const key = row.assignmentId && row.fieldId
+          ? `${row.assignmentId}:${row.fieldId}`
+          : `${row.vendorId}:${row.fieldId || row.id}`;
+        if (seenKey.has(key)) continue;
+        seenKey.add(key);
+        latestOnly.push(row);
+      }
+
+      const reads = latestOnly.length
         ? await tx.documentRead.findMany({
             where: {
               organizationId: user.organizationId,
               userId: user.id,
-              documentId: { in: documents.map((row) => row.id) },
+              documentId: { in: latestOnly.map((row) => row.id) },
             },
             select: { documentId: true, readAt: true },
           })
         : [];
       const readAt = new Map(reads.map((row) => [row.documentId, row.readAt.getTime()] as const));
 
-      const data = documents.map((row) => {
+      const data = latestOnly.map((row) => {
         const seen = readAt.get(row.id);
         const unread = seen === undefined || seen < row.updatedAt.getTime();
         const stands = row.assignment?.vendorStand
@@ -417,13 +431,36 @@ export class DocumentsService {
       if (found.status === "QUARANTINED" || found.status === "REJECTED") {
         throw new ConflictException("This file is not available for download.");
       }
+
+      // Always serve the newest AVAILABLE upload for this form field when the link is stale.
+      const latestId = await resolveLatestDocumentId(tx, user.organizationId, {
+        id: found.id,
+        status: found.status,
+        assignmentId: found.assignmentId,
+        fieldId: found.fieldId,
+        vendorId: found.vendorId,
+      });
+      const current =
+        latestId === found.id
+          ? found
+          : await tx.document.findFirst({
+              where: {
+                id: latestId,
+                organizationId: user.organizationId,
+                deletedAt: null,
+                ...(user.vendorId ? { vendorId: user.vendorId } : {}),
+              },
+              include: { versions: { orderBy: { versionNumber: "desc" }, take: 1 } },
+            });
+      if (!current?.versions[0]) throw new NotFoundException();
+
       if (!user.vendorId) {
-        const readAt = found.updatedAt.getTime() > Date.now() ? found.updatedAt : new Date();
+        const readAt = current.updatedAt.getTime() > Date.now() ? current.updatedAt : new Date();
         await tx.documentRead.upsert({
-          where: { documentId_userId: { documentId: id, userId: user.id } },
+          where: { documentId_userId: { documentId: current.id, userId: user.id } },
           create: {
             organizationId: user.organizationId,
-            documentId: id,
+            documentId: current.id,
             userId: user.id,
             readAt,
           },
@@ -436,10 +473,12 @@ export class DocumentsService {
         actorRole: user.roles.join(","),
         action: "document.downloaded",
         resourceType: "document",
-        resourceId: id,
-        vendorId: found.vendorId,
+        resourceId: current.id,
+        vendorId: current.vendorId,
+        previousValue: latestId === found.id ? undefined : { requestedDocumentId: found.id },
+        newValue: { servedDocumentId: current.id, filename: current.versions[0].filename },
       });
-      return found;
+      return current;
     });
     const version = document.versions[0];
     const bytes = await this.storage.get(user.organizationId, version.storageKey);

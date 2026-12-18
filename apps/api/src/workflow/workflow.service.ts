@@ -21,6 +21,10 @@ import type { AuthContext } from "../common/auth";
 import { randomToken, sha256 } from "../common/crypto";
 import { decodeCursor, encodeCursor } from "../common/http";
 import {
+  latestDocumentsByAssignmentField,
+  withLatestFileAnswers,
+} from "../common/latest-files";
+import {
   detailsFromValues,
   hasText,
   mergeProvidedDetails,
@@ -220,13 +224,18 @@ export class WorkflowService {
         take: limit + 1,
       });
       for (const assignment of found) await this.adoptLatestPublished(tx, assignment);
-      return found;
+      const latestFiles = await latestDocumentsByAssignmentField(
+        tx,
+        user.organizationId,
+        found.map((row) => row.id),
+      );
+      return { found, latestFiles };
     });
-    const page = rows.slice(0, limit);
+    const page = rows.found.slice(0, limit);
     const last = page.at(-1);
     return {
-      data: page.map((row) => this.present(row, Boolean(user.vendorId))),
-      nextCursor: rows.length > limit && last ? encodeCursor(last.createdAt, last.id) : null,
+      data: page.map((row) => this.present(row, Boolean(user.vendorId), rows.latestFiles)),
+      nextCursor: rows.found.length > limit && last ? encodeCursor(last.createdAt, last.id) : null,
     };
   }
 
@@ -238,9 +247,12 @@ export class WorkflowService {
       if (!user.vendorId) {
         await this.markAssignmentRead(tx, user, assignment.id, assignment.updatedAt);
       }
-      return assignment;
+      const latestFiles = await latestDocumentsByAssignmentField(tx, user.organizationId, [assignment.id]);
+      return { assignment, latestFiles };
     });
-    return { data: { ...this.present(row, Boolean(user.vendorId)), unread: false } };
+    return {
+      data: { ...this.present(row.assignment, Boolean(user.vendorId), row.latestFiles), unread: false },
+    };
   }
 
   async assign(user: AuthContext, body: unknown) {
@@ -1328,8 +1340,13 @@ export class WorkflowService {
         user.id,
         assignments.map((row) => ({ id: row.id, updatedAt: row.updatedAt })),
       );
+      const latestFiles = await latestDocumentsByAssignmentField(
+        tx,
+        user.organizationId,
+        assignments.map((row) => row.id),
+      );
       return assignments.map((row) => ({
-        ...this.present(row, false),
+        ...this.present(row, false, latestFiles),
         unread: unreadById.get(row.id) ?? true,
       }));
     });
@@ -1954,7 +1971,11 @@ export class WorkflowService {
     return {};
   }
 
-  private present(assignment: Awaited<ReturnType<WorkflowService["load"]>>, vendorView: boolean) {
+  private present(
+    assignment: Awaited<ReturnType<WorkflowService["load"]>>,
+    vendorView: boolean,
+    latestFiles?: Awaited<ReturnType<typeof latestDocumentsByAssignmentField>>,
+  ) {
     const fullSchema = formSchemaDefinition.parse(assignment.formVersion.schema);
     const standDetails = { stands: this.assignmentStands(assignment) };
     // Contractors do not see stand / sponsor questions again — those come from this stand's registration.
@@ -1968,6 +1989,11 @@ export class WorkflowService {
           ? schema.fields.filter((field) => field.type !== "heading" && field.type !== "info").map((field) => field.id)
           : [];
     const stand = standDetails.stands[0] ?? null;
+    const rawValues = (latest?.data as Record<string, unknown> | undefined) ?? {};
+    const withStands = withLiveStandAnswers(fullSchema, standDetails, rawValues);
+    const values = latestFiles
+      ? withLatestFileAnswers(fullSchema, withStands, latestFiles, assignment.id)
+      : withStands;
     return {
       id: assignment.id,
       status: assignment.status,
@@ -2007,8 +2033,8 @@ export class WorkflowService {
         versionNumber: assignment.formVersion.versionNumber,
         schema,
       },
-      // Stand / sponsor always come from the live contractor profile for this form copy.
-      values: withLiveStandAnswers(fullSchema, standDetails, (latest?.data as Record<string, unknown> | undefined) ?? {}),
+      // Live stand / sponsor + newest uploaded files for every download / preview button.
+      values,
       revisionNumber: latest?.revisionNumber ?? 0,
       revisions: (assignment.submission?.revisions ?? []).map((revision) => ({
         id: revision.id,
