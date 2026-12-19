@@ -11,7 +11,11 @@ import { effectiveSettings, parseStored } from "../platform/org-settings";
 import { TenantService, type Tx } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
 import { resolveLatestDocumentId } from "../common/latest-files";
+import { cellText } from "../platform/review-export";
 import { fileMatchesAccept, isPreviewableMime, mimeForFilename, scanBuffer } from "./scan";
+
+const FILE_FIELD_TYPES = new Set(["file", "files", "image", "reupload"]);
+const FIELD_KEY = /^[a-z][a-z0-9_]{0,79}$/;
 
 @Injectable()
 export class DocumentsService {
@@ -392,6 +396,40 @@ export class DocumentsService {
     return { data: { unreadCount: listed.unreadCount } };
   }
 
+  /** Form fields an admin can switch to on the Render design page. */
+  async listFormFields(user: AuthContext) {
+    if (user.vendorId) throw new ForbiddenException("Vendors cannot open the design render list.");
+    return this.tenant.transaction(user.organizationId, async (tx) => {
+      const catalog = await this.formFieldCatalog(tx, user.organizationId);
+      return {
+        data: catalog.fields.map((field) => ({
+          key: field.key,
+          label: field.label,
+          type: field.type,
+          file: FILE_FIELD_TYPES.has(field.type),
+        })),
+      };
+    });
+  }
+
+  /** Rows for one form field. File fields return current uploads; other fields return saved answers. */
+  async listFormField(user: AuthContext, fieldKey: string) {
+    if (user.vendorId) throw new ForbiddenException("Vendors cannot open the design render list.");
+    if (!FIELD_KEY.test(fieldKey)) throw new NotFoundException();
+    return this.tenant.transaction(user.organizationId, async (tx) => {
+      const catalog = await this.formFieldCatalog(tx, user.organizationId);
+      const field = catalog.fields.find((item) => item.key === fieldKey);
+      if (!field) throw new NotFoundException();
+      const fieldIds = catalog.idsByKey.get(fieldKey) ?? [];
+      if (FILE_FIELD_TYPES.has(field.type)) {
+        const data = await this.listFieldFiles(tx, user, fieldIds);
+        return { data, field: { key: field.key, label: field.label, type: field.type, file: true } };
+      }
+      const data = await this.listFieldAnswers(tx, user.organizationId, fieldKey, fieldIds);
+      return { data, field: { key: field.key, label: field.label, type: field.type, file: false } };
+    });
+  }
+
   async markDocumentRead(user: AuthContext, id: string) {
     if (user.vendorId) return { data: { ok: true } };
     await this.tenant.transaction(user.organizationId, async (tx) => {
@@ -485,6 +523,234 @@ export class DocumentsService {
     const inline = disposition !== "attachment" && isPreviewableMime(safeMime);
     const filename = version.filename.replace(/["\r\n]/g, "");
     return { bytes, mimeType: inline ? safeMime : "application/octet-stream", filename, inline };
+  }
+
+  private async formFieldCatalog(tx: Tx, organizationId: string) {
+    const grouped = await tx.formAssignment.groupBy({
+      by: ["formVersionId"],
+      where: { organizationId, status: { not: "REVOKED" } },
+      _count: { _all: true },
+    });
+    const assigned = grouped.length
+      ? await tx.formVersion.findMany({
+          where: { organizationId, id: { in: grouped.map((row) => row.formVersionId) } },
+          select: { id: true, templateId: true },
+        })
+      : [];
+    const templateOf = new Map(assigned.map((version) => [version.id, version.templateId]));
+    const totals = new Map<string, number>();
+    for (const row of grouped) {
+      const templateId = templateOf.get(row.formVersionId);
+      if (templateId) totals.set(templateId, (totals.get(templateId) ?? 0) + row._count._all);
+    }
+    const templateId = [...totals.entries()].sort((left, right) => right[1] - left[1])[0]?.[0];
+    const versions = await tx.formVersion.findMany({
+      where: { organizationId, ...(templateId ? { templateId } : {}) },
+      select: { schema: true, versionNumber: true, publishedAt: true },
+      orderBy: [{ publishedAt: "desc" }, { versionNumber: "desc" }],
+    });
+    const fields: { key: string; label: string; type: string }[] = [];
+    const seen = new Set<string>();
+    const idsByKey = new Map<string, string[]>();
+    for (const version of versions) {
+      const parsed = formSchemaDefinition.safeParse(version.schema);
+      if (!parsed.success) continue;
+      for (const field of parsed.data.fields) {
+        const ids = idsByKey.get(field.key) ?? [];
+        ids.push(field.id);
+        idsByKey.set(field.key, ids);
+        if (seen.has(field.key) || field.type === "heading" || field.type === "info") continue;
+        seen.add(field.key);
+        fields.push({ key: field.key, label: field.label, type: field.type });
+      }
+    }
+    return { fields, idsByKey };
+  }
+
+  private standFor(row: {
+    vendor: {
+      standNumber: string;
+      sponsorCompanyName: string;
+      stands: { standNumber: string; sponsorCompanyName: string }[];
+    };
+    assignment?: { vendorStand: { standNumber: string; sponsorCompanyName: string } | null } | null;
+  }) {
+    const stands = row.assignment?.vendorStand
+      ? [
+          {
+            standNumber: row.assignment.vendorStand.standNumber || "",
+            sponsorCompanyName: row.assignment.vendorStand.sponsorCompanyName || "",
+          },
+        ]
+      : row.vendor.stands.length > 0
+        ? row.vendor.stands.map((stand) => ({
+            standNumber: stand.standNumber || "",
+            sponsorCompanyName: stand.sponsorCompanyName || "",
+          }))
+        : [
+            {
+              standNumber: row.vendor.standNumber || "",
+              sponsorCompanyName: row.vendor.sponsorCompanyName || "",
+            },
+          ];
+    return { stand: stands[0] ?? { standNumber: "", sponsorCompanyName: "" }, stands };
+  }
+
+  private async listFieldFiles(
+    tx: Tx,
+    user: AuthContext,
+    fieldIds: string[],
+  ) {
+    if (!fieldIds.length) return [];
+    const documents = await tx.document.findMany({
+      where: {
+        organizationId: user.organizationId,
+        deletedAt: null,
+        status: "AVAILABLE",
+        fieldId: { in: fieldIds },
+        vendor: { archivedAt: null, hidden: false },
+      },
+      include: {
+        vendor: {
+          select: {
+            id: true,
+            companyName: true,
+            contactName: true,
+            email: true,
+            phone: true,
+            standNumber: true,
+            sponsorCompanyName: true,
+            stands: {
+              orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+              select: { standNumber: true, sponsorCompanyName: true },
+            },
+          },
+        },
+        assignment: {
+          select: {
+            id: true,
+            status: true,
+            vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
+          },
+        },
+        versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true } },
+      },
+      orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
+      take: 2000,
+    });
+    const reads = documents.length
+      ? await tx.documentRead.findMany({
+          where: {
+            organizationId: user.organizationId,
+            userId: user.id,
+            documentId: { in: documents.map((row) => row.id) },
+          },
+          select: { documentId: true, readAt: true },
+        })
+      : [];
+    const readAt = new Map(reads.map((row) => [row.documentId, row.readAt.getTime()] as const));
+    return documents.map((row) => {
+      const seen = readAt.get(row.id);
+      const { stand, stands } = this.standFor(row);
+      const filename = row.versions[0]?.filename || "upload";
+      return {
+        id: row.id,
+        kind: "file" as const,
+        unread: seen === undefined || seen < row.updatedAt.getTime(),
+        status: row.assignment?.status || row.status,
+        filename,
+        value: filename,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        vendor: {
+          id: row.vendor.id,
+          companyName: row.vendor.companyName,
+          contactName: row.vendor.contactName,
+          email: row.vendor.email,
+          phone: row.vendor.phone,
+        },
+        stand,
+        stands,
+        assignmentId: row.assignmentId,
+      };
+    });
+  }
+
+  private async listFieldAnswers(tx: Tx, organizationId: string, fieldKey: string, fieldIds: string[]) {
+    const assignments = await tx.formAssignment.findMany({
+      where: {
+        organizationId,
+        status: { not: "REVOKED" },
+        vendor: { archivedAt: null, hidden: false },
+      },
+      select: {
+        id: true,
+        status: true,
+        updatedAt: true,
+        createdAt: true,
+        vendor: {
+          select: {
+            id: true,
+            companyName: true,
+            contactName: true,
+            email: true,
+            phone: true,
+            standNumber: true,
+            sponsorCompanyName: true,
+            stands: {
+              orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+              select: { standNumber: true, sponsorCompanyName: true },
+            },
+          },
+        },
+        vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
+        formVersion: { select: { schema: true } },
+        submission: {
+          select: {
+            revisions: { orderBy: { revisionNumber: "desc" }, take: 1, select: { data: true, createdAt: true } },
+          },
+        },
+      },
+      take: 5000,
+    });
+    const idSet = new Set(fieldIds);
+    const rows = [];
+    for (const assignment of assignments) {
+      const revision = assignment.submission?.revisions[0];
+      const raw = revision?.data;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+      const values = raw as Record<string, unknown>;
+      const parsed = formSchemaDefinition.safeParse(assignment.formVersion.schema);
+      const ownId = parsed.success ? parsed.data.fields.find((field) => field.key === fieldKey)?.id : undefined;
+      const value =
+        (ownId && ownId in values ? values[ownId] : undefined) ??
+        [...idSet].map((id) => values[id]).find((item) => item !== undefined) ??
+        values[fieldKey];
+      const text = cellText(value, new Map());
+      if (!text) continue;
+      const { stand, stands } = this.standFor({ vendor: assignment.vendor, assignment: { vendorStand: assignment.vendorStand } });
+      rows.push({
+        id: assignment.id,
+        kind: "answer" as const,
+        unread: false,
+        status: assignment.status,
+        filename: "",
+        value: text,
+        createdAt: revision?.createdAt ?? assignment.createdAt,
+        updatedAt: assignment.updatedAt,
+        vendor: {
+          id: assignment.vendor.id,
+          companyName: assignment.vendor.companyName,
+          contactName: assignment.vendor.contactName,
+          email: assignment.vendor.email,
+          phone: assignment.vendor.phone,
+        },
+        stand,
+        stands,
+        assignmentId: assignment.id,
+      });
+    }
+    return rows.sort((left, right) => new Date(right.updatedAt).getTime() - new Date(left.updatedAt).getTime());
   }
 
   private async renderFieldIds(tx: Tx, organizationId: string) {

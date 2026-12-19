@@ -31,6 +31,18 @@ export class DocumentsController {
     return this.documents.listRenders3d(request.user!);
   }
 
+  @Get("form-fields")
+  @RequirePermissions(PERMISSIONS.submissionsReview)
+  listFormFields(@Req() request: AuthedRequest) {
+    return this.documents.listFormFields(request.user!);
+  }
+
+  @Get("form-fields/:fieldKey")
+  @RequirePermissions(PERMISSIONS.submissionsReview)
+  listFormField(@Req() request: AuthedRequest, @Param("fieldKey") fieldKey: string) {
+    return this.documents.listFormField(request.user!, fieldKey);
+  }
+
   @Get("renders-3d/unread-count")
   @RequirePermissions(PERMISSIONS.submissionsReview)
   renders3dUnreadCount(@Req() request: AuthedRequest) {

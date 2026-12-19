@@ -1,21 +1,27 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Download } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ApiError, api, download } from "@/lib/api";
 import { expandRowsByStand } from "@/lib/stands";
 import { formatDate, latestActivityAt, wasUpdatedAfter } from "@/lib/utils";
+import { downloadXlsx } from "@/lib/xlsx-download";
 import { useSession } from "@/components/providers";
 import { Pager, usePagedRows } from "@/components/pager";
 import { FileLink } from "@/components/file-preview";
 import { Button, ErrorNote, FilterBar, LoadingState, PageHeader, StatusBadge, inputClass } from "@/components/ui";
 
-type RenderRow = {
+type FieldOption = { key: string; label: string; type: string; file: boolean };
+
+type DesignRow = {
   id: string;
+  kind?: "file" | "answer";
   unread?: boolean;
   status: string;
   filename: string;
+  value?: string;
   createdAt: string;
   updatedAt: string;
   assignmentId: string | null;
@@ -24,18 +30,34 @@ type RenderRow = {
   stands?: { standNumber: string; sponsorCompanyName: string }[];
 };
 
+const RENDER_FIELD = "renders_3d";
+
 export default function RenderDesignPage() {
   const client = useQueryClient();
   const { session } = useSession();
   const userId = session?.id;
   const [q, setQ] = useState("");
+  const [fieldKey, setFieldKey] = useState(RENDER_FIELD);
   const [downloading, setDownloading] = useState("");
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
-  const query = useQuery({
-    queryKey: ["renders-3d", userId],
-    queryFn: () => api<{ data: RenderRow[]; unreadCount?: number }>("/documents/renders-3d"),
+  const fieldsQuery = useQuery({
+    queryKey: ["render-form-fields", userId],
+    queryFn: () => api<{ data: FieldOption[] }>("/documents/form-fields"),
     enabled: Boolean(userId),
   });
+  const showingRenders = fieldKey === RENDER_FIELD;
+  const query = useQuery({
+    queryKey: showingRenders ? ["renders-3d", userId] : ["render-field", userId, fieldKey],
+    queryFn: () =>
+      showingRenders
+        ? api<{ data: DesignRow[]; unreadCount?: number }>("/documents/renders-3d")
+        : api<{ data: DesignRow[]; field: FieldOption }>(`/documents/form-fields/${encodeURIComponent(fieldKey)}`),
+    enabled: Boolean(userId),
+  });
+  const selectedField = fieldsQuery.data?.data.find((field) => field.key === fieldKey);
+  const fileField = showingRenders || selectedField?.file !== false;
+  const valueLabel = fileField ? "File" : "Answer";
   const standRows = useMemo(
     () =>
       expandRowsByStand(
@@ -69,6 +91,7 @@ export default function RenderDesignPage() {
         row.stand.standNumber,
         row.stand.sponsorCompanyName,
         row.filename,
+        row.value,
         row.status,
       ]
         .filter(Boolean)
@@ -77,13 +100,16 @@ export default function RenderDesignPage() {
         .includes(needle),
     );
   }, [standRows, q]);
-  const rows = usePagedRows(filtered, q);
-  const unreadCount = query.data?.unreadCount ?? query.data?.data.filter((row) => row.unread).length ?? 0;
+  const rows = usePagedRows(filtered, `${fieldKey}:${q}`);
+  const unreadCount = showingRenders
+    ? (query.data && "unreadCount" in query.data ? query.data.unreadCount : undefined) ?? query.data?.data.filter((row) => row.unread).length ?? 0
+    : 0;
 
   async function refreshUnread() {
     await Promise.all([
       client.invalidateQueries({ queryKey: ["renders-3d"] }),
       client.invalidateQueries({ queryKey: ["renders-3d", "unread-count"] }),
+      client.invalidateQueries({ queryKey: ["render-field"] }),
     ]);
   }
 
@@ -96,32 +122,102 @@ export default function RenderDesignPage() {
     }
   }
 
-  async function downloadFile(row: RenderRow) {
+  async function downloadFile(row: DesignRow) {
     setError("");
     setDownloading(row.id);
     try {
       await download(`/documents/${row.id}/content?disposition=attachment`, row.filename || "design-file");
       await refreshUnread();
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : "Could not download this design file.");
+      setError(caught instanceof ApiError ? caught.message : "Could not download this file.");
     } finally {
       setDownloading("");
     }
   }
+
+  async function exportVisible() {
+    setError("");
+    setExporting(true);
+    try {
+      const origin = window.location.origin;
+      const exportRows = filtered.map((row) => ({
+        sponsor: row.stand.sponsorCompanyName || "",
+        stand: row.stand.standNumber || "",
+        company: row.vendor.companyName || "",
+        contact: row.vendor.contactName || "",
+        email: row.vendor.email || "",
+        phone: row.vendor.phone || "",
+        status: row.status || "",
+        created: formatDate(latestActivityAt(row)),
+        value: row.value || row.filename || "",
+        link:
+          fileField && row.id
+            ? {
+                text: "Download",
+                hyperlink: `${origin}/api/v1/documents/${row.id}/content?disposition=attachment`,
+              }
+            : "",
+      }));
+      const stamp = new Date().toISOString().slice(0, 10);
+      await downloadXlsx(
+        exportRows,
+        [
+          { key: "sponsor", title: "Sponsor name" },
+          { key: "stand", title: "Stand number" },
+          { key: "company", title: "Contractor company name" },
+          { key: "contact", title: "Contractor name" },
+          { key: "email", title: "Email" },
+          { key: "phone", title: "Mobile number" },
+          { key: "status", title: "Status" },
+          { key: "created", title: "Created" },
+          { key: "value", title: valueLabel },
+          ...(fileField ? [{ key: "link", title: "File link" }] : []),
+        ],
+        `render-design-${fieldKey}-${stamp}.xlsx`,
+        selectedField?.label || "Render design",
+      );
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not export the rows on screen.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  const fieldOptions = fieldsQuery.data?.data ?? [{ key: RENDER_FIELD, label: "3D Renders", type: "files", file: true }];
 
   return (
     <div>
       <PageHeader
         title="Render design"
         description={
-          unreadCount
-            ? `${unreadCount} unread for you · Open or download marks checked only for your account — other admins are unchanged.`
-            : "3D / design files uploaded by contractors. Viewing is private to each admin."
+          showingRenders
+            ? unreadCount
+              ? `${unreadCount} unread for you · Open or download marks checked only for your account — other admins are unchanged.`
+              : "3D / design files uploaded by contractors. Viewing is private to each admin."
+            : `${selectedField?.label || "Selected field"} answers and uploads. Choose 3D Renders to return to the design files.`
+        }
+        actions={
+          <Button onClick={() => void exportVisible()} disabled={exporting || filtered.length === 0} title="Download the rows currently shown after the field and search filters">
+            <Download size={14} aria-hidden />
+            {exporting ? "Preparing…" : "Export"}
+          </Button>
         }
       />
-      <ErrorNote className="mb-3" message={error || (query.isError ? "Could not load design renders." : "")} />
-      {query.isLoading ? <LoadingState label="Loading design files…" description="Fetching 3D render uploads." /> : null}
+      <ErrorNote className="mb-3" message={error || (query.isError ? "Could not load this form field." : "") || (fieldsQuery.isError ? "Could not load the form fields." : "")} />
+      {query.isLoading ? <LoadingState label="Loading…" description={showingRenders ? "Fetching 3D render uploads." : "Fetching the selected form field."} /> : null}
       <FilterBar>
+        <select
+          className={`${inputClass} sm:max-w-sm`}
+          value={fieldKey}
+          onChange={(event) => setFieldKey(event.target.value)}
+          aria-label="Form field"
+        >
+          {fieldOptions.map((field) => (
+            <option key={field.key} value={field.key}>
+              {field.label}
+            </option>
+          ))}
+        </select>
         <input
           className={`${inputClass} col-span-2 sm:max-w-sm`}
           placeholder="Search contractor, stand, sponsor, or file"
@@ -141,6 +237,7 @@ export default function RenderDesignPage() {
               <th>Email</th>
               <th>Mobile number</th>
               <th>Status</th>
+              <th>{valueLabel}</th>
               <th>Created</th>
               <th>Action</th>
             </tr>
@@ -180,6 +277,11 @@ export default function RenderDesignPage() {
                 <td data-label="Status">
                   <StatusBadge status={row.status} />
                 </td>
+                <td data-label={valueLabel}>
+                  <span className="block max-w-[16rem] truncate" title={row.value || row.filename || undefined}>
+                    {row.value || row.filename || "—"}
+                  </span>
+                </td>
                 <td data-label="Created" className="whitespace-nowrap">
                   <span className="block">{formatDate(latestActivityAt(row))}</span>
                   {wasUpdatedAfter(row.createdAt, row.updatedAt) ? (
@@ -187,12 +289,18 @@ export default function RenderDesignPage() {
                   ) : null}
                 </td>
                 <td data-label="Action" className="sm:text-right">
-                  <span className="mr-3 inline-block align-middle">
-                    <FileLink documentId={row.id} filename="View" onOpen={() => void markOpened(row.id)} />
-                  </span>
-                  <Button size="sm" disabled={downloading === row.id} onClick={() => void downloadFile(row)}>
-                    {downloading === row.id ? "Preparing…" : "Download"}
-                  </Button>
+                  {fileField ? (
+                    <>
+                      <span className="mr-3 inline-block align-middle">
+                        <FileLink documentId={row.id} filename="View" onOpen={() => void markOpened(row.id)} />
+                      </span>
+                      <Button size="sm" disabled={downloading === row.id} onClick={() => void downloadFile(row)}>
+                        {downloading === row.id ? "Preparing…" : "Download"}
+                      </Button>
+                    </>
+                  ) : (
+                    "—"
+                  )}
                 </td>
               </tr>
             ))}
@@ -208,7 +316,9 @@ export default function RenderDesignPage() {
         onPage={rows.setPage}
       />
       {!query.isLoading && rows.total === 0 ? (
-        <p className="text-sm text-muted sm:mt-3">No 3D / design render files have been uploaded yet.</p>
+        <p className="text-sm text-muted sm:mt-3">
+          {showingRenders ? "No 3D / design render files have been uploaded yet." : "No contractors have data in this form field yet."}
+        </p>
       ) : null}
     </div>
   );

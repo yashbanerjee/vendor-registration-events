@@ -16,6 +16,10 @@ export async function downloadXlsx(
       const value = row[column.key];
       if (value == null) return "";
       if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return value;
+      if (typeof value === "object" && "hyperlink" in value && "text" in value) {
+        const link = value as { text: string; hyperlink: string };
+        return { text: link.text, hyperlink: link.hyperlink };
+      }
       return String(value);
     }));
   }
