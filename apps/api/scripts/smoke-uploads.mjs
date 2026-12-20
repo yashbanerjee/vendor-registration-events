@@ -158,7 +158,15 @@ async function main() {
     packetBody.set("file", new Blob([pdf], { type: "application/pdf" }), "packet-blank.pdf");
     const packetUpload = await request(`/exhibitions/${exhibition.id}/pdf-forms`, { method: "POST", jar: adminJar, body: packetBody });
     if (packetUpload.ok) {
-      results.push(["admin exhibition pdf upload", packetUpload.json?.data?.id || "ok"]);
+      const smokeFormId = packetUpload.json?.data?.id;
+      if (smokeFormId) {
+        await prisma.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
+        await prisma.exhibitionForm.update({
+          where: { id: smokeFormId },
+          data: { name: `[ARCHIVED] Smoke PDF ${Date.now()}` },
+        });
+      }
+      results.push(["admin exhibition pdf upload", smokeFormId || "ok"]);
     } else {
       results.push(["admin exhibition pdf upload", `skipped/fail ${packetUpload.status} ${JSON.stringify(packetUpload.json).slice(0, 160)}`]);
     }

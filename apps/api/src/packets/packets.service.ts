@@ -27,6 +27,19 @@ const ELECTRIC_ORDER_FIELD_KEYS = new Set(["electrical_power_order_form", "elect
 const ELECTRICAL_GRID_FIELD_KEYS = new Set(["electrical_layout"]);
 const POWER_ORDER_PACKET_NAME = /electric(al)?\s+power(\s+supply)?\s+order/i;
 
+/** Smoke-test and archived PDF packets must not appear in the contractor portal. */
+const HIDDEN_PACKET_FORM = {
+  OR: [
+    { name: { startsWith: "[ARCHIVED]" } },
+    { name: { startsWith: "Smoke PDF", mode: "insensitive" as const } },
+  ],
+};
+
+function packetHiddenFromVendors(name: string) {
+  const label = name.trim();
+  return label.startsWith("[ARCHIVED]") || /^smoke pdf\b/i.test(label);
+}
+
 @Injectable()
 export class PacketsService {
   constructor(
@@ -77,7 +90,7 @@ export class PacketsService {
       const exhibition = await tx.exhibition.findFirst({ where: { id: exhibitionId, organizationId: user.organizationId } });
       if (!exhibition) throw new NotFoundException();
       const forms = await tx.exhibitionForm.findMany({
-        where: { organizationId: user.organizationId, exhibitionId },
+        where: { organizationId: user.organizationId, exhibitionId, NOT: HIDDEN_PACKET_FORM },
         select: { name: true },
         orderBy: { createdAt: "asc" },
       });
@@ -128,7 +141,7 @@ export class PacketsService {
       const exhibition = await tx.exhibition.findFirst({ where: { id: exhibitionId, organizationId: user.organizationId } });
       if (!exhibition) throw new NotFoundException();
       const forms = await tx.exhibitionForm.findMany({
-        where: { organizationId: user.organizationId, exhibitionId },
+        where: { organizationId: user.organizationId, exhibitionId, NOT: HIDDEN_PACKET_FORM },
         orderBy: { createdAt: "asc" },
         include: {
           returns: {
@@ -190,7 +203,7 @@ export class PacketsService {
           organizationId: user.organizationId,
           exhibition: { vendors: { some: { vendorId } } },
           // Hide archived / smoke test packets so vendors only see real forms.
-          NOT: { name: { startsWith: "[ARCHIVED]" } },
+          NOT: HIDDEN_PACKET_FORM,
         },
         orderBy: { createdAt: "asc" },
         include: {
@@ -229,6 +242,7 @@ export class PacketsService {
       const found = await tx.exhibitionForm.findFirst({ where: { id: formId, organizationId: user.organizationId } });
       if (!found) throw new NotFoundException();
       if (user.vendorId) {
+        if (packetHiddenFromVendors(found.name)) throw new NotFoundException();
         const link = await tx.vendorExhibition.findFirst({ where: { vendorId: user.vendorId, exhibitionId: found.exhibitionId } });
         if (!link) throw new NotFoundException();
       }
@@ -595,6 +609,7 @@ export class PacketsService {
         where: {
           organizationId: user.organizationId,
           ...(formId ? { id: formId } : {}),
+          NOT: HIDDEN_PACKET_FORM,
         },
         orderBy: { createdAt: "desc" },
         select: {
@@ -1099,7 +1114,7 @@ export class PacketsService {
 
   private async vendorForm(tx: Tx, organizationId: string, vendorId: string, formId: string) {
     const form = await tx.exhibitionForm.findFirst({ where: { id: formId, organizationId } });
-    if (!form) throw new NotFoundException();
+    if (!form || packetHiddenFromVendors(form.name)) throw new NotFoundException();
     const link = await tx.vendorExhibition.findFirst({ where: { vendorId, exhibitionId: form.exhibitionId, organizationId } });
     if (!link) throw new NotFoundException();
     return form;
