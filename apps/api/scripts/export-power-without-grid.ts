@@ -337,10 +337,10 @@ async function main() {
   const sheet = workbook.addWorksheet("Power without grid");
   const headers = [
     "#",
-    "Contractor company",
-    "Contact name",
+    "Contractor company name",
+    "Contractor name",
     "Email",
-    "Mobile",
+    "Mobile number",
     "Stand number",
     "Sponsor / exhibitor",
   ];

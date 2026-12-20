@@ -206,17 +206,16 @@ function hyperlinkFormula(url: string, labelText: string) {
 
 function writeSheet(sheet: ExcelJS.Worksheet, title: string, subtitle: string, rows: Row[]) {
   const headers = [
-    "#",
-    "Contractor company",
-    "Contact name",
+    "Contractor company name",
+    "Contractor name",
+    "Email",
+    "Mobile number",
     "Stand number",
-    "Sponsor / exhibitor",
-    "Form status",
+    "Sponsor name",
+    "Status",
     "3D render file",
     "Drawing link",
     "Download link",
-    "Email",
-    "Phone",
     "Submitted at",
   ];
   addTitleBlock(sheet, title, subtitle, headers.length);
@@ -237,39 +236,38 @@ function writeSheet(sheet: ExcelJS.Worksheet, title: string, subtitle: string, r
   excelRows.forEach(({ item, drawing }, index) => {
     const row = sheet.getRow(5 + index);
     row.values = [
-      index + 1,
       item.companyName,
       item.contactName,
+      item.email,
+      item.phone,
       item.standNumber,
       item.sponsor,
       label(item.status),
       drawing?.filename || "",
       drawing ? drawing.previewUrl : "",
       drawing ? drawing.downloadUrl : "",
-      item.email,
-      item.phone,
       fmtDate(item.submittedAt),
     ];
     styleDataRow(row, headers.length, index % 2 === 1);
-    paintStatus(row.getCell(6), item.status);
+    paintStatus(row.getCell(7), item.status);
 
     if (drawing) {
-      const fileCell = row.getCell(7);
+      const fileCell = row.getCell(8);
       fileCell.value = hyperlinkFormula(drawing.previewUrl, drawing.filename);
       fileCell.font = { name: "Calibri", size: 10, color: { argb: COLORS.blue }, underline: true };
 
-      const openCell = row.getCell(8);
+      const openCell = row.getCell(9);
       openCell.value = hyperlinkFormula(drawing.previewUrl, drawing.previewUrl);
       openCell.font = { name: "Calibri", size: 9, color: { argb: COLORS.blue }, underline: true };
 
-      const downloadCell = row.getCell(9);
+      const downloadCell = row.getCell(10);
       downloadCell.value = hyperlinkFormula(drawing.downloadUrl, "Download drawing");
       downloadCell.font = { name: "Calibri", size: 10, bold: true, color: { argb: COLORS.teal }, underline: true };
       downloadCell.alignment = { vertical: "middle", horizontal: "center" };
     }
   });
 
-  const widths = [6, 34, 20, 14, 32, 30, 40, 78, 18, 30, 18, 20];
+  const widths = [34, 22, 32, 18, 14, 32, 30, 40, 78, 18, 20];
   widths.forEach((width, index) => {
     sheet.getColumn(index + 1).width = width;
   });

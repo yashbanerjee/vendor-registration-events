@@ -208,17 +208,17 @@ async function main() {
   workbook.created = new Date();
   const sheet = workbook.addWorksheet("Contractors");
   const headers = [
-    "Sponsor / Exhibitor",
-    "Stand number",
-    "Contractor company",
+    "Contractor company name",
     "Contractor name",
     "Email",
+    "Mobile number",
+    "Stand number",
+    "Sponsor name",
+    "Status",
     "Additional emails",
-    "Phone",
     "Reference",
     "Country",
     "City",
-    "Status",
     "Source",
     "Registered at",
   ];
@@ -230,17 +230,17 @@ async function main() {
 
   for (const row of rows) {
     sheet.addRow([
-      row.sponsor,
-      row.standNumber,
       row.companyName,
       row.contactName,
       row.email,
-      row.additionalEmails,
       row.phone,
+      row.standNumber,
+      row.sponsor,
+      row.status,
+      row.additionalEmails,
       row.reference,
       row.country,
       row.city,
-      row.status,
       row.source,
       fmtDate(row.registeredAt),
     ]);
@@ -250,17 +250,17 @@ async function main() {
     let longest = headers[index]!.length;
     for (const row of rows) {
       const values = [
-        row.sponsor,
-        row.standNumber,
         row.companyName,
         row.contactName,
         row.email,
-        row.additionalEmails,
         row.phone,
+        row.standNumber,
+        row.sponsor,
+        row.status,
+        row.additionalEmails,
         row.reference,
         row.country,
         row.city,
-        row.status,
         row.source,
         fmtDate(row.registeredAt),
       ];

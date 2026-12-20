@@ -114,7 +114,8 @@ export class PlatformController {
   async report(@Req() request: AuthedRequest, @Param("kind") kind: "contractors" | "vendors" | "submissions" | "corrections" | "emails" | "documents", @Res() response: Response) {
     const bytes = await this.platform.report(request.user!, kind);
     response.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    response.setHeader("Content-Disposition", `attachment; filename="${kind}-report.xlsx"`);
+    const filename = kind === "contractors" ? "IKTVA27-Contractor-Report.xlsx" : `${kind}-report.xlsx`;
+    response.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
     response.setHeader("Content-Length", String(bytes.length));
     response.send(bytes);
   }

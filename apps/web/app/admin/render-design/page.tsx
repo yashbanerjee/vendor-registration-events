@@ -147,6 +147,7 @@ export default function RenderDesignPage() {
         contact: row.vendor.contactName || "",
         email: row.vendor.email || "",
         phone: row.vendor.phone || "",
+        designReceived: /SUBMITTED|APPROVED|CORRECTION|REJECTED|RESUBMITTED/.test(row.status || "") ? "YES" : "",
         status: row.status || "",
         created: formatDate(latestActivityAt(row)),
         value: row.value || row.filename || "",
@@ -162,12 +163,13 @@ export default function RenderDesignPage() {
       await downloadXlsx(
         exportRows,
         [
-          { key: "sponsor", title: "Sponsor name" },
-          { key: "stand", title: "Stand number" },
           { key: "company", title: "Contractor company name" },
           { key: "contact", title: "Contractor name" },
           { key: "email", title: "Email" },
           { key: "phone", title: "Mobile number" },
+          { key: "stand", title: "Stand number" },
+          { key: "sponsor", title: "Sponsor name" },
+          { key: "designReceived", title: "Design received" },
           { key: "status", title: "Status" },
           { key: "created", title: "Created" },
           { key: "value", title: valueLabel },

@@ -308,7 +308,7 @@ function ExportMenu({ onBasicDetails }: { onBasicDetails: () => void }) {
             onClick={() => { setOpen(false); onBasicDetails(); }}
           >
             <span className="block font-medium">Basic details</span>
-            <span className="block text-xs text-muted">Name, company, email, mobile (Excel)</span>
+            <span className="block text-xs text-muted">Contractor report with registered stands and form submissions</span>
           </button>
           <button
             type="button"
@@ -767,7 +767,7 @@ export default function VendorsPage() {
                 {upload.isPending ? "Uploading…" : "Bulk upload"}
               </Button>
             ) : null}
-            {canExport ? <ExportMenu onBasicDetails={() => void download("/reports/contractors", "contractors.xlsx").catch(() => setError("Could not export the contractors."))} /> : null}
+            {canExport ? <ExportMenu onBasicDetails={() => void download("/reports/contractors", "IKTVA27-Contractor-Report.xlsx").catch(() => setError("Could not export the contractors."))} /> : null}
             {canWrite ? (
               <Button onClick={() => { setError(""); setCreatedLink(""); setLinkExhibitionId(""); setLinkFormVersionId(""); setLinkOpen(true); }}>
                 Registration link

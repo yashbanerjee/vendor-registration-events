@@ -1378,6 +1378,23 @@ export class WorkflowService {
     return { data: { unreadCount: count } };
   }
 
+  /** Contractors whose submitted form has been approved. */
+  async approvedQueue(user: AuthContext) {
+    const rows = await this.tenant.transaction(user.organizationId, (tx) =>
+      tx.formAssignment.findMany({
+        where: {
+          organizationId: user.organizationId,
+          status: "APPROVED",
+          vendor: { archivedAt: null, hidden: false },
+        },
+        include: assignmentInclude,
+        orderBy: [{ approvedAt: "desc" }, { updatedAt: "desc" }],
+        take: 500,
+      }),
+    );
+    return { data: rows.map((row) => this.present(row, false)) };
+  }
+
   /** Contractors who were invited or started but have not submitted yet. */
   async incompleteQueue(user: AuthContext) {
     const rows = await this.tenant.transaction(user.organizationId, (tx) =>

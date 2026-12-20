@@ -120,8 +120,15 @@ export default function ContractorDataPage() {
   }
 
   async function downloadExcel() {
-    const keys = columns.map((column) => ({ key: column.id, title: column.title }));
-    const exportRows = rows.map((row) => Object.fromEntries(columns.map((column) => [column.id, column.read(row)])));
+    const exportColumns = [
+      ...columns.filter((column) => column.id === "company" || column.id === "contractor" || column.id === "email" || column.id === "phone"),
+      ...columns.filter((column) => column.id === "stand" || column.id === "sponsor"),
+      { id: "designReceived", title: "Design received", group: "main" as const, read: (row: TableRow) => (/SUBMITTED|APPROVED|CORRECTION|REJECTED|RESUBMITTED/.test(row.formStatus) ? "YES" : "") },
+      { id: "status", title: "Status", group: "main" as const, read: (row: TableRow) => row.formStatus || row.status },
+      ...columns.filter((column) => column.group === "form"),
+    ];
+    const keys = exportColumns.map((column) => ({ key: column.id, title: column.title }));
+    const exportRows = rows.map((row) => Object.fromEntries(exportColumns.map((column) => [column.id, column.read(row)])));
     await downloadXlsx(exportRows, keys, `contractor-data-${new Date().toISOString().slice(0, 10)}.xlsx`, "Contractor data");
   }
 

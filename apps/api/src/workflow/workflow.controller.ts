@@ -41,6 +41,12 @@ export class WorkflowController {
     return this.workflow.incompleteQueue(request.user!);
   }
 
+  @Get("reviews/approved")
+  @RequirePermissions(PERMISSIONS.submissionsReview)
+  approved(@Req() request: AuthedRequest) {
+    return this.workflow.approvedQueue(request.user!);
+  }
+
   @Get("assignments/:id")
   get(@Req() request: AuthedRequest, @Param("id") id: string) {
     return this.workflow.get(request.user!, id);

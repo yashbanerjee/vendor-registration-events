@@ -111,14 +111,14 @@ function statusLabel(code: string) {
 function writeSheet(workbook: ExcelJS.Workbook, name: string, rows: Row[]) {
   const sheet = workbook.addWorksheet(name);
   const headers = [
-    "Sponsor / Exhibitor",
-    "Stand number",
-    "Contractor company",
+    "Contractor company name",
     "Contractor name",
     "Email",
-    "Phone",
+    "Mobile number",
+    "Stand number",
+    "Sponsor name",
+    "Status",
     "Reference",
-    "Form status",
     "Exhibition",
     "Power requirement source",
     "Power file",
@@ -131,14 +131,14 @@ function writeSheet(workbook: ExcelJS.Workbook, name: string, rows: Row[]) {
   header.height = 24;
   for (const row of rows) {
     sheet.addRow([
-      row.sponsorCompanyName,
-      row.standNumber,
       row.companyName,
       row.contactName,
       row.email,
       row.phone,
-      row.reference,
+      row.standNumber,
+      row.sponsorCompanyName,
       statusLabel(row.formStatus),
+      row.reference,
       row.exhibition,
       row.powerSource,
       row.powerFilename,
@@ -149,14 +149,14 @@ function writeSheet(workbook: ExcelJS.Workbook, name: string, rows: Row[]) {
     let longest = headers[index]!.length;
     for (const row of rows) {
       const values = [
-        row.sponsorCompanyName,
-        row.standNumber,
         row.companyName,
         row.contactName,
         row.email,
         row.phone,
-        row.reference,
+        row.standNumber,
+        row.sponsorCompanyName,
         statusLabel(row.formStatus),
+        row.reference,
         row.exhibition,
         row.powerSource,
         row.powerFilename,

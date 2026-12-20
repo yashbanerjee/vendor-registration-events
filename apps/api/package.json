@@ -17,6 +17,7 @@
     "demo:vendor": "tsx --env-file=.env prisma/create-demo-vendor.ts",
     "prisma:demo:iktva": "tsx --env-file=.env prisma/bind-demo-iktva.ts",
     "prisma:grant": "prisma db execute --url \"%MIGRATE_DATABASE_URL%\" --file prisma/sql/grants.sql",
+    "export:contractors": "tsx --env-file=.env scripts/export-contractor-report.ts",
     "start": "node dist/main.js",
     "start:worker": "node dist/worker.js"
   },

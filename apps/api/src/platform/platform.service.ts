@@ -8,6 +8,7 @@ import nodemailer from "nodemailer";
 import { z } from "zod";
 import { StorageService } from "../storage/storage.service";
 import { cellText, columnTitles, fileRefs, safeSegment, sheetTitle, uniqueName } from "./review-export";
+import { buildContractorReport, contractorStatusLabel, DESIGN_RECEIVED } from "./contractor-report";
 import { rowsToXlsx } from "./xlsx-export";
 import type { AuthContext } from "../common/auth";
 import { decryptString, safeEqualText } from "../common/crypto";
@@ -406,9 +407,13 @@ export class PlatformService {
   async report(user: AuthContext, kind: "contractors" | "vendors" | "submissions" | "corrections" | "emails" | "documents") {
     return this.tenant.transaction(user.organizationId, async (tx) => {
       if (kind === "contractors") {
-        const rows = await tx.vendor.findMany({
+        const org = await tx.organization.findFirst({
+          where: { id: user.organizationId },
+          select: { name: true },
+        });
+        const vendors = await tx.vendor.findMany({
           where: { organizationId: user.organizationId, archivedAt: null, hidden: false },
-          orderBy: [{ createdAt: "asc" }, { companyName: "asc" }],
+          orderBy: [{ companyName: "asc" }, { contactName: "asc" }],
           take: 10_000,
           select: {
             contactName: true,
@@ -424,31 +429,22 @@ export class PlatformService {
             },
           },
         });
-        const columns = ["Name", "Company name", "Email", "Mobile", "Stand number", "Sponsor / Exhibitor company name"];
-        // One Excel row per unique stand; duplicate stand numbers keep the first-registered contractor.
-        const expanded = rows.flatMap((row) => {
-          const stands =
-            row.stands.length > 0
-              ? row.stands
-              : [{ standNumber: row.standNumber, sponsorCompanyName: row.sponsorCompanyName }];
-          return stands.map((stand) => ({
-            Name: row.contactName,
-            "Company name": row.companyName,
-            Email: row.email,
-            Mobile: row.phone,
-            "Stand number": stand.standNumber || "",
-            "Sponsor / Exhibitor company name": stand.sponsorCompanyName || "",
-          }));
+        const assignments = await tx.formAssignment.findMany({
+          where: { organizationId: user.organizationId, vendor: { archivedAt: null, hidden: false } },
+          select: {
+            status: true,
+            vendor: {
+              select: { companyName: true, contactName: true, email: true, phone: true, standNumber: true, sponsorCompanyName: true },
+            },
+            vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
+          },
         });
-        const seen = new Set<string>();
-        const standRows = expanded.filter((row) => {
-          const key = normalizeStandKey(row["Stand number"] || "");
-          if (!key) return true;
-          if (seen.has(key)) return false;
-          seen.add(key);
-          return true;
+        const report = await buildContractorReport({
+          orgName: org?.name || "Contractor portal",
+          vendors,
+          assignments,
         });
-        return rowsToXlsx(standRows, columns, "Contractors");
+        return report.buffer;
       }
       if (kind === "vendors") {
         const rows = await tx.vendor.findMany({
@@ -462,22 +458,27 @@ export class PlatformService {
             },
           },
         });
-        const columns = ["reference", "companyName", "contactName", "email", "phone", "standNumber", "sponsorCompanyName", "status", "country"];
+        const columns = ["Contractor company name", "Contractor name", "Email", "Mobile number", "Stand number", "Sponsor name", "Status", "Reference", "Country"];
         const expanded = rows.flatMap((row) => {
           const stands =
             row.stands.length > 0
               ? row.stands
               : [{ standNumber: row.standNumber, sponsorCompanyName: row.sponsorCompanyName }];
           return stands.map((stand) => ({
-            ...row,
-            standNumber: stand.standNumber || "",
-            sponsorCompanyName: stand.sponsorCompanyName || "",
-            additionalEmails: row.additionalEmails.join(";"),
+            "Contractor company name": row.companyName,
+            "Contractor name": row.contactName,
+            Email: row.email,
+            "Mobile number": row.phone,
+            "Stand number": stand.standNumber || "",
+            "Sponsor name": stand.sponsorCompanyName || "",
+            Status: row.status,
+            Reference: row.reference,
+            Country: row.country,
           }));
         });
         const seen = new Set<string>();
         const unique = expanded.filter((row) => {
-          const key = normalizeStandKey(row.standNumber || "");
+          const key = normalizeStandKey(String(row["Stand number"] || ""));
           if (!key) return true;
           if (seen.has(key)) return false;
           seen.add(key);
@@ -502,15 +503,16 @@ export class PlatformService {
           take: 5000,
         });
         const columns = [
-          "sponsor",
-          "standNumber",
-          "vendor",
-          "contactName",
-          "email",
-          "phone",
-          "status",
-          "deadline",
-          "approvedAt",
+          "Contractor company name",
+          "Contractor name",
+          "Email",
+          "Mobile number",
+          "Stand number",
+          "Sponsor name",
+          "Design received",
+          "Status",
+          "Deadline",
+          "Approved",
         ];
         return rowsToXlsx(
           rows.flatMap((row) => {
@@ -530,15 +532,16 @@ export class PlatformService {
                     },
                   ];
             return stands.map((stand) => ({
-              sponsor: stand.sponsorCompanyName || "",
-              standNumber: stand.standNumber || "",
-              vendor: row.vendor.companyName,
-              contactName: row.vendor.contactName,
-              email: row.vendor.email,
-              phone: row.vendor.phone,
-              status: row.status,
-              deadline: row.deadline?.toISOString() ?? "",
-              approvedAt: row.approvedAt?.toISOString() ?? "",
+              "Contractor company name": row.vendor.companyName,
+              "Contractor name": row.vendor.contactName,
+              Email: row.vendor.email,
+              "Mobile number": row.vendor.phone,
+              "Stand number": stand.standNumber || "",
+              "Sponsor name": stand.sponsorCompanyName || "",
+              "Design received": DESIGN_RECEIVED.has(row.status) ? "YES" : "",
+              Status: row.status,
+              Deadline: row.deadline?.toISOString() ?? "",
+              Approved: row.approvedAt?.toISOString() ?? "",
             }));
           }),
           columns,
@@ -657,12 +660,14 @@ export class PlatformService {
       const labelCounts = new Map<string, number>();
       for (const field of selected) labelCounts.set(field.label, (labelCounts.get(field.label) ?? 0) + 1);
       const detailColumns = [
-        "Sponsor / Exhibitor",
-        "Stand number",
-        "Contractor name",
         "Contractor company name",
+        "Contractor name",
         "Email",
-        "Mobile",
+        "Mobile number",
+        "Stand number",
+        "Sponsor name",
+        "Design received",
+        "Status",
         "Reference",
       ] as const;
       const fieldColumns = selected.map((field) => (labelCounts.get(field.label)! > 1 ? `${field.label} (${field.key})` : field.label));
@@ -743,6 +748,7 @@ export class PlatformService {
             standNumber: stand.standNumber,
             sponsorCompanyName: stand.sponsorCompanyName,
           },
+          status: assignment.status,
           values,
         }));
       });
@@ -780,12 +786,14 @@ export class PlatformService {
       const origin = env().WEB_ORIGIN.replace(/\/$/, "");
       const rows = answerRows.map((assignment) => {
         const row: Record<string, unknown> = {
-          "Sponsor / Exhibitor": assignment.vendor.sponsorCompanyName,
-          "Stand number": assignment.vendor.standNumber,
-          "Contractor name": assignment.vendor.contactName,
           "Contractor company name": assignment.vendor.companyName,
+          "Contractor name": assignment.vendor.contactName,
           Email: assignment.vendor.email,
-          Mobile: assignment.vendor.phone,
+          "Mobile number": assignment.vendor.phone,
+          "Stand number": assignment.vendor.standNumber,
+          "Sponsor name": assignment.vendor.sponsorCompanyName,
+          "Design received": DESIGN_RECEIVED.has(assignment.status) ? "YES" : "",
+          Status: assignment.status,
           Reference: assignment.vendor.reference,
         };
         selected.forEach((field, index) => {
@@ -1012,6 +1020,7 @@ export class PlatformService {
               companyName: true,
               contactName: true,
               email: true,
+              phone: true,
               reference: true,
               standNumber: true,
               sponsorCompanyName: true,
@@ -1160,11 +1169,14 @@ export class PlatformService {
       // Keep sheet titles generic — never expose form name / version / exhibition in downloads.
       const sheet = workbook.addWorksheet(sheetTitle("Answers", usedSheets));
       sheet.addRow([
-        "Sponsor / Exhibitor",
-        "Stand number",
         "Contractor company name",
         "Contractor name",
         "Email",
+        "Mobile number",
+        "Stand number",
+        "Sponsor name",
+        "Design received",
+        "Status",
         ...titles,
       ]);
       for (const assignment of group) {
@@ -1183,22 +1195,25 @@ export class PlatformService {
           return cellText(value, cellNames);
         });
         sheet.addRow([
-          assignment.vendorStand?.sponsorCompanyName || assignment.vendor.sponsorCompanyName || "",
-          assignment.vendorStand?.standNumber || assignment.vendor.standNumber || "",
           assignment.vendor.companyName,
           assignment.vendor.contactName || "",
           assignment.vendor.email,
+          assignment.vendor.phone || "",
+          assignment.vendorStand?.standNumber || assignment.vendor.standNumber || "",
+          assignment.vendorStand?.sponsorCompanyName || assignment.vendor.sponsorCompanyName || "",
+          DESIGN_RECEIVED.has(assignment.status) ? "YES" : "",
+          contractorStatusLabel(assignment.status),
           ...row,
         ]);
       }
       const header = sheet.getRow(1);
-      header.font = { bold: true };
+      header.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
       header.alignment = { vertical: "middle", wrapText: true };
-      header.height = 32;
+      header.height = 24;
       header.eachCell((cell) => {
-        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE8EDF3" } };
-        cell.border = { bottom: { style: "thin", color: { argb: "FF8A97A6" } } };
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF0F2C59" } };
       });
+      sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: 8 + titles.length } };
       sheet.columns.forEach((column, index) => {
         let longest = String(sheet.getRow(1).getCell(index + 1).value ?? "").length;
         sheet.eachRow((row, rowNumber) => {
