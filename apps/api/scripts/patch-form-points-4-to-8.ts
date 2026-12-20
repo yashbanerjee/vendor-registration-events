@@ -146,7 +146,7 @@ async function main() {
     }
     if (field.key === "structural_calculations") {
       field.type = "file";
-      field.label = "Structural Calculations For Complex Structures (Only For Double Decker)";
+      field.label = "Structural Calculations & Drawings For Complex Structures (Only For Double Decker)";
       field.description = undefined;
       field.file = { accept: pdfAccept, maxSizeBytes: 300_000_000, maxFiles: 1 };
     }

@@ -12,6 +12,10 @@ import { ErrorNote, Field, Spinner, StatusBadge, UploadStatus, UploadTick, input
 import { formatBrandName } from "@/lib/utils";
 
 type PacketFile = { id: string; name: string; filename: string; status: string; adminNote: string };
+export function isPowerPacket(form: { name: string }) {
+  return /electric(al)?\s+power|power\s+supply\s+order/i.test(form.name);
+}
+
 export type Packet = {
   id: string;
   name: string;
@@ -44,6 +48,10 @@ export function PacketCard({ form, onChange }: { form: Packet; onChange: () => P
     onError: (caught) => setError(vendorErrorMessage(caught, "Could not save that file. Please try again.")),
   });
   const busy = run.isPending ? run.variables?.kind ?? "" : "";
+  const power = isPowerPacket(form);
+  const steps = power
+    ? ["Get the form", "Upload it", "Add another stand", "Send"]
+    : ["Get the form", "Upload it", "Add papers", "Send"];
   const step = locked ? 4 : form.files.length ? 3 : form.filledName ? 2 : 0;
 
   function uploadFilled(file: File | null) {
@@ -71,8 +79,14 @@ export function PacketCard({ form, onChange }: { form: Packet; onChange: () => P
             <StatusBadge status={form.status === "AWAITING" && form.filledName ? "READY" : form.status} />
           </div>
           {form.exhibition.name ? <CardDescription>{formatBrandName(form.exhibition.name)}</CardDescription> : null}
+          {power ? (
+            <p className="mt-2 text-sm leading-6 text-muted">
+              Download the blank Electrical Power Supply Order, fill it for your stand, upload the completed PDF, then Send.
+              If you have more than one stand, add one filled power order per stand and put the stand number in the file name.
+            </p>
+          ) : null}
           <ol className="mt-3 flex flex-wrap gap-2 text-xs font-medium">
-            {["Get the form", "Upload it", "Add papers", "Send"].map((label, index) => (
+            {steps.map((label, index) => (
               <li key={label} className={`rounded-full px-2.5 py-1 ${index < step ? "bg-[var(--badge-success-bg)] text-[var(--badge-success-fg)]" : "bg-secondary text-muted ring-1 ring-border"}`}>{index + 1} {label}</li>
             ))}
           </ol>
@@ -98,12 +112,19 @@ export function PacketCard({ form, onChange }: { form: Packet; onChange: () => P
       <ErrorNote message={error} />
       {!locked ? (
         <div className="mt-4 grid gap-4">
-          <Field label="Upload the filled PDF">
+          <Field label={power ? "Upload the filled electric requirement PDF" : "Upload the filled PDF"}>
             <input type="file" accept="application/pdf,.pdf" disabled={run.isPending} onChange={(event) => uploadFilled(event.target.files?.[0] ?? null)} />
             <UploadStatus pending={busy === "filled"} />
           </Field>
           <form className="grid min-w-0 items-start gap-3 rounded-lg border border-border bg-secondary p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end sm:p-4" onSubmit={uploadDocument}>
-            <Field label="Document name"><input className={inputClass} value={docName} onChange={(event) => setDocName(event.target.value)} placeholder="Trade license" /></Field>
+            <Field label={power ? "Stand number" : "Document name"}>
+              <input
+                className={inputClass}
+                value={docName}
+                onChange={(event) => setDocName(event.target.value)}
+                placeholder={power ? "TE-G05" : "Trade license"}
+              />
+            </Field>
             <Field label="File">
               <input ref={docRef} type="file" disabled={run.isPending} onChange={(event) => setDocFile(event.target.files?.[0] ?? null)} />
             </Field>

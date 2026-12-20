@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, download } from "@/lib/api";
 import { vendorErrorMessage } from "@/lib/errors";
 import type { VendorAssignment } from "@/components/vendor-assignment-form";
-import type { Packet } from "@/components/vendor-packets";
+import { isPowerPacket, type Packet } from "@/components/vendor-packets";
 import { Button, ErrorNote, Field, Modal, ModalActions, inputClass } from "@/components/ui";
 
 const OPEN_STATUSES = new Set(["INVITED", "IN_PROGRESS", "CORRECTION_REQUESTED", "EXPIRED"]);
@@ -41,10 +41,6 @@ function assignmentNeedsCompliance(assignment: VendorAssignment) {
   if (address && isBlankText(values[address.id])) return true;
   if (vat && !hasDocument(values[vat.id])) return true;
   return false;
-}
-
-function isPowerPacket(form: Packet) {
-  return /electric(al)?\s+power|power\s+supply\s+order/i.test(form.name);
 }
 
 function powerNotSubmitted(form: Packet) {

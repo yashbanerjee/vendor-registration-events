@@ -11,7 +11,7 @@ import { ContractorDetailsPopup } from "@/components/contractor-details-popup";
 import { ContractorStandsEditor } from "@/components/contractor-stands-editor";
 import { DeadlineCountdown } from "@/components/deadline-countdown";
 import type { VendorAssignment } from "@/components/vendor-assignment-form";
-import { PacketCard, type Packet } from "@/components/vendor-packets";
+import { isPowerPacket, PacketCard, type Packet } from "@/components/vendor-packets";
 import { ComplianceFieldsPopup, PowerRequirementPopup, useVendorStandsComplete } from "@/components/vendor-portal-popups";
 import { Button, EmptyState, ErrorNote, LoadingState, Notice, StatusBadge } from "@/components/ui";
 import { formatBrandName, formatDate } from "@/lib/utils";
@@ -99,8 +99,14 @@ function MasterForm() {
       {pdfForms.length ? (
         <section ref={pdfRef} className="grid gap-4">
           <div>
-            <h2 className="text-lg font-semibold text-[var(--heading)]">PDF forms to return</h2>
-            <p className="mt-1 text-sm text-muted">Download the blank PDF, fill it in, upload the completed file, then Send.</p>
+            <h2 className="text-lg font-semibold text-[var(--heading)]">
+              {pdfForms.every(isPowerPacket) ? "Electric requirement document" : "PDF forms to return"}
+            </h2>
+            <p className="mt-1 text-sm text-muted">
+              {pdfForms.every(isPowerPacket)
+                ? "Download the blank Electrical Power Supply Order, fill it in, upload the completed file, then Send."
+                : "Download the blank PDF, fill it in, upload the completed file, then Send."}
+            </p>
           </div>
           {pdfForms.map((form) => (
             <div key={form.id} id={`pdf-${form.id}`}>
