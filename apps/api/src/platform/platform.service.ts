@@ -412,7 +412,7 @@ export class PlatformService {
           select: { name: true },
         });
         const vendors = await tx.vendor.findMany({
-          where: { organizationId: user.organizationId, archivedAt: null, hidden: false },
+          where: { organizationId: user.organizationId, archivedAt: null, hidden: false, status: { not: "ARCHIVED" } },
           orderBy: [{ companyName: "asc" }, { contactName: "asc" }],
           take: 10_000,
           select: {
@@ -430,7 +430,7 @@ export class PlatformService {
           },
         });
         const assignments = await tx.formAssignment.findMany({
-          where: { organizationId: user.organizationId, vendor: { archivedAt: null, hidden: false } },
+          where: { organizationId: user.organizationId, vendor: { archivedAt: null, hidden: false, status: { not: "ARCHIVED" } } },
           select: {
             status: true,
             vendor: {
@@ -448,7 +448,7 @@ export class PlatformService {
       }
       if (kind === "vendors") {
         const rows = await tx.vendor.findMany({
-          where: { organizationId: user.organizationId, hidden: false },
+          where: { organizationId: user.organizationId, archivedAt: null, hidden: false, status: { not: "ARCHIVED" } },
           orderBy: [{ createdAt: "asc" }, { companyName: "asc" }],
           take: 5000,
           include: {
@@ -488,7 +488,7 @@ export class PlatformService {
       }
       if (kind === "submissions") {
         const rows = await tx.formAssignment.findMany({
-          where: { organizationId: user.organizationId, vendor: { hidden: false } },
+          where: { organizationId: user.organizationId, vendor: { archivedAt: null, hidden: false, status: { not: "ARCHIVED" } } },
           include: {
             vendor: {
               include: {
@@ -550,7 +550,7 @@ export class PlatformService {
       }
       if (kind === "corrections") {
         const rows = await tx.correctionRequest.findMany({
-          where: { organizationId: user.organizationId, submission: { assignment: { vendor: { hidden: false } } } },
+          where: { organizationId: user.organizationId, submission: { assignment: { vendor: { archivedAt: null, hidden: false, status: { not: "ARCHIVED" } } } } },
           include: { fields: true, submission: { include: { assignment: { include: { vendor: true } } } } },
           take: 5000,
         });
@@ -587,7 +587,7 @@ export class PlatformService {
         );
       }
       const rows = await tx.document.findMany({
-        where: { organizationId: user.organizationId, deletedAt: null, vendor: { hidden: false } },
+        where: { organizationId: user.organizationId, deletedAt: null, vendor: { archivedAt: null, hidden: false, status: { not: "ARCHIVED" } } },
         include: { vendor: true, versions: { orderBy: { versionNumber: "desc" }, take: 1 } },
         take: 5000,
       });
@@ -676,7 +676,7 @@ export class PlatformService {
       const assignments = await tx.formAssignment.findMany({
         where: {
           organizationId: user.organizationId,
-          vendor: { hidden: false },
+          vendor: { archivedAt: null, hidden: false, status: { not: "ARCHIVED" } },
           formVersion: { templateId: template.id },
         },
         include: {
@@ -832,7 +832,7 @@ export class PlatformService {
       });
       const forms = templates.map((template) => ({ id: template.id, name: template.name }));
       const vendorRows = await tx.vendor.findMany({
-        where: { organizationId: user.organizationId, archivedAt: null, hidden: false },
+        where: { organizationId: user.organizationId, archivedAt: null, hidden: false, status: { not: "ARCHIVED" } },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: 5000,
         select: {
@@ -884,7 +884,7 @@ export class PlatformService {
       const assignments = await tx.formAssignment.findMany({
         where: {
           organizationId: user.organizationId,
-          vendor: { archivedAt: null, hidden: false },
+          vendor: { archivedAt: null, hidden: false, status: { not: "ARCHIVED" } },
           status: { not: "REVOKED" },
           formVersion: { templateId: template.id },
         },
@@ -1001,18 +1001,18 @@ export class PlatformService {
     const data = await this.tenant.transaction(user.organizationId, async (tx) => {
       const assignments = await tx.formAssignment.findMany({
         where: single
-          ? { organizationId: user.organizationId, id: single, status: { not: "REVOKED" }, vendor: { hidden: false } }
+          ? { organizationId: user.organizationId, id: single, status: { not: "REVOKED" }, vendor: { archivedAt: null, hidden: false, status: { not: "ARCHIVED" } } }
           : selectedIds
             ? {
                 organizationId: user.organizationId,
                 id: { in: selectedIds },
                 status: { not: "REVOKED" },
-                vendor: { archivedAt: null, hidden: false },
+                vendor: { archivedAt: null, hidden: false, status: { not: "ARCHIVED" } },
               }
             : {
                 organizationId: user.organizationId,
                 status: { in: ["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW", "CORRECTION_REQUESTED"] },
-                vendor: { archivedAt: null, hidden: false },
+                vendor: { archivedAt: null, hidden: false, status: { not: "ARCHIVED" } },
               },
         include: {
           vendor: {

@@ -193,32 +193,37 @@ export class CatalogService {
     const categoryId = z.string().uuid().safeParse(query.categoryId).success ? query.categoryId : undefined;
     const source = query.source === "MANUAL" || query.source === "SELF_REGISTERED" ? query.source : undefined;
     const archivedOnly = query.status === "ARCHIVED";
+    const archiveFilter = archivedOnly
+      ? { OR: [{ status: "ARCHIVED" as const }, { archivedAt: { not: null } }] }
+      : query.status
+        ? { status: query.status as "ACTIVE", archivedAt: null }
+        : { archivedAt: null, status: { not: "ARCHIVED" as const } };
+    const searchFilter = query.q
+      ? {
+          OR: [
+            { companyName: { contains: query.q, mode: "insensitive" as const } },
+            { email: { contains: query.q, mode: "insensitive" as const } },
+            { reference: { contains: query.q, mode: "insensitive" as const } },
+            { contactName: { contains: query.q, mode: "insensitive" as const } },
+            { category: { contains: query.q, mode: "insensitive" as const } },
+            { standNumber: { contains: query.q, mode: "insensitive" as const } },
+            { sponsorCompanyName: { contains: query.q, mode: "insensitive" as const } },
+            { stands: { some: { standNumber: { contains: query.q, mode: "insensitive" as const } } } },
+            { stands: { some: { sponsorCompanyName: { contains: query.q, mode: "insensitive" as const } } } },
+          ],
+        }
+      : null;
+    const cursorFilter = cursor
+      ? { OR: [{ createdAt: { lt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { lt: cursor.id } }] }
+      : null;
     const rows = await this.tenant.transaction(user.organizationId, async (tx) => {
       const found = await tx.vendor.findMany({
         where: {
           organizationId: user.organizationId,
-          ...(user.vendorId ? { id: user.vendorId } : {}),
-          ...(archivedOnly ? { status: "ARCHIVED" as const } : query.status ? { status: query.status as "ACTIVE", archivedAt: null } : { archivedAt: null }),
+          ...(user.vendorId ? { id: user.vendorId } : { hidden: false }),
           ...(source ? { source } : {}),
           ...(categoryId ? { categories: { some: { categoryId } } } : {}),
-          ...(query.q
-            ? {
-                OR: [
-                  { companyName: { contains: query.q, mode: "insensitive" } },
-                  { email: { contains: query.q, mode: "insensitive" } },
-                  { reference: { contains: query.q, mode: "insensitive" } },
-                  { contactName: { contains: query.q, mode: "insensitive" } },
-                  { category: { contains: query.q, mode: "insensitive" } },
-                  { standNumber: { contains: query.q, mode: "insensitive" } },
-                  { sponsorCompanyName: { contains: query.q, mode: "insensitive" } },
-                  { stands: { some: { standNumber: { contains: query.q, mode: "insensitive" } } } },
-                  { stands: { some: { sponsorCompanyName: { contains: query.q, mode: "insensitive" } } } },
-                ],
-              }
-            : {}),
-          ...(cursor
-            ? { AND: [{ OR: [{ createdAt: { lt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { lt: cursor.id } }] }] }
-            : {}),
+          AND: [archiveFilter, ...(searchFilter ? [searchFilter] : []), ...(cursorFilter ? [cursorFilter] : [])],
         },
         include: {
           exhibitions: true,
