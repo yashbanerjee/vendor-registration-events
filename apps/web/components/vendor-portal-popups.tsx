@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ClipboardList, FileUp, Zap } from "lucide-react";
+import { ClipboardList, FileUp, Layers, Zap } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, download } from "@/lib/api";
 import { vendorErrorMessage } from "@/lib/errors";
@@ -13,6 +13,18 @@ const OPEN_STATUSES = new Set(["INVITED", "IN_PROGRESS", "CORRECTION_REQUESTED",
 const ADDRESS_KEY = "national_address";
 const VAT_KEY = "vat_certificate";
 const POWER_SESSION_KEY = "vmp-power-popup-dismissed";
+const MATERIAL_SESSION_KEY = "vmp-material-popup-dismissed";
+
+export type MaterialSpecification = {
+  id: string;
+  status: string;
+  filename: string;
+  mimeType: string;
+  adminNote: string;
+  uploadedAt: string | null;
+  needsUpload: boolean;
+  attachments: { id: string; filename: string; mimeType: string }[];
+};
 
 type Details = {
   data: {
@@ -206,10 +218,12 @@ export function PowerRequirementPopup({
   packets,
   standsComplete,
   complianceComplete,
+  suppressed = false,
 }: {
   packets: Packet[];
   standsComplete: boolean;
   complianceComplete: boolean;
+  suppressed?: boolean;
 }) {
   const client = useQueryClient();
   const [error, setError] = useState("");
@@ -224,7 +238,7 @@ export function PowerRequirementPopup({
   const powerForms = useMemo(() => packets.filter(isPowerPacket).filter(powerNotSubmitted), [packets]);
   const primary = powerForms[0] ?? null;
 
-  if (!standsComplete || !complianceComplete || !primary || dismissed) return null;
+  if (suppressed || !standsComplete || !complianceComplete || !primary || dismissed) return null;
 
   async function downloadBlank() {
     setError("");
@@ -283,6 +297,254 @@ export function PowerRequirementPopup({
         </button>
       </div>
     </Modal>
+  );
+}
+
+const SHEET_ACCEPT = ".pdf,.doc,.docx,.xls,.xlsx,.csv,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv";
+
+function sheetAllowed(file: File) {
+  return /\.(pdf|docx?|xlsx?|csv)$/i.test(file.name);
+}
+
+/**
+ * Asks the contractor for the material specification sheet.
+ * Opens from the email link (?material=1) and whenever the sheet is still required.
+ */
+export function MaterialSpecificationPopup({
+  standsComplete,
+  complianceComplete,
+  blocked,
+  forceOpen,
+}: {
+  standsComplete: boolean;
+  complianceComplete: boolean;
+  blocked: boolean;
+  forceOpen: boolean;
+}) {
+  const client = useQueryClient();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [error, setError] = useState("");
+  const [dismissed, setDismissed] = useState(() => {
+    try {
+      return window.sessionStorage.getItem(MATERIAL_SESSION_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const query = useQuery({
+    queryKey: ["my-material-specification"],
+    queryFn: () => api<{ data: MaterialSpecification }>("/my/material-specification"),
+  });
+  const spec = query.data?.data;
+
+  const save = useMutation({
+    mutationFn: async () => {
+      if (!file) throw new Error("Choose a PDF, Excel sheet, or Word file.");
+      if (!sheetAllowed(file)) throw new Error("Upload a PDF, Excel sheet, or Word file.");
+      const body = new FormData();
+      body.set("file", file);
+      return api<{ data: MaterialSpecification }>("/my/material-specification", { method: "POST", body });
+    },
+    onSuccess: async () => {
+      setError("");
+      setFile(null);
+      try {
+        window.sessionStorage.removeItem(MATERIAL_SESSION_KEY);
+      } catch {
+        // ignore
+      }
+      await client.invalidateQueries({ queryKey: ["my-material-specification"] });
+    },
+    onError: (caught) => {
+      const message = caught instanceof Error ? caught.message : "";
+      setError(/PDF|Excel|Word|Choose/i.test(message) ? message : vendorErrorMessage(caught, "Could not upload the sheet. Please try again."));
+    },
+  });
+
+  if (!standsComplete || !complianceComplete || blocked || !spec?.needsUpload) return null;
+  if (!forceOpen && dismissed) return null;
+
+  const reupload = spec.status === "REUPLOAD";
+
+  return (
+    <Modal
+      open
+      title={reupload ? "Please upload the Material Specification again" : "Material Specification required"}
+      dismissible
+      width="w-[min(560px,calc(100%-1.5rem))]"
+      onClose={() => {
+        try {
+          window.sessionStorage.setItem(MATERIAL_SESSION_KEY, "1");
+        } catch {
+          // ignore
+        }
+        setDismissed(true);
+      }}
+    >
+      <form
+        className="grid gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setError("");
+          if (!file) return setError("Choose a PDF, Excel sheet, or Word file.");
+          save.mutate();
+        }}
+      >
+        <div className="flex items-start gap-3 rounded-md border border-[var(--field-border)] bg-[var(--tint)] p-3 sm:p-3.5">
+          <span className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[var(--field-border)] bg-surface text-brand" aria-hidden>
+            <Layers size={18} />
+          </span>
+          <div className="min-w-0 text-sm leading-6 text-muted">
+            <p>
+              Please upload a <strong className="font-semibold text-[var(--heading)]">Material Specification</strong> sheet detailing all materials intended to be used in the construction and finishing of your exhibition stands.
+            </p>
+            <p className="mt-2">This needs to be submitted as soon as possible. PDF, Excel, or Word files are accepted.</p>
+            {reupload && spec.adminNote ? (
+              <p className="mt-2 text-[var(--heading)]">
+                Organizer note: {spec.adminNote}
+              </p>
+            ) : null}
+          </div>
+        </div>
+        {reupload && spec.attachments.length ? (
+          <div className="grid gap-1">
+            <p className="text-sm font-medium text-[var(--heading)]">Reference files</p>
+            {spec.attachments.map((attachment) => (
+              <button
+                key={attachment.id}
+                type="button"
+                className="truncate text-left text-sm underline"
+                onClick={() => window.open(`/api/v1/material-specification-attachments/${attachment.id}/file`, "_blank", "noopener,noreferrer")}
+              >
+                {attachment.filename}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <ErrorNote message={error} />
+        <Field label="Material Specification sheet *" hint="PDF, Excel sheet, or Word file">
+          <input
+            ref={fileRef}
+            className={inputClass}
+            type="file"
+            accept={SHEET_ACCEPT}
+            disabled={save.isPending}
+            required
+            onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+          />
+          {file ? <p className="mt-1 truncate text-xs text-muted">{file.name}</p> : null}
+        </Field>
+        <ModalActions>
+          <Button
+            type="button"
+            variant="secondary"
+            className="col-span-2 h-11 w-full sm:col-span-1 sm:h-10"
+            onClick={() => {
+              try {
+                window.sessionStorage.setItem(MATERIAL_SESSION_KEY, "1");
+              } catch {
+                // ignore
+              }
+              setDismissed(true);
+            }}
+          >
+            Later
+          </Button>
+          <Button type="submit" variant="primary" className="col-span-2 h-11 w-full sm:col-span-1 sm:h-10" disabled={save.isPending}>
+            <FileUp size={16} aria-hidden />
+            {save.isPending ? "Uploading…" : "Upload"}
+          </Button>
+        </ModalActions>
+      </form>
+    </Modal>
+  );
+}
+
+export function MaterialSpecificationCard() {
+  const client = useQueryClient();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  const query = useQuery({
+    queryKey: ["my-material-specification"],
+    queryFn: () => api<{ data: MaterialSpecification }>("/my/material-specification"),
+  });
+  const spec = query.data?.data;
+  if (!spec) return null;
+
+  async function upload() {
+    setError("");
+    if (!file) return setError("Choose a PDF, Excel sheet, or Word file.");
+    if (!sheetAllowed(file)) return setError("Upload a PDF, Excel sheet, or Word file.");
+    setPending(true);
+    try {
+      const body = new FormData();
+      body.set("file", file);
+      await api("/my/material-specification", { method: "POST", body });
+      setFile(null);
+      if (fileRef.current) fileRef.current.value = "";
+      await client.invalidateQueries({ queryKey: ["my-material-specification"] });
+    } catch (caught) {
+      setError(vendorErrorMessage(caught, "Could not upload the sheet. Please try again."));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const submitted = spec.status === "SUBMITTED";
+  return (
+    <section className="brand-list-card" id="material-specification">
+      <p className="eyebrow text-accent">Required document</p>
+      <h2 className="brand-list-title mt-2">Material Specification</h2>
+      <span className="brand-rule mt-3" aria-hidden />
+      <p className="mt-4 text-sm leading-6 text-muted">
+        Upload a Material Specification sheet detailing all materials intended to be used in the construction and finishing of your exhibition stands. PDF, Excel, or Word files are accepted. Please submit this as soon as possible.
+      </p>
+      {spec.status === "REUPLOAD" && spec.adminNote ? <p className="mt-3 text-sm text-[var(--heading)]">Organizer note: {spec.adminNote}</p> : null}
+      {spec.status === "REUPLOAD" && spec.attachments.length ? (
+        <div className="mt-3 grid gap-1">
+          <p className="text-sm font-medium">Reference files</p>
+          {spec.attachments.map((attachment) => (
+            <button
+              key={attachment.id}
+              type="button"
+              className="truncate text-left text-sm underline"
+              onClick={() => window.open(`/api/v1/material-specification-attachments/${attachment.id}/file`, "_blank", "noopener,noreferrer")}
+            >
+              {attachment.filename}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {spec.filename ? (
+        <p className="mt-3 text-sm">
+          Current file:{" "}
+          <button type="button" className="underline" onClick={() => void download("/my/material-specification/file?disposition=attachment", spec.filename)}>
+            {spec.filename}
+          </button>
+        </p>
+      ) : null}
+      <ErrorNote className="mt-3" message={error || (query.isError ? "Could not load the material specification request." : "")} />
+      {!submitted || spec.status === "REUPLOAD" ? (
+        <div className="mt-4 grid gap-3">
+          <input
+            ref={fileRef}
+            className={inputClass}
+            type="file"
+            accept={SHEET_ACCEPT}
+            disabled={pending}
+            onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+          />
+          <Button type="button" variant="primary" className="w-full sm:w-auto" disabled={pending} onClick={() => void upload()}>
+            {pending ? "Uploading…" : spec.filename ? "Upload again" : "Upload sheet"}
+          </Button>
+        </div>
+      ) : (
+        <p className="mt-3 text-sm text-muted">Submitted. The organizer will review this sheet.</p>
+      )}
+    </section>
   );
 }
 

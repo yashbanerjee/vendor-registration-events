@@ -9,6 +9,7 @@ import { AuditModule } from "./audit/audit.module";
 import { AuthModule } from "./auth/auth.module";
 import { CatalogModule } from "./catalog/catalog.module";
 import { DocumentsModule } from "./documents/documents.module";
+import { MaterialsModule } from "./materials/materials.module";
 import { PacketsModule } from "./packets/packets.module";
 import { ImportsModule } from "./imports/imports.module";
 import { JobsModule } from "./jobs/jobs.module";
@@ -50,6 +51,7 @@ import { WorkflowModule } from "./workflow/workflow.module";
     WorkflowModule,
     DocumentsModule,
     PacketsModule,
+    MaterialsModule,
     ImportsModule,
     TeamModule,
     ShareModule,

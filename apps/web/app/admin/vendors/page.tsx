@@ -43,6 +43,7 @@ type Vendor = {
   stands?: { standNumber: string; sponsorCompanyName: string }[];
   status: string;
   source: "MANUAL" | "SELF_REGISTERED";
+  archivedAt?: string | null;
   createdAt: string;
   assignments: Assignment[];
 };
@@ -183,11 +184,13 @@ function VendorActions({
   onCopyLink,
   onChange,
   onDelete,
+  archived = false,
 }: {
   vendor: Vendor;
   sending: boolean;
   reminding: boolean;
   copying: boolean;
+  archived?: boolean;
   onSendMail: (vendor: Vendor, force?: boolean) => void;
   onRemind: (vendor: Vendor) => void;
   onCopyLink: (vendor: Vendor) => void;
@@ -223,7 +226,7 @@ function VendorActions({
 
   return (
     <span className="inline-flex flex-wrap items-center justify-end gap-2">
-      {assignment && canSend ? (
+      {assignment && canSend && !archived ? (
         <Button
           size="sm"
           variant={canSendFirst || canSendAgain ? "primary" : "secondary"}
@@ -238,7 +241,7 @@ function VendorActions({
         <Button size="sm" aria-expanded={Boolean(menu)} aria-haspopup="menu" onClick={toggle}>Actions</Button>
         {menu ? (
           <div role="menu" className="fixed z-50 w-56 rounded-md border border-border bg-surface p-1 shadow-panel" style={{ top: menu.top, left: menu.left }}>
-            {canSend ? (
+            {canSend && !archived ? (
               <>
                 <button
                   type="button"
@@ -262,7 +265,7 @@ function VendorActions({
               </>
             ) : null}
             {canDelete ? (
-              <button type="button" role="menuitem" className="block w-full rounded px-2 py-1.5 text-left text-sm text-danger hover:bg-secondary" onClick={() => { setMenu(null); onDelete(vendor); }}>Delete</button>
+              <button type="button" role="menuitem" className="block w-full rounded px-2 py-1.5 text-left text-sm text-danger hover:bg-secondary" onClick={() => { setMenu(null); onDelete(vendor); }}>{archived ? "Permanently delete" : "Archive"}</button>
             ) : null}
           </div>
         ) : null}
@@ -336,6 +339,7 @@ export default function VendorsPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [q, setQ] = useState("");
   const [sourceFilter, setSourceFilter] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
   const [open, setOpen] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkExhibitionId, setLinkExhibitionId] = useState("");
@@ -360,10 +364,11 @@ export default function VendorsPage() {
   const [confirmBulkMail, setConfirmBulkMail] = useState(false);
   const [bulkMailForce, setBulkMailForce] = useState(false);
   const query = useQuery({
-    queryKey: ["vendors", q, sourceFilter],
+    queryKey: ["vendors", q, sourceFilter, showArchived],
     queryFn: () => {
       const params = new URLSearchParams({ limit: "100", q });
       if (sourceFilter) params.set("source", sourceFilter);
+      if (showArchived) params.set("status", "ARCHIVED");
       return api<{ data: Vendor[] }>(`/vendors?${params}`);
     },
   });
@@ -488,13 +493,13 @@ export default function VendorsPage() {
     onSettled: () => setRemindingId(null),
   });
   const remove = useMutation({
-    mutationFn: (id: string) => api("/vendors/archive", { method: "POST", body: JSON.stringify({ ids: [id] }) }),
+    mutationFn: (id: string) => api(showArchived ? "/vendors/delete" : "/vendors/archive", { method: "POST", body: JSON.stringify({ ids: [id] }) }),
     onSuccess: async () => {
       setRemoving(null);
-      setNotice("Contractor deleted.");
+      setNotice(showArchived ? "Contractor permanently deleted." : "Contractor archived.");
       await refresh();
     },
-    onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not delete the contractor."),
+    onError: (caught) => setError(caught instanceof ApiError ? caught.message : showArchived ? "Could not permanently delete the contractor." : "Could not archive the contractor."),
   });
   const createRegistrationLink = useMutation({
     mutationFn: () =>
@@ -554,7 +559,7 @@ export default function VendorsPage() {
     onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not assign the form."),
   });
   const standRows = useMemo(() => expandVendorsByStand(query.data?.data ?? []), [query.data?.data]);
-  const vendors = usePagedRows(standRows, `${q}|${sourceFilter}`);
+  const vendors = usePagedRows(standRows, `${q}|${sourceFilter}|${showArchived ? "archived" : "active"}`);
   const allVendors = query.data?.data ?? [];
   const mailableOnPage = vendors.rows.filter((vendor) => canMail(vendor.assignments[0]));
   const selectedMailable = allVendors.filter(
@@ -737,6 +742,7 @@ export default function VendorsPage() {
             }}
             onChange={(row) => { setError(""); const current = row.assignments[0]; setNextFormId(current?.formVersion.id ?? ""); setNextExhibitionId(current?.exhibitionId ?? ""); setChanging(row); }}
             onDelete={(row) => { setError(""); setRemoving(row); }}
+            archived={showArchived}
           />
         );
       },
@@ -757,7 +763,7 @@ export default function VendorsPage() {
     <div>
       <PageHeader
         title="Contractors"
-        description="Add or import contractors, or share one universal registration link for an event form. Self-registered contractors appear with a Self-registered source badge."
+        description={showArchived ? "Archived contractors stay here until you permanently delete them." : "Add or import contractors, or share one universal registration link for an event form. Self-registered contractors appear with a Self-registered source badge."}
         actions={
           <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
             {canImport ? <Button onClick={() => void download("/imports/template", "vendor-demo.csv").catch(() => setError("Could not download the demo CSV."))}>Demo CSV</Button> : null}
@@ -845,7 +851,21 @@ export default function VendorsPage() {
           <option value="MANUAL">Added by admin</option>
           <option value="SELF_REGISTERED">Self-registered</option>
         </select>
-        {canSend ? <div className="col-span-2 flex flex-wrap items-center gap-2 sm:col-span-1 sm:justify-end">
+        <label className="col-span-2 inline-flex items-center gap-2 text-sm sm:col-span-1">
+          <input
+            type="checkbox"
+            className="size-4 accent-[var(--primary)]"
+            checked={showArchived}
+            onChange={(event) => {
+              setShowArchived(event.target.checked);
+              setSelectedIds(new Set());
+              setNotice("");
+              setError("");
+            }}
+          />
+          Show archived contractors
+        </label>
+        {canSend && !showArchived ? <div className="col-span-2 flex flex-wrap items-center gap-2 sm:col-span-1 sm:justify-end">
           <Button
             variant="primary"
             disabled={selectedUnsent.length === 0 || sendBulkMail.isPending || sendReminders.isPending}
@@ -959,13 +979,17 @@ export default function VendorsPage() {
           <Button type="submit" variant="primary" disabled={changeForm.isPending || !nextFormId}>Save form</Button>
         </form>
       </Modal>
-      <Modal open={Boolean(removing)} title="Delete contractor" onClose={() => setRemoving(null)}>
+      <Modal open={Boolean(removing)} title={showArchived ? "Permanently delete contractor" : "Archive contractor"} onClose={() => setRemoving(null)}>
         <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); if (removing) remove.mutate(removing.id); }}>
           <ErrorNote message={error} />
-          <p className="text-sm">Delete {removing?.companyName}? Open invitation links stop working, and the contractor leaves the directory.</p>
+          <p className="text-sm">
+            {showArchived
+              ? `Permanently delete ${removing?.companyName}? This removes the contractor and their forms. This cannot be undone.`
+              : `Archive ${removing?.companyName}? The contractor leaves the active list. You can open archived contractors later and permanently delete them.`}
+          </p>
           <ModalActions>
             <Button type="button" onClick={() => setRemoving(null)}>Cancel</Button>
-            <Button type="submit" variant="danger" disabled={remove.isPending}>Delete</Button>
+            <Button type="submit" variant="danger" disabled={remove.isPending}>{showArchived ? "Permanently delete" : "Archive"}</Button>
           </ModalActions>
         </form>
       </Modal>

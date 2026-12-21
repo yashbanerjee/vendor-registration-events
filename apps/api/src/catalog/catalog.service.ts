@@ -192,12 +192,13 @@ export class CatalogService {
     const cursor = decodeCursor(query.cursor);
     const categoryId = z.string().uuid().safeParse(query.categoryId).success ? query.categoryId : undefined;
     const source = query.source === "MANUAL" || query.source === "SELF_REGISTERED" ? query.source : undefined;
-    const rows = await this.tenant.transaction(user.organizationId, (tx) =>
-      tx.vendor.findMany({
+    const archivedOnly = query.status === "ARCHIVED";
+    const rows = await this.tenant.transaction(user.organizationId, async (tx) => {
+      const found = await tx.vendor.findMany({
         where: {
           organizationId: user.organizationId,
-          ...(user.vendorId ? { id: user.vendorId } : { hidden: false }),
-          ...(query.status === "ARCHIVED" ? { status: "ARCHIVED" as const } : query.status ? { status: query.status as "ACTIVE", archivedAt: null } : { archivedAt: null }),
+          ...(user.vendorId ? { id: user.vendorId } : {}),
+          ...(archivedOnly ? { status: "ARCHIVED" as const } : query.status ? { status: query.status as "ACTIVE", archivedAt: null } : { archivedAt: null }),
           ...(source ? { source } : {}),
           ...(categoryId ? { categories: { some: { categoryId } } } : {}),
           ...(query.q
@@ -242,8 +243,30 @@ export class CatalogService {
         },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: limit + 1,
-      }),
-    );
+      });
+      if (!archivedOnly || !found.length) return found;
+      const audits = await tx.auditLog.findMany({
+        where: {
+          organizationId: user.organizationId,
+          action: "vendor.archived",
+          vendorId: { in: found.map((vendor) => vendor.id) },
+        },
+        orderBy: { createdAt: "desc" },
+        select: { vendorId: true, newValue: true },
+      });
+      const originalEmail = new Map<string, string>();
+      for (const audit of audits) {
+        if (!audit.vendorId || originalEmail.has(audit.vendorId)) continue;
+        const value = audit.newValue && typeof audit.newValue === "object" && !Array.isArray(audit.newValue)
+          ? (audit.newValue as { email?: unknown }).email
+          : null;
+        if (typeof value === "string" && value.trim()) originalEmail.set(audit.vendorId, value.trim());
+      }
+      return found.map((vendor) => ({
+        ...vendor,
+        email: originalEmail.get(vendor.id) || vendor.email,
+      }));
+    });
     return page(rows, limit);
   }
 
@@ -268,6 +291,19 @@ export class CatalogService {
       }),
     );
     if (!vendor) throw new NotFoundException();
+    if (vendor.archivedAt || vendor.status === "ARCHIVED") {
+      const audit = await this.tenant.transaction(user.organizationId, (tx) =>
+        tx.auditLog.findFirst({
+          where: { organizationId: user.organizationId, vendorId: vendor.id, action: "vendor.archived" },
+          orderBy: { createdAt: "desc" },
+          select: { newValue: true },
+        }),
+      );
+      const value = audit?.newValue && typeof audit.newValue === "object" && !Array.isArray(audit.newValue)
+        ? (audit.newValue as { email?: unknown }).email
+        : null;
+      if (typeof value === "string" && value.trim()) vendor.email = value.trim();
+    }
     const addresses = [vendor.email, ...vendor.additionalEmails].map((email) => email.toLowerCase());
     const [audits, emails] = user.vendorId
       ? [[], []]
@@ -463,7 +499,6 @@ export class CatalogService {
             data: {
               email: `archived+${account.id}@invalid.local`,
               status: "DISABLED",
-              vendorId: null,
               passwordHash: null,
               mustChangePassword: false,
             },
@@ -502,12 +537,144 @@ export class CatalogService {
           resourceType: "vendor",
           resourceId: vendor.id,
           vendorId: vendor.id,
-          newValue: { email: vendor.email },
+          newValue: { email: vendor.email, userIds: accounts.map((account) => account.id) },
         });
       }
       return vendors.length;
     });
     return { data: { archived: result } };
+  }
+
+  async deleteArchivedVendors(user: AuthContext, body: unknown) {
+    const input = z.object({ ids: z.array(z.string().uuid()).min(1).max(200) }).parse(body);
+    const result = await this.tenant.transaction(user.organizationId, async (tx) => {
+      const vendors = await tx.vendor.findMany({
+        where: {
+          organizationId: user.organizationId,
+          id: { in: input.ids },
+          OR: [{ status: "ARCHIVED" }, { archivedAt: { not: null } }],
+        },
+        select: { id: true, companyName: true, email: true },
+      });
+      if (vendors.length !== input.ids.length) {
+        throw new ConflictException("Only archived contractors can be permanently deleted.");
+      }
+      for (const vendor of vendors) {
+        await this.permanentlyDeleteVendor(tx, user.organizationId, vendor.id);
+        await this.audit.record(tx, {
+          organizationId: user.organizationId,
+          actorId: user.id,
+          actorRole: user.roles.join(","),
+          action: "vendor.deleted",
+          resourceType: "vendor",
+          resourceId: vendor.id,
+          vendorId: vendor.id,
+          newValue: { companyName: vendor.companyName },
+        });
+      }
+      return vendors.length;
+    });
+    return { data: { deleted: result } };
+  }
+
+  private async permanentlyDeleteVendor(tx: Prisma.TransactionClient, organizationId: string, vendorId: string) {
+    const assignments = await tx.formAssignment.findMany({
+      where: { organizationId, vendorId },
+      select: { id: true },
+    });
+    const assignmentIds = assignments.map((row) => row.id);
+    const submissions = assignmentIds.length
+      ? await tx.submission.findMany({
+          where: { organizationId, assignmentId: { in: assignmentIds } },
+          select: { id: true },
+        })
+      : [];
+    const submissionIds = submissions.map((row) => row.id);
+    const documents = await tx.document.findMany({
+      where: { organizationId, vendorId },
+      select: { id: true },
+    });
+    const documentIds = documents.map((row) => row.id);
+
+    if (assignmentIds.length) {
+      await tx.correctionAttachment.deleteMany({ where: { organizationId, assignmentId: { in: assignmentIds } } });
+      await tx.invitation.deleteMany({ where: { organizationId, OR: [{ vendorId }, { assignmentId: { in: assignmentIds } }] } });
+    } else {
+      await tx.invitation.deleteMany({ where: { organizationId, vendorId } });
+    }
+    if (submissionIds.length) {
+      await tx.correctionRequestField.deleteMany({
+        where: { correctionRequest: { submissionId: { in: submissionIds } } },
+      });
+      await tx.correctionRequest.deleteMany({ where: { organizationId, submissionId: { in: submissionIds } } });
+      await tx.reviewNote.deleteMany({ where: { organizationId, submissionId: { in: submissionIds } } });
+      await tx.submission.updateMany({
+        where: { id: { in: submissionIds } },
+        data: { currentRevisionId: null },
+      });
+      await tx.submissionRevision.deleteMany({ where: { organizationId, submissionId: { in: submissionIds } } });
+      await tx.submission.deleteMany({ where: { id: { in: submissionIds } } });
+    }
+    if (documentIds.length) {
+      await tx.documentRead.deleteMany({ where: { organizationId, documentId: { in: documentIds } } });
+      await tx.documentVersion.deleteMany({ where: { organizationId, documentId: { in: documentIds } } });
+      await tx.document.deleteMany({ where: { id: { in: documentIds } } });
+    }
+    if (assignmentIds.length) {
+      await tx.assignmentRead.deleteMany({ where: { organizationId, assignmentId: { in: assignmentIds } } });
+      await tx.shareLink.deleteMany({ where: { organizationId, assignmentId: { in: assignmentIds } } });
+      await tx.formAssignment.deleteMany({ where: { id: { in: assignmentIds } } });
+    }
+    await tx.formTemplate.updateMany({ where: { organizationId, vendorId }, data: { vendorId: null } });
+    await tx.clientErrorEvent.updateMany({ where: { organizationId, vendorId }, data: { vendorId: null } });
+    await tx.importJobRow.updateMany({ where: { organizationId, vendorId }, data: { vendorId: null } });
+
+    const vendor = await tx.vendor.findFirst({
+      where: { id: vendorId, organizationId },
+      select: { archivedAt: true },
+    });
+    const accounts = await tx.user.findMany({
+      where: { organizationId, vendorId },
+      select: { id: true },
+    });
+    const vendorAudits = await tx.auditLog.findMany({
+      where: { organizationId, vendorId, action: "vendor.archived" },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true, newValue: true },
+    });
+    const auditedUserIds = vendorAudits.flatMap((audit) => {
+      const value = audit.newValue && typeof audit.newValue === "object" && !Array.isArray(audit.newValue)
+        ? (audit.newValue as { userIds?: unknown }).userIds
+        : null;
+      return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+    });
+    const archiveTimes = [
+      ...vendorAudits.map((audit) => audit.createdAt.getTime()),
+      ...(vendor?.archivedAt ? [vendor.archivedAt.getTime()] : []),
+    ];
+    const historicalAccounts = archiveTimes.length && !auditedUserIds.length
+      ? await tx.user.findMany({
+          where: {
+            organizationId,
+            vendorId: null,
+            status: "DISABLED",
+            email: { endsWith: "@invalid.local" },
+          },
+          select: { id: true, email: true, updatedAt: true },
+        })
+      : [];
+    const historicalMatches = historicalAccounts
+      .filter((account) => account.email === `archived+${account.id}@invalid.local`)
+      .filter((account) => archiveTimes.some((time) => Math.abs(account.updatedAt.getTime() - time) <= 5_000));
+    const historicalIds = historicalMatches.length === 1 ? historicalMatches.map((account) => account.id) : [];
+    const userIds = [...new Set([...accounts.map((account) => account.id), ...auditedUserIds, ...historicalIds])];
+    if (userIds.length) {
+      await tx.session.deleteMany({ where: { userId: { in: userIds } } });
+      await tx.userRole.deleteMany({ where: { userId: { in: userIds } } });
+      await tx.notification.deleteMany({ where: { userId: { in: userIds } } });
+      await tx.user.deleteMany({ where: { id: { in: userIds } } });
+    }
+    await tx.vendor.delete({ where: { id: vendorId } });
   }
 
   async listCategories(user: AuthContext) {

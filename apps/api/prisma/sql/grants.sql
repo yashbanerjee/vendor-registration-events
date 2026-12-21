@@ -55,7 +55,10 @@ BEGIN
     'audit_logs',
     'import_jobs',
     'import_job_rows',
-    'client_error_events'
+    'client_error_events',
+    'material_specifications',
+    'material_specification_attachments',
+    'material_specification_reads'
   ]
   LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', table_name);

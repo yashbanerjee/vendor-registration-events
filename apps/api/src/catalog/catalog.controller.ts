@@ -95,6 +95,12 @@ export class CatalogController {
     return this.catalog.archiveVendors(request.user!, body);
   }
 
+  @Post("vendors/delete")
+  @RequirePermissions(PERMISSIONS.vendorsWrite)
+  deleteArchived(@Req() request: AuthedRequest, @Body() body: unknown) {
+    return this.catalog.deleteArchivedVendors(request.user!, body);
+  }
+
   @Get("vendors/:id")
   @RequirePermissions(PERMISSIONS.vendorsRead)
   vendor(@Req() request: AuthedRequest, @Param("id") id: string) {

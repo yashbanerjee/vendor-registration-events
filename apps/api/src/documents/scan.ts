@@ -21,7 +21,9 @@ const MIME_BY_EXTENSION: Record<string, string> = {
   txt: "text/plain",
   csv: "text/csv",
   json: "application/json",
+  doc: "application/msword",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   glb: "model/gltf-binary",
   gltf: "model/gltf+json",
@@ -97,6 +99,8 @@ function compatibleMime(declared: string, expected: string) {
   if (expected === "application/octet-stream") return true;
   if (expected.startsWith("model/") && (declared.startsWith("model/") || declared.startsWith("text/") || declared === "application/json" || declared === "application/xml" || declared === "text/xml")) return true;
   if ((expected === "text/plain" || expected === "text/csv" || expected === "application/json") && declared.startsWith("text/")) return true;
+  if (expected === "application/msword" && (declared === "application/msword" || declared === "application/vnd.ms-word")) return true;
+  if (expected === "application/vnd.ms-excel" && (declared === "application/vnd.ms-excel" || declared === "application/msexcel")) return true;
   return false;
 }
 
@@ -108,6 +112,7 @@ function magicMatches(buffer: Buffer, extension: string): boolean {
   if (extension === "gif") return buffer.subarray(0, 6).toString("utf8") === "GIF87a" || buffer.subarray(0, 6).toString("utf8") === "GIF89a";
   if (extension === "webp") return buffer.subarray(0, 4).toString("utf8") === "RIFF" && buffer.subarray(8, 12).toString("utf8") === "WEBP";
   if (extension === "docx" || extension === "xlsx" || extension === "zip") return starts(0x50, 0x4b, 0x03, 0x04);
+  if (extension === "doc" || extension === "xls") return starts(0xd0, 0xcf, 0x11, 0xe0);
   if (extension === "txt" || extension === "csv" || extension === "json" || extension === "obj" || extension === "dae") return !buffer.includes(0);
   if (extension === "gltf") return !buffer.includes(0) && buffer.subarray(0, 400).toString("utf8").trim().startsWith("{");
   if (extension === "glb") return buffer.subarray(0, 4).toString("utf8") === "glTF";

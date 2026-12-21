@@ -11,6 +11,8 @@ const actions: Record<string, string> = {
   "self-registration": "Start filling your form",
   reminder: "Complete submission",
   packet: "Open your forms",
+  "material-specification": "Upload material specification",
+  "material-specification-reupload": "Upload material specification",
 };
 
 function escapeHtml(value: string) {

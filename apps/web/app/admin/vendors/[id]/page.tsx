@@ -19,6 +19,7 @@ type Profile = {
     email: string;
     phone: string;
     status: string;
+    archivedAt?: string | null;
     source: "MANUAL" | "SELF_REGISTERED";
     addressLine1: string;
     city: string;
@@ -74,10 +75,11 @@ export default function VendorProfilePage() {
       ...(vendor?.emails ?? []).map((email) => ({ kind: "email" as const, ...email })),
     ].sort((left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime()),
   );
+  const archived = vendor?.status === "ARCHIVED" || Boolean(vendor?.archivedAt);
   const remove = useMutation({
-    mutationFn: () => api("/vendors/archive", { method: "POST", body: JSON.stringify({ ids: [vendor?.id] }) }),
+    mutationFn: () => api(archived ? "/vendors/delete" : "/vendors/archive", { method: "POST", body: JSON.stringify({ ids: [vendor?.id] }) }),
     onSuccess: () => router.push("/admin/vendors"),
-    onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not delete the contractor."),
+    onError: (caught) => setError(caught instanceof ApiError ? caught.message : archived ? "Could not permanently delete the contractor." : "Could not archive the contractor."),
   });
   if (!vendor) {
     return <LoadingState label="Loading contractor…" description="Opening this contractor profile." />;
@@ -91,8 +93,8 @@ export default function VendorProfilePage() {
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge status={vendor.source || "MANUAL"} />
             <StatusBadge status={vendor.status} />
-            {can("assignments.write") ? <Button onClick={() => { setError(""); setNextFormId(current?.formVersion.id ?? ""); setNextExhibitionId(current?.exhibition.id ?? ""); setChanging(true); }}>Change form</Button> : null}
-            {can("vendors.write") ? <Button variant="danger" onClick={() => { setError(""); setRemoving(true); }}>Delete</Button> : null}
+            {can("assignments.write") && !archived ? <Button onClick={() => { setError(""); setNextFormId(current?.formVersion.id ?? ""); setNextExhibitionId(current?.exhibition.id ?? ""); setChanging(true); }}>Change form</Button> : null}
+            {can("vendors.write") ? <Button variant="danger" onClick={() => { setError(""); setRemoving(true); }}>{archived ? "Permanently delete" : "Archive"}</Button> : null}
           </div>
         }
       />
@@ -185,13 +187,17 @@ export default function VendorProfilePage() {
           <Button type="submit" variant="primary" disabled={changeForm.isPending || !nextFormId}>Save form</Button>
         </form>
       </Modal>
-      <Modal open={removing} title="Delete contractor" onClose={() => setRemoving(false)}>
+      <Modal open={removing} title={archived ? "Permanently delete contractor" : "Archive contractor"} onClose={() => setRemoving(false)}>
         <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); remove.mutate(); }}>
           <ErrorNote message={error} />
-          <p className="text-sm">Delete {vendor.companyName}? Open invitation links stop working, and the contractor leaves the directory.</p>
+          <p className="text-sm">
+            {archived
+              ? `Permanently delete ${vendor.companyName}? This removes the contractor and their forms. This cannot be undone.`
+              : `Archive ${vendor.companyName}? The contractor leaves the active list. You can open archived contractors later and permanently delete them.`}
+          </p>
           <ModalActions>
             <Button type="button" onClick={() => setRemoving(false)}>Cancel</Button>
-            <Button type="submit" variant="danger" disabled={remove.isPending}>Delete</Button>
+            <Button type="submit" variant="danger" disabled={remove.isPending}>{archived ? "Permanently delete" : "Archive"}</Button>
           </ModalActions>
         </form>
       </Modal>

@@ -112,6 +112,12 @@ enum PacketStatus {
   REUPLOAD
 }
 
+enum MaterialSpecificationStatus {
+  AWAITING
+  SUBMITTED
+  REUPLOAD
+}
+
 model Organization {
   id        String   @id @default(uuid()) @db.Uuid
   name      String
@@ -150,6 +156,9 @@ model Organization {
   assignmentReads       AssignmentRead[]
   documentReads         DocumentRead[]
   packetReturnReads     PacketReturnRead[]
+  materialSpecifications MaterialSpecification[]
+  materialSpecificationAttachments MaterialSpecificationAttachment[]
+  materialSpecificationReads MaterialSpecificationRead[]
 
   @@map("organizations")
 }
@@ -211,6 +220,7 @@ model User {
   assignmentReads   AssignmentRead[]
   documentReads     DocumentRead[]
   packetReturnReads PacketReturnRead[]
+  materialSpecificationReads MaterialSpecificationRead[]
 
   @@unique([organizationId, id])
   @@unique([email])
@@ -302,6 +312,7 @@ model Vendor {
   categories   VendorCategoryLink[]
   pdfReturns   ExhibitionFormReturn[]
   stands       VendorStand[]
+  materialSpecification MaterialSpecification?
 
   @@unique([organizationId, id])
   @@unique([organizationId, reference])
@@ -484,6 +495,76 @@ model ExhibitionFormFile {
   @@unique([organizationId, id])
   @@index([organizationId, returnId])
   @@map("exhibition_form_files")
+}
+
+/// One material specification sheet per contractor, covering the stands they are building.
+model MaterialSpecification {
+  id             String                       @id @default(uuid()) @db.Uuid
+  organizationId String                       @map("organization_id") @db.Uuid
+  vendorId       String                       @map("vendor_id") @db.Uuid
+  status         MaterialSpecificationStatus  @default(AWAITING)
+  storageKey     String                       @default("") @map("storage_key")
+  filename       String                       @default("")
+  mimeType       String                       @default("") @map("mime_type")
+  sizeBytes      Int                          @default(0) @map("size_bytes")
+  checksum       String                       @default("")
+  adminNote      String                       @default("") @map("admin_note")
+  requestedAt    DateTime?                    @map("requested_at") @db.Timestamptz(6)
+  uploadedAt     DateTime?                    @map("uploaded_at") @db.Timestamptz(6)
+  submittedAt    DateTime?                    @map("submitted_at") @db.Timestamptz(6)
+  createdAt      DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime                     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization                         @relation(fields: [organizationId], references: [id])
+  vendor       Vendor                               @relation(fields: [organizationId, vendorId], references: [organizationId, id], onDelete: Cascade)
+  attachments  MaterialSpecificationAttachment[]
+  reads        MaterialSpecificationRead[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, vendorId])
+  @@index([organizationId, status])
+  @@map("material_specifications")
+}
+
+/// Reference files an organizer attaches when asking a contractor to upload the sheet again.
+model MaterialSpecificationAttachment {
+  id               String   @id @default(uuid()) @db.Uuid
+  organizationId   String   @map("organization_id") @db.Uuid
+  specificationId  String   @map("specification_id") @db.Uuid
+  storageKey       String   @map("storage_key")
+  filename         String
+  mimeType         String   @map("mime_type")
+  sizeBytes        Int      @map("size_bytes")
+  checksum         String
+  uploadedById     String   @map("uploaded_by_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization  Organization          @relation(fields: [organizationId], references: [id])
+  specification MaterialSpecification @relation(fields: [organizationId, specificationId], references: [organizationId, id], onDelete: Cascade)
+
+  @@unique([organizationId, id])
+  @@index([organizationId, specificationId])
+  @@map("material_specification_attachments")
+}
+
+/// Per-admin opened state for a material specification upload.
+model MaterialSpecificationRead {
+  id               String   @id @default(uuid()) @db.Uuid
+  organizationId   String   @map("organization_id") @db.Uuid
+  specificationId  String   @map("specification_id") @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  readAt           DateTime @map("read_at") @db.Timestamptz(6)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization  Organization          @relation(fields: [organizationId], references: [id])
+  specification MaterialSpecification @relation(fields: [organizationId, specificationId], references: [organizationId, id], onDelete: Cascade)
+  user          User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([specificationId, userId])
+  @@index([organizationId, userId])
+  @@index([userId, readAt])
+  @@map("material_specification_reads")
 }
 
 model VendorExhibition {

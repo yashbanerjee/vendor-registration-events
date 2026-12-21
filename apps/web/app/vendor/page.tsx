@@ -12,7 +12,7 @@ import { ContractorStandsEditor } from "@/components/contractor-stands-editor";
 import { DeadlineCountdown } from "@/components/deadline-countdown";
 import type { VendorAssignment } from "@/components/vendor-assignment-form";
 import { isPowerPacket, PacketCard, type Packet } from "@/components/vendor-packets";
-import { ComplianceFieldsPopup, PowerRequirementPopup, useVendorStandsComplete } from "@/components/vendor-portal-popups";
+import { ComplianceFieldsPopup, MaterialSpecificationCard, MaterialSpecificationPopup, PowerRequirementPopup, useVendorStandsComplete } from "@/components/vendor-portal-popups";
 import { Button, EmptyState, ErrorNote, LoadingState, Notice, StatusBadge } from "@/components/ui";
 import { formatBrandName, formatDate } from "@/lib/utils";
 
@@ -28,6 +28,7 @@ function MasterForm() {
   const search = useSearchParams();
   const submitted = search.get("submitted") === "1";
   const focusPdf = search.get("pdf");
+  const focusMaterial = search.get("material") === "1";
   const pdfRef = useRef<HTMLDivElement>(null);
   const assignments = useQuery({ queryKey: ["my-assignments"], queryFn: () => api<{ data: VendorAssignment[] }>("/assignments") });
   const packets = useQuery({ queryKey: ["my-pdf-forms"], queryFn: () => api<{ data: Packet[] }>("/my/pdf-forms") });
@@ -37,6 +38,7 @@ function MasterForm() {
   const profile = forms[0];
   const loading = assignments.isLoading;
   const failed = assignments.isError;
+  const powerPending = pdfForms.some((form) => isPowerPacket(form) && form.status !== "SUBMITTED");
   const complianceNeeded = forms.some((assignment) => {
     if (!["INVITED", "IN_PROGRESS", "CORRECTION_REQUESTED", "EXPIRED"].includes(assignment.status)) return false;
     const address = assignment.form.schema.fields.find((field) => field.key === "national_address");
@@ -71,6 +73,13 @@ function MasterForm() {
         packets={pdfForms}
         standsComplete={stands.complete}
         complianceComplete={!complianceNeeded}
+        suppressed={focusMaterial}
+      />
+      <MaterialSpecificationPopup
+        standsComplete={stands.complete}
+        complianceComplete={!complianceNeeded}
+        blocked={powerPending && !focusMaterial}
+        forceOpen={focusMaterial}
       />
       <ContractorStandsEditor />
       <Notice message={submitted ? "Your form was submitted." : ""} />
@@ -95,6 +104,8 @@ function MasterForm() {
           </dl>
         </section>
       ) : null}
+
+      <MaterialSpecificationCard />
 
       {pdfForms.length ? (
         <section ref={pdfRef} className="grid gap-4">

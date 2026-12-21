@@ -28,7 +28,10 @@ export function VendorPortalShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (loading) return;
-    if (!session) router.replace("/login");
+    if (!session) {
+      const next = `${pathname}${window.location.search}`;
+      router.replace(`/login?next=${encodeURIComponent(next)}`);
+    }
     else if (session.mustChangePassword) router.replace("/change-password");
   }, [loading, session, router]);
 

@@ -10,6 +10,13 @@ import { useSession } from "@/components/providers";
 
 type Mode = "sign-in" | "reset";
 
+function nextAfterLogin(vendor: boolean) {
+  const next = new URLSearchParams(window.location.search).get("next") || "";
+  if (vendor && next.startsWith("/vendor")) return next;
+  if (!vendor && next.startsWith("/admin")) return next;
+  return vendor ? "/vendor" : "/admin";
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const { refresh } = useSession();
@@ -56,7 +63,7 @@ export default function LoginPage() {
       const me = await api<{ data: { vendorId: string | null; mustChangePassword: boolean } }>("/auth/me");
       await refresh();
       if (me.data.mustChangePassword) router.push("/change-password");
-      else router.push(me.data.vendorId ? "/vendor" : "/admin");
+      else router.push(nextAfterLogin(Boolean(me.data.vendorId)));
     } catch (caught) {
       setError(
         friendlyErrorMessage(

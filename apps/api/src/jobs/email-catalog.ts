@@ -22,6 +22,8 @@ export type EmailTemplateKey =
   | "packet-reupload"
   | "packet-urgent"
   | "packet-submitted-admin"
+  | "material-specification"
+  | "material-specification-reupload"
   | "invitations-queued";
 
 export type EmailTemplateAudience = "vendor" | "admin";
@@ -403,6 +405,38 @@ export const EMAIL_TEMPLATES: EmailTemplateDefinition[] = [
       { key: "exhibitionName", label: "Event name" },
       { key: "standNumber", label: "Stand number(s)" },
       { key: "sponsorCompanyName", label: "Sponsor / exhibitor" },
+    ],
+  },
+  {
+    key: "material-specification",
+    label: "Material specification request",
+    description: "Asks contractors to upload the material specification sheet for their stands.",
+    audience: "vendor",
+    actionLabel: "Upload material specification",
+    subject: "Material Specification sheet required – {{exhibitionName}}",
+    title: "Material Specification sheet required",
+    body: "Dear {{contactName}},\n\nPlease upload a Material Specification sheet detailing all materials intended to be used in the construction and finishing of your exhibition stands.\n\nThis needs to be submitted as soon as possible.\n\nYou can upload a PDF, Excel sheet, or Word file from the contractor portal:\n{{link}}\n\nThank you,\nExhibition Administration Team\n{{exhibitionName}}",
+    variables: [
+      { key: "contactName", label: "Contractor name" },
+      { key: "companyName", label: "Contractor company name" },
+      { key: "exhibitionName", label: "Event name" },
+      { key: "link", label: "Upload link" },
+    ],
+  },
+  {
+    key: "material-specification-reupload",
+    label: "Material specification upload again",
+    description: "Asks a contractor to upload the material specification sheet again, with the organizer note and reference files.",
+    audience: "vendor",
+    actionLabel: "Upload material specification",
+    subject: "Please upload your Material Specification sheet again – {{exhibitionName}}",
+    title: "Please upload your Material Specification sheet again",
+    body: "Dear {{contactName}},\n\nPlease upload your Material Specification sheet again for {{exhibitionName}}.\n\n{{note}}\n\nReference files from the organizer are attached when provided, and they are also shown in the contractor portal.\n\nOpen the portal and upload a PDF, Excel sheet, or Word file:\n{{link}}\n\nThank you,\nExhibition Administration Team\n{{exhibitionName}}",
+    variables: [
+      { key: "contactName", label: "Contractor name" },
+      { key: "note", label: "Organizer note" },
+      { key: "exhibitionName", label: "Event name" },
+      { key: "link", label: "Upload link" },
     ],
   },
   {
