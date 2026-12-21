@@ -300,10 +300,12 @@ export function PowerRequirementPopup({
   );
 }
 
-const SHEET_ACCEPT = ".pdf,.doc,.docx,.xls,.xlsx,.csv,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv";
+const SHEET_ACCEPT = ".pdf,application/pdf";
 
 function sheetAllowed(file: File) {
-  return /\.(pdf|docx?|xlsx?|csv)$/i.test(file.name);
+  const pdfName = /\.pdf$/i.test(file.name);
+  const pdfType = !file.type || file.type === "application/pdf" || file.type === "application/octet-stream";
+  return pdfName && pdfType;
 }
 
 /**
@@ -340,8 +342,8 @@ export function MaterialSpecificationPopup({
 
   const save = useMutation({
     mutationFn: async () => {
-      if (!file) throw new Error("Choose a PDF, Excel sheet, or Word file.");
-      if (!sheetAllowed(file)) throw new Error("Upload a PDF, Excel sheet, or Word file.");
+      if (!file) throw new Error("Choose a PDF file.");
+      if (!sheetAllowed(file)) throw new Error("Upload a PDF file.");
       const body = new FormData();
       body.set("file", file);
       return api<{ data: MaterialSpecification }>("/my/material-specification", { method: "POST", body });
@@ -387,7 +389,8 @@ export function MaterialSpecificationPopup({
         onSubmit={(event) => {
           event.preventDefault();
           setError("");
-          if (!file) return setError("Choose a PDF, Excel sheet, or Word file.");
+          if (!file) return setError("Choose a PDF file.");
+          if (!sheetAllowed(file)) return setError("Upload a PDF file.");
           save.mutate();
         }}
       >
@@ -399,7 +402,7 @@ export function MaterialSpecificationPopup({
             <p>
               Please upload a <strong className="font-semibold text-[var(--heading)]">Material Specification</strong> sheet detailing all materials intended to be used in the construction and finishing of your exhibition stands.
             </p>
-            <p className="mt-2">This needs to be submitted as soon as possible. PDF, Excel, or Word files are accepted.</p>
+            <p className="mt-2">This information must be submitted as soon as possible. Permission to Build will only be issued upon receipt of this document. You can upload PDF only.</p>
             {reupload && spec.adminNote ? (
               <p className="mt-2 text-[var(--heading)]">
                 Organizer note: {spec.adminNote}
@@ -423,7 +426,7 @@ export function MaterialSpecificationPopup({
           </div>
         ) : null}
         <ErrorNote message={error} />
-        <Field label="Material Specification sheet *" hint="PDF, Excel sheet, or Word file">
+        <Field label="Material Specification sheet *" hint="PDF file only">
           <input
             ref={fileRef}
             className={inputClass}
@@ -431,7 +434,17 @@ export function MaterialSpecificationPopup({
             accept={SHEET_ACCEPT}
             disabled={save.isPending}
             required
-            onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+            onChange={(event) => {
+              const next = event.target.files?.[0] ?? null;
+              if (next && !sheetAllowed(next)) {
+                event.target.value = "";
+                setFile(null);
+                setError("Upload a PDF file.");
+                return;
+              }
+              setError("");
+              setFile(next);
+            }}
           />
           {file ? <p className="mt-1 truncate text-xs text-muted">{file.name}</p> : null}
         </Field>
@@ -476,8 +489,8 @@ export function MaterialSpecificationCard() {
 
   async function upload() {
     setError("");
-    if (!file) return setError("Choose a PDF, Excel sheet, or Word file.");
-    if (!sheetAllowed(file)) return setError("Upload a PDF, Excel sheet, or Word file.");
+    if (!file) return setError("Choose a PDF file.");
+    if (!sheetAllowed(file)) return setError("Upload a PDF file.");
     setPending(true);
     try {
       const body = new FormData();
@@ -500,7 +513,7 @@ export function MaterialSpecificationCard() {
       <h2 className="brand-list-title mt-2">Material Specification</h2>
       <span className="brand-rule mt-3" aria-hidden />
       <p className="mt-4 text-sm leading-6 text-muted">
-        Upload a Material Specification sheet detailing all materials intended to be used in the construction and finishing of your exhibition stands. PDF, Excel, or Word files are accepted. Please submit this as soon as possible.
+        Please upload a Material Specification sheet detailing all materials intended to be used in the construction and finishing of your exhibition stands. This information must be submitted as soon as possible. Permission to Build will only be issued upon receipt of this document. You can upload PDF only.
       </p>
       {spec.status === "REUPLOAD" && spec.adminNote ? <p className="mt-3 text-sm text-[var(--heading)]">Organizer note: {spec.adminNote}</p> : null}
       {spec.status === "REUPLOAD" && spec.attachments.length ? (
@@ -535,7 +548,17 @@ export function MaterialSpecificationCard() {
             type="file"
             accept={SHEET_ACCEPT}
             disabled={pending}
-            onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+            onChange={(event) => {
+              const next = event.target.files?.[0] ?? null;
+              if (next && !sheetAllowed(next)) {
+                event.target.value = "";
+                setFile(null);
+                setError("Upload a PDF file.");
+                return;
+              }
+              setError("");
+              setFile(next);
+            }}
           />
           <Button type="button" variant="primary" className="w-full sm:w-auto" disabled={pending} onClick={() => void upload()}>
             {pending ? "Uploading…" : spec.filename ? "Upload again" : "Upload sheet"}

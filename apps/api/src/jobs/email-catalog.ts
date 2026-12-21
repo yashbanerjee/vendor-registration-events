@@ -24,6 +24,7 @@ export type EmailTemplateKey =
   | "packet-submitted-admin"
   | "material-specification"
   | "material-specification-reupload"
+  | "material-specification-submitted-admin"
   | "invitations-queued";
 
 export type EmailTemplateAudience = "vendor" | "admin";
@@ -415,12 +416,33 @@ export const EMAIL_TEMPLATES: EmailTemplateDefinition[] = [
     actionLabel: "Upload material specification",
     subject: "Material Specification sheet required – {{exhibitionName}}",
     title: "Material Specification sheet required",
-    body: "Dear {{contactName}},\n\nPlease upload a Material Specification sheet detailing all materials intended to be used in the construction and finishing of your exhibition stands.\n\nThis needs to be submitted as soon as possible.\n\nYou can upload a PDF, Excel sheet, or Word file from the contractor portal:\n{{link}}\n\nThank you,\nExhibition Administration Team\n{{exhibitionName}}",
+    body: "Dear Contractors,\n\nPlease upload a Material Specification sheet detailing all materials intended to be used in the construction and finishing of your exhibition stands.\n\nThis information must be submitted as soon as possible.\n\nPermission to Build will only be issued upon receipt of this document.\n\nYou can upload PDF only from the contractor portal:\n{{link}}",
     variables: [
       { key: "contactName", label: "Contractor name" },
       { key: "companyName", label: "Contractor company name" },
       { key: "exhibitionName", label: "Event name" },
       { key: "link", label: "Upload link" },
+    ],
+  },
+  {
+    key: "material-specification-submitted-admin",
+    label: "Material specification submitted",
+    description: "Sent when a contractor uploads a material specification sheet.",
+    audience: "admin",
+    actionLabel: "Open Material Specification",
+    subject: "Material Specification received from {{companyName}}",
+    title: "Material Specification submitted",
+    body: "{{companyName}} submitted a Material Specification sheet for {{exhibitionName}}.\n\nContractor name: {{contactName}}\nEmail: {{email}}\nMobile: {{phone}}\nStand(s): {{standNumber}}\nSponsor / exhibitor: {{sponsorCompanyName}}\nFile: {{filename}}\n\nOpen the admin Material Specification tab to view or download the file:\n{{link}}",
+    variables: [
+      { key: "companyName", label: "Contractor company name" },
+      { key: "contactName", label: "Contractor name" },
+      { key: "email", label: "Contractor email" },
+      { key: "phone", label: "Mobile number" },
+      { key: "standNumber", label: "Stand number(s)" },
+      { key: "sponsorCompanyName", label: "Sponsor / exhibitor" },
+      { key: "filename", label: "Uploaded file name" },
+      { key: "exhibitionName", label: "Event name" },
+      { key: "link", label: "Admin Material Specification link" },
     ],
   },
   {
@@ -431,7 +453,7 @@ export const EMAIL_TEMPLATES: EmailTemplateDefinition[] = [
     actionLabel: "Upload material specification",
     subject: "Please upload your Material Specification sheet again – {{exhibitionName}}",
     title: "Please upload your Material Specification sheet again",
-    body: "Dear {{contactName}},\n\nPlease upload your Material Specification sheet again for {{exhibitionName}}.\n\n{{note}}\n\nReference files from the organizer are attached when provided, and they are also shown in the contractor portal.\n\nOpen the portal and upload a PDF, Excel sheet, or Word file:\n{{link}}\n\nThank you,\nExhibition Administration Team\n{{exhibitionName}}",
+    body: "Dear Contractors,\n\nPlease upload your Material Specification sheet again for {{exhibitionName}}.\n\n{{note}}\n\nThis information must be submitted as soon as possible.\n\nPermission to Build will only be issued upon receipt of this document.\n\nReference files from the organizer are attached when provided, and they are also shown in the contractor portal.\n\nYou can upload PDF only from the contractor portal:\n{{link}}",
     variables: [
       { key: "contactName", label: "Contractor name" },
       { key: "note", label: "Organizer note" },
@@ -464,6 +486,7 @@ const adminKeyByTemplate: Record<string, EmailTemplateKey> = {
   rejected: "rejected-admin",
   "submission-ack": "submission-admin",
   "packet-submitted-admin": "packet-submitted-admin",
+  "material-specification-submitted-admin": "material-specification-submitted-admin",
   "invitations-queued": "invitations-queued",
 };
 

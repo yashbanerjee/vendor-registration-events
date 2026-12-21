@@ -272,7 +272,7 @@ export default function MaterialSpecificationPage() {
           }}
         >
           <p className="text-sm leading-6 text-muted">
-            {target?.vendor.companyName} will receive this message and any reference files. They can then upload a new PDF, Excel sheet, or Word file.
+            {target?.vendor.companyName} will receive this message and any reference files. They can then upload a new PDF file.
           </p>
           <Field label="Message">
             <textarea className={textareaClass} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Explain what needs to be corrected." required />

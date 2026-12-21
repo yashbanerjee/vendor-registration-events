@@ -13,7 +13,7 @@ import { StorageService } from "../storage/storage.service";
 
 type Upload = { buffer: Buffer; originalname: string; mimetype: string; size: number };
 
-const SHEET_EXTENSIONS = new Set(["pdf", "doc", "docx", "xls", "xlsx", "csv"]);
+const SHEET_EXTENSIONS = new Set(["pdf"]);
 const REFERENCE_EXTENSIONS = new Set(["pdf", "png", "jpg", "jpeg", "webp", "gif", "mp4", "webm", "mov", "doc", "docx", "xls", "xlsx"]);
 const PORTAL_PATH = "/vendor?material=1";
 
@@ -111,8 +111,10 @@ export class MaterialsService {
         vendorId,
         newValue: { filename: stored.filename },
       });
+      await this.notifySubmission(tx, user.organizationId, vendorId, updated.id, stored.filename, now);
       return updated;
     });
+    await this.flush();
     return { data: this.presentVendor(row) };
   }
 
@@ -367,7 +369,7 @@ export class MaterialsService {
     if (!allowed.has(extension)) {
       throw new ConflictException(
         allowed === SHEET_EXTENSIONS
-          ? "Upload a PDF, Excel sheet, or Word file."
+          ? "Upload a PDF file."
           : "Reference files must be an image, video, PDF, Word file, or Excel sheet.",
       );
     }
@@ -393,6 +395,73 @@ export class MaterialsService {
   private async readStored(organizationId: string, storageKey: string, filename: string, mimeType: string) {
     const bytes = await this.storage.get(organizationId, storageKey);
     return { bytes, filename: filename.replace(/["\r\n]/g, ""), mimeType: mimeType || "application/octet-stream" };
+  }
+
+  private async notifySubmission(
+    tx: Tx,
+    organizationId: string,
+    vendorId: string,
+    specificationId: string,
+    filename: string,
+    submittedAt: Date,
+  ) {
+    const vendor = await tx.vendor.findFirst({
+      where: { id: vendorId, organizationId },
+      select: {
+        companyName: true,
+        contactName: true,
+        email: true,
+        phone: true,
+        standNumber: true,
+        sponsorCompanyName: true,
+        stands: { orderBy: { sortOrder: "asc" }, select: { standNumber: true, sponsorCompanyName: true } },
+      },
+    });
+    if (!vendor) return;
+    const standNumber = vendor.stands.map((stand) => stand.standNumber).filter(Boolean).join(", ") || vendor.standNumber;
+    const sponsorCompanyName = vendor.stands.map((stand) => stand.sponsorCompanyName).filter(Boolean).join(", ") || vendor.sponsorCompanyName;
+    const organization = await tx.organization.findUnique({ where: { id: organizationId }, select: { settings: true } });
+    const linkPath = "/admin/material-specification";
+    const origin = env().WEB_ORIGIN.replace(/\/$/, "");
+    const publicOrigin = /localhost|127\.0\.0\.1/i.test(origin) ? "https://iktva.raa-controldeck.com" : origin;
+    const vars = {
+      companyName: vendor.companyName,
+      contactName: vendor.contactName,
+      email: vendor.email,
+      phone: vendor.phone || "Not provided",
+      standNumber: standNumber || "Not provided",
+      sponsorCompanyName: sponsorCompanyName || "Not provided",
+      filename,
+      exhibitionName: "iktva 2027",
+      link: `${publicOrigin}${linkPath}`,
+    };
+    const copy = composeEmailTemplate("material-specification-submitted-admin", vars, parseStored(organization?.settings).emailTemplates);
+    const recipients = env()
+      .SUBMISSION_NOTIFY_EMAILS.split(",")
+      .map((address) => address.trim().toLowerCase())
+      .filter(Boolean);
+    const addresses = recipients.length ? recipients : ["saadbhati1002@gmail.com"];
+    for (const address of addresses) {
+      const key = `material-specification-submitted:${specificationId}:${submittedAt.getTime()}:${address}`;
+      await this.outbox.enqueue(tx, {
+        organizationId,
+        type: "email.material-specification",
+        idempotencyKey: key,
+        payload: {
+          to: address,
+          template: "material-specification-submitted-admin",
+          audience: "admin",
+          subject: copy.subject,
+          title: copy.title,
+          text: `${copy.body}\n\n${publicOrigin}${linkPath}`,
+          actionLabel: copy.actionLabel,
+          vars,
+          link: linkPath,
+          actionUrl: `${publicOrigin}${linkPath}`,
+          idempotencyKey: key,
+        },
+      });
+    }
   }
 
   private portalLink() {
