@@ -150,6 +150,23 @@ export class DocumentsService {
           await tx.document.update({ where: { id: documentId }, data: { exhibitionId: assignment.exhibitionId } });
         }
       }
+      // A new design file needs a fresh design review. Form approval is unchanged.
+      if (fields.assignmentId && fields.fieldId) {
+        const fieldIds = await this.renderFieldIds(tx, user.organizationId);
+        if (fieldIds.includes(fields.fieldId)) {
+          await tx.document.updateMany({
+            where: {
+              organizationId: user.organizationId,
+              vendorId,
+              assignmentId: fields.assignmentId,
+              fieldId: fields.fieldId,
+              status: "AVAILABLE",
+              deletedAt: null,
+            },
+            data: { designApprovedAt: null, designApprovedById: null },
+          });
+        }
+      }
       // Record the file in the saved draft right away, so it is never lost even if the browser
       // closes before its own autosave runs.
       if (draftTarget && fields.assignmentId && fields.fieldId) {
@@ -344,28 +361,19 @@ export class DocumentsService {
         : [];
       const readAt = new Map(reads.map((row) => [row.documentId, row.readAt.getTime()] as const));
 
+      const approvedByAssignment = new Map<string, boolean>();
+      for (const row of documents) {
+        const key = row.assignmentId && row.fieldId ? `${row.assignmentId}:${row.fieldId}` : `${row.vendorId}:${row.fieldId || row.id}`;
+        const approved = Boolean(row.designApprovedAt);
+        approvedByAssignment.set(key, (approvedByAssignment.get(key) ?? true) && approved);
+      }
+
       const data = latestOnly.map((row) => {
         const seen = readAt.get(row.id);
         const unread = seen === undefined || seen < row.updatedAt.getTime();
-        const stands = row.assignment?.vendorStand
-          ? [
-              {
-                standNumber: row.assignment.vendorStand.standNumber || "",
-                sponsorCompanyName: row.assignment.vendorStand.sponsorCompanyName || "",
-              },
-            ]
-          : row.vendor.stands.length > 0
-            ? row.vendor.stands.map((stand) => ({
-                standNumber: stand.standNumber || "",
-                sponsorCompanyName: stand.sponsorCompanyName || "",
-              }))
-            : [
-                {
-                  standNumber: row.vendor.standNumber || "",
-                  sponsorCompanyName: row.vendor.sponsorCompanyName || "",
-                },
-              ];
+        const stands = this.designStands(row);
         const stand = stands[0] ?? { standNumber: "", sponsorCompanyName: "" };
+        const key = row.assignmentId && row.fieldId ? `${row.assignmentId}:${row.fieldId}` : `${row.vendorId}:${row.fieldId || row.id}`;
         return {
           id: row.id,
           unread,
@@ -375,6 +383,8 @@ export class DocumentsService {
           sizeBytes: row.versions[0]?.sizeBytes ?? 0,
           createdAt: row.createdAt,
           updatedAt: row.updatedAt,
+          designApproved: approvedByAssignment.get(key) ?? Boolean(row.designApprovedAt),
+          designApprovedAt: row.designApprovedAt,
           vendor: {
             id: row.vendor.id,
             companyName: row.vendor.companyName,
@@ -389,6 +399,84 @@ export class DocumentsService {
       });
       return { data, unreadCount: data.filter((row) => row.unread).length };
     }, { timeout: 25_000, maxWait: 10_000 });
+  }
+
+  /** Current 3D / design files an admin has approved, without approving the rest of the form. */
+  async listApprovedDesigns(user: AuthContext) {
+    if (user.vendorId) throw new ForbiddenException("Vendors cannot open the approved design list.");
+    return this.tenant.transaction(user.organizationId, async (tx) => {
+      const fieldIds = await this.renderFieldIds(tx, user.organizationId);
+      if (!fieldIds.length) return { data: [] };
+      const documents = await tx.document.findMany({
+        where: {
+          organizationId: user.organizationId,
+          deletedAt: null,
+          status: "AVAILABLE",
+          fieldId: { in: fieldIds },
+          designApprovedAt: { not: null },
+          vendor: ACTIVE_CONTRACTOR,
+        },
+        include: {
+          vendor: {
+            select: {
+              id: true,
+              companyName: true,
+              contactName: true,
+              email: true,
+              phone: true,
+              standNumber: true,
+              sponsorCompanyName: true,
+              stands: {
+                orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+                select: { standNumber: true, sponsorCompanyName: true },
+              },
+            },
+          },
+          assignment: {
+            select: {
+              id: true,
+              status: true,
+              vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
+            },
+          },
+          versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true, mimeType: true, sizeBytes: true, createdAt: true } },
+        },
+        orderBy: [{ designApprovedAt: "desc" }, { updatedAt: "desc" }],
+        take: 1000,
+      });
+      return {
+        data: documents.map((row) => {
+          const stands = this.designStands(row);
+          return {
+            id: row.id,
+            status: row.assignment?.status || row.status,
+            filename: row.versions[0]?.filename || "design-file",
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt,
+            designApproved: true,
+            designApprovedAt: row.designApprovedAt,
+            vendor: {
+              id: row.vendor.id,
+              companyName: row.vendor.companyName,
+              contactName: row.vendor.contactName,
+              email: row.vendor.email,
+              phone: row.vendor.phone,
+            },
+            stand: stands[0] ?? { standNumber: "", sponsorCompanyName: "" },
+            stands,
+            assignmentId: row.assignmentId,
+          };
+        }),
+      };
+    }, { timeout: 25_000, maxWait: 10_000 });
+  }
+
+  async approveDesign(user: AuthContext, id: string) {
+    return this.setDesignApproval(user, id, true);
+  }
+
+  async unapproveDesign(user: AuthContext, id: string) {
+    return this.setDesignApproval(user, id, false);
   }
 
   async renders3dUnreadCount(user: AuthContext) {
@@ -752,6 +840,81 @@ export class DocumentsService {
       });
     }
     return rows.sort((left, right) => new Date(right.updatedAt).getTime() - new Date(left.updatedAt).getTime());
+  }
+
+  private designStands(row: {
+    vendor: {
+      standNumber: string;
+      sponsorCompanyName: string;
+      stands: { standNumber: string; sponsorCompanyName: string }[];
+    };
+    assignment: { vendorStand: { standNumber: string; sponsorCompanyName: string } | null } | null;
+  }) {
+    if (row.assignment?.vendorStand) {
+      return [
+        {
+          standNumber: row.assignment.vendorStand.standNumber || "",
+          sponsorCompanyName: row.assignment.vendorStand.sponsorCompanyName || "",
+        },
+      ];
+    }
+    if (row.vendor.stands.length > 0) {
+      return row.vendor.stands.map((stand) => ({
+        standNumber: stand.standNumber || "",
+        sponsorCompanyName: stand.sponsorCompanyName || "",
+      }));
+    }
+    return [
+      {
+        standNumber: row.vendor.standNumber || "",
+        sponsorCompanyName: row.vendor.sponsorCompanyName || "",
+      },
+    ];
+  }
+
+  private async setDesignApproval(user: AuthContext, id: string, approved: boolean) {
+    if (user.vendorId) throw new ForbiddenException("Vendors cannot approve designs.");
+    return this.tenant.transaction(user.organizationId, async (tx) => {
+      const fieldIds = await this.renderFieldIds(tx, user.organizationId);
+      const document = await tx.document.findFirst({
+        where: {
+          id,
+          organizationId: user.organizationId,
+          deletedAt: null,
+          status: "AVAILABLE",
+          fieldId: { in: fieldIds },
+          vendor: ACTIVE_CONTRACTOR,
+        },
+        select: { id: true, vendorId: true, assignmentId: true, fieldId: true },
+      });
+      if (!document?.fieldId) throw new NotFoundException("That design file was not found.");
+      const approvedAt = approved ? new Date() : null;
+      const updated = await tx.document.updateMany({
+        where: {
+          organizationId: user.organizationId,
+          vendorId: document.vendorId,
+          deletedAt: null,
+          status: "AVAILABLE",
+          fieldId: document.fieldId,
+          ...(document.assignmentId ? { assignmentId: document.assignmentId } : { id: document.id }),
+        },
+        data: {
+          designApprovedAt: approvedAt,
+          designApprovedById: approved ? user.id : null,
+        },
+      });
+      await this.audit.record(tx, {
+        organizationId: user.organizationId,
+        actorId: user.id,
+        actorRole: user.roles.join(","),
+        action: approved ? "design.approved" : "design.unapproved",
+        resourceType: "document",
+        resourceId: document.id,
+        vendorId: document.vendorId,
+        newValue: { approved, files: updated.count, assignmentId: document.assignmentId },
+      });
+      return { data: { id: document.id, designApproved: approved, designApprovedAt: approvedAt, files: updated.count } };
+    });
   }
 
   private async renderFieldIds(tx: Tx, organizationId: string) {

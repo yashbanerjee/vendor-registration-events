@@ -31,6 +31,24 @@ export class DocumentsController {
     return this.documents.listRenders3d(request.user!);
   }
 
+  @Get("renders-3d/approved")
+  @RequirePermissions(PERMISSIONS.submissionsReview)
+  listApprovedDesigns(@Req() request: AuthedRequest) {
+    return this.documents.listApprovedDesigns(request.user!);
+  }
+
+  @Post("renders-3d/:id/approve")
+  @RequirePermissions(PERMISSIONS.submissionsReview)
+  approveDesign(@Req() request: AuthedRequest, @Param("id") id: string) {
+    return this.documents.approveDesign(request.user!, id);
+  }
+
+  @Post("renders-3d/:id/unapprove")
+  @RequirePermissions(PERMISSIONS.submissionsReview)
+  unapproveDesign(@Req() request: AuthedRequest, @Param("id") id: string) {
+    return this.documents.unapproveDesign(request.user!, id);
+  }
+
   @Get("form-fields")
   @RequirePermissions(PERMISSIONS.submissionsReview)
   listFormFields(@Req() request: AuthedRequest) {

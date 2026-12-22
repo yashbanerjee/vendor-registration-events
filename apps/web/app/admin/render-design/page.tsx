@@ -11,7 +11,7 @@ import { downloadXlsx } from "@/lib/xlsx-download";
 import { useSession } from "@/components/providers";
 import { Pager, usePagedRows } from "@/components/pager";
 import { FileLink } from "@/components/file-preview";
-import { Button, ErrorNote, FilterBar, LoadingState, PageHeader, StatusBadge, inputClass } from "@/components/ui";
+import { Badge, Button, ErrorNote, FilterBar, LoadingState, PageHeader, StatusBadge, inputClass } from "@/components/ui";
 
 type FieldOption = { key: string; label: string; type: string; file: boolean };
 
@@ -25,6 +25,8 @@ type DesignRow = {
   createdAt: string;
   updatedAt: string;
   assignmentId: string | null;
+  designApproved?: boolean;
+  designApprovedAt?: string | null;
   vendor: { id: string; companyName: string; contactName: string; email: string; phone: string };
   stand: { standNumber: string; sponsorCompanyName: string };
   stands?: { standNumber: string; sponsorCompanyName: string }[];
@@ -39,8 +41,10 @@ export default function RenderDesignPage() {
   const [q, setQ] = useState("");
   const [fieldKey, setFieldKey] = useState(RENDER_FIELD);
   const [downloading, setDownloading] = useState("");
+  const [approving, setApproving] = useState("");
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const fieldsQuery = useQuery({
     queryKey: ["render-form-fields", userId],
     queryFn: () => api<{ data: FieldOption[] }>("/documents/form-fields"),
@@ -93,6 +97,7 @@ export default function RenderDesignPage() {
         row.filename,
         row.value,
         row.status,
+        row.designApproved ? "approved" : "",
       ]
         .filter(Boolean)
         .join(" ")
@@ -119,6 +124,24 @@ export default function RenderDesignPage() {
       await refreshUnread();
     } catch {
       // Viewing still works even if the read receipt fails.
+    }
+  }
+
+  async function setDesignApproval(row: DesignRow, approved: boolean) {
+    setError("");
+    setNotice("");
+    setApproving(row.id);
+    try {
+      await api(`/documents/renders-3d/${row.id}/${approved ? "approve" : "unapprove"}`, { method: "POST" });
+      setNotice(approved ? "Design approved. The form status is unchanged." : "Design approval removed.");
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["renders-3d"] }),
+        client.invalidateQueries({ queryKey: ["renders-3d", "approved"] }),
+      ]);
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : approved ? "Could not approve this design." : "Could not remove this design approval.");
+    } finally {
+      setApproving("");
     }
   }
 
@@ -149,6 +172,7 @@ export default function RenderDesignPage() {
         phone: row.vendor.phone || "",
         designReceived: /SUBMITTED|APPROVED|CORRECTION|REJECTED|RESUBMITTED/.test(row.status || "") ? "YES" : "",
         status: row.status || "",
+        designStatus: showingRenders ? (row.designApproved ? "Approved" : "Waiting for design approval") : "",
         created: formatDate(latestActivityAt(row)),
         value: row.value || row.filename || "",
         link:
@@ -171,6 +195,7 @@ export default function RenderDesignPage() {
           { key: "sponsor", title: "Sponsor name" },
           { key: "designReceived", title: "Design received" },
           { key: "status", title: "Status" },
+          ...(showingRenders ? [{ key: "designStatus", title: "Design approval" }] : []),
           { key: "created", title: "Created" },
           { key: "value", title: valueLabel },
           ...(fileField ? [{ key: "link", title: "File link" }] : []),
@@ -194,8 +219,8 @@ export default function RenderDesignPage() {
         description={
           showingRenders
             ? unreadCount
-              ? `${unreadCount} unread for you · Open or download marks checked only for your account — other admins are unchanged.`
-              : "3D / design files uploaded by contractors. Viewing is private to each admin."
+              ? `${unreadCount} unread for you · Approve a design without approving the rest of the form. Open or download marks checked only for your account.`
+              : "3D / design files uploaded by contractors. Approve a design on its own; form approval stays separate."
             : `${selectedField?.label || "Selected field"} answers and uploads. Choose 3D Renders to return to the design files.`
         }
         actions={
@@ -206,6 +231,7 @@ export default function RenderDesignPage() {
         }
       />
       <ErrorNote className="mb-3" message={error || (query.isError ? "Could not load this form field." : "") || (fieldsQuery.isError ? "Could not load the form fields." : "")} />
+      {notice ? <p className="mb-3 text-sm text-[var(--success)]">{notice}</p> : null}
       {query.isLoading ? <LoadingState label="Loading…" description={showingRenders ? "Fetching 3D render uploads." : "Fetching the selected form field."} /> : null}
       <FilterBar>
         <select
@@ -239,6 +265,7 @@ export default function RenderDesignPage() {
               <th>Email</th>
               <th>Mobile number</th>
               <th>Status</th>
+              {showingRenders ? <th>Design</th> : null}
               <th>{valueLabel}</th>
               <th>Created</th>
               <th>Action</th>
@@ -279,6 +306,11 @@ export default function RenderDesignPage() {
                 <td data-label="Status">
                   <StatusBadge status={row.status} />
                 </td>
+                {showingRenders ? (
+                  <td data-label="Design">
+                    <Badge tone={row.designApproved ? "success" : "warning"}>{row.designApproved ? "Approved" : "Waiting"}</Badge>
+                  </td>
+                ) : null}
                 <td data-label={valueLabel}>
                   <span className="block max-w-[16rem] truncate" title={row.value || row.filename || undefined}>
                     {row.value || row.filename || "—"}
@@ -296,9 +328,18 @@ export default function RenderDesignPage() {
                       <span className="mr-3 inline-block align-middle">
                         <FileLink documentId={row.id} filename="View" onOpen={() => void markOpened(row.id)} />
                       </span>
-                      <Button size="sm" disabled={downloading === row.id} onClick={() => void downloadFile(row)}>
+                      <Button size="sm" className="mr-3" disabled={downloading === row.id} onClick={() => void downloadFile(row)}>
                         {downloading === row.id ? "Preparing…" : "Download"}
                       </Button>
+                      {showingRenders ? (
+                        <Button
+                          size="sm"
+                          disabled={approving === row.id}
+                          onClick={() => void setDesignApproval(row, !row.designApproved)}
+                        >
+                          {approving === row.id ? "Saving…" : row.designApproved ? "Unapprove" : "Approve"}
+                        </Button>
+                      ) : null}
                     </>
                   ) : (
                     "—"

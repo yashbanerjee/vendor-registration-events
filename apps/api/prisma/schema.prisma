@@ -221,6 +221,7 @@ model User {
   documentReads     DocumentRead[]
   packetReturnReads PacketReturnRead[]
   materialSpecificationReads MaterialSpecificationRead[]
+  designApprovals   Document[] @relation("DocumentDesignApprovals")
 
   @@unique([organizationId, id])
   @@unique([email])
@@ -903,6 +904,9 @@ model Document {
   retentionUntil       DateTime?      @map("retention_until") @db.Timestamptz(6)
   archivedAt           DateTime?      @map("archived_at") @db.Timestamptz(6)
   deletedAt            DateTime?      @map("deleted_at") @db.Timestamptz(6)
+  /// Set when an admin approves this 3D / design file without approving the rest of the form.
+  designApprovedAt     DateTime?      @map("design_approved_at") @db.Timestamptz(6)
+  designApprovedById   String?        @map("design_approved_by_id") @db.Uuid
   createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt            DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -910,12 +914,14 @@ model Document {
   vendor       Vendor            @relation(fields: [organizationId, vendorId], references: [organizationId, id])
   exhibition   Exhibition?       @relation(fields: [exhibitionId], references: [id])
   assignment   FormAssignment?   @relation(fields: [assignmentId], references: [id])
+  designApprovedBy User?         @relation("DocumentDesignApprovals", fields: [designApprovedById], references: [id], onDelete: SetNull)
   versions     DocumentVersion[]
   reads        DocumentRead[]
 
   @@unique([organizationId, id])
   @@index([organizationId, vendorId, createdAt])
   @@index([organizationId, status])
+  @@index([organizationId, designApprovedAt])
   @@map("documents")
 }
 

@@ -199,6 +199,7 @@ function crumbLabel(crumb: string) {
     "not-submitted": "Not submitted",
     "power-orders": "Power orders",
     "render-design": "Render design",
+    "approved-designs": "Approved designs",
     "material-specification": "Material Specification",
     submissions: "All answers",
     documents: "Files",

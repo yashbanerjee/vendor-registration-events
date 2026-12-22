@@ -20,6 +20,7 @@ const BASE_ITEMS: NavItem[] = [
   { href: "/admin/not-submitted", label: "Not submitted", icon: <Clock3 size={16} />, permission: ["submissions.review"] },
   { href: "/admin/power-orders", label: "Power orders", icon: <Zap size={16} />, permission: ["submissions.review"] },
   { href: "/admin/render-design", label: "Render design", icon: <Box size={16} />, permission: ["submissions.review"] },
+  { href: "/admin/approved-designs", label: "Approved designs", icon: <BadgeCheck size={16} />, permission: ["submissions.review"] },
   { href: "/admin/material-specification", label: "Material Specification", icon: <Layers size={16} />, permission: ["submissions.review"] },
   { href: "/admin/documents", label: "Files", icon: <Files size={16} />, secondary: true, permission: ["documents.read"] },
   { href: "/admin/submissions", label: "All answers", icon: <ClipboardList size={16} />, secondary: true, permission: ["submissions.read"] },
@@ -44,6 +45,7 @@ const ROUTE_ACCESS: { prefix: string; permission: string[] }[] = [
   { prefix: "/admin/not-submitted", permission: ["submissions.review", "submissions.read"] },
   { prefix: "/admin/power-orders", permission: ["submissions.review", "submissions.read"] },
   { prefix: "/admin/render-design", permission: ["submissions.review", "submissions.read"] },
+  { prefix: "/admin/approved-designs", permission: ["submissions.review", "submissions.read"] },
   { prefix: "/admin/material-specification", permission: ["submissions.review", "submissions.read"] },
   { prefix: "/admin/documents", permission: ["documents.read"] },
   { prefix: "/admin/submissions", permission: ["submissions.read"] },
@@ -124,6 +126,13 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     refetchInterval: 60_000,
     retry: 4,
   });
+  const approvedDesigns = useQuery({
+    queryKey: ["renders-3d", "approved", userId],
+    queryFn: () => api<{ data: unknown[] }>("/documents/renders-3d/approved"),
+    enabled: canReview && Boolean(userId),
+    refetchInterval: 60_000,
+    retry: 4,
+  });
   const items = useMemo(
     () =>
       BASE_ITEMS.map((item) => {
@@ -131,11 +140,12 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         if (item.href === "/admin/approved") return { ...item, badge: approved.data?.data.length ?? 0 };
         if (item.href === "/admin/not-submitted") return { ...item, badge: notSubmitted.data?.data.length ?? 0 };
         if (item.href === "/admin/render-design") return { ...item, badge: renderUnread.data?.data.unreadCount ?? 0 };
+        if (item.href === "/admin/approved-designs") return { ...item, badge: approvedDesigns.data?.data.length ?? 0 };
         if (item.href === "/admin/power-orders") return { ...item, badge: powerUnread.data?.data.unreadCount ?? 0 };
         if (item.href === "/admin/material-specification") return { ...item, badge: materialUnread.data?.data.unreadCount ?? 0 };
         return item;
       }),
-    [unread.data?.data.unreadCount, approved.data?.data.length, notSubmitted.data?.data.length, renderUnread.data?.data.unreadCount, powerUnread.data?.data.unreadCount, materialUnread.data?.data.unreadCount],
+    [unread.data?.data.unreadCount, approved.data?.data.length, notSubmitted.data?.data.length, renderUnread.data?.data.unreadCount, approvedDesigns.data?.data.length, powerUnread.data?.data.unreadCount, materialUnread.data?.data.unreadCount],
   );
 
   return (
