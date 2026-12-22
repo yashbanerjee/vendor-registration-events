@@ -80,7 +80,8 @@ export class MaterialsController {
     const safeMime = file.mimeType === "image/svg+xml" ? "application/octet-stream" : file.mimeType || "application/octet-stream";
     const inline = disposition !== "attachment" && isPreviewableMime(safeMime);
     const type = inline ? safeMime : "application/octet-stream";
-    const contentDisposition = `${inline ? "inline" : "attachment"}; filename="${file.filename}"`;
+    const asciiName = file.filename.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "");
+    const contentDisposition = `${inline ? "inline" : "attachment"}; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(file.filename)}`;
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Content-Type", type);
     response.setHeader("Content-Disposition", contentDisposition);

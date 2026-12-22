@@ -336,7 +336,7 @@ function FormBlock({ form }: { form: FormProgress }) {
           </span>
         ) : null}
         <Link className="text-sm font-medium text-brand hover:underline" href={`/admin/reviews/${form.id}`}>
-          Open submission
+          Open form
         </Link>
       </div>
       {form.fieldCount === 0 ? (

@@ -175,4 +175,10 @@ export class WorkflowController {
   note(@Req() request: AuthedRequest, @Param("id") id: string, @Body() body: unknown) {
     return this.workflow.addNote(request.user!, id, body);
   }
+
+  @Post("assignments/:id/form-documents")
+  @RequirePermissions(PERMISSIONS.submissionsReview)
+  saveFormDocuments(@Req() request: AuthedRequest, @Param("id") id: string, @Body() body: unknown) {
+    return this.workflow.saveFormDocuments(request.user!, id, body);
+  }
 }

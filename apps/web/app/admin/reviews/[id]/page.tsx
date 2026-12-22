@@ -69,6 +69,9 @@ export default function ReviewDetailPage() {
   const [message, setMessage] = useState("");
   const [confirmCorrection, setConfirmCorrection] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [removedIds, setRemovedIds] = useState<string[]>([]);
+  const [pendingUploads, setPendingUploads] = useState<Record<string, File[]>>({});
+  const [savingDocuments, setSavingDocuments] = useState(false);
   const review = query.data?.data;
   const markedIds = Object.entries(marked).filter(([, on]) => on).map(([fieldId]) => fieldId);
   const readyFields = markedIds
@@ -166,6 +169,47 @@ export default function ReviewDetailPage() {
   }
   const canReview = can("submissions.review");
   const reviewable = canReview && (review.status === "SUBMITTED_PENDING_REVIEW" || review.status === "RESUBMITTED_PENDING_REVIEW");
+  const canEditDocuments = canReview && review.status !== "REVOKED" && review.status !== "WITHDRAWN";
+  const pendingUploadCount = Object.values(pendingUploads).reduce((sum, files) => sum + files.length, 0);
+  const documentChanges = removedIds.length + pendingUploadCount;
+
+  async function saveDocuments() {
+    if (!review || documentChanges === 0) return;
+    setSavingDocuments(true);
+    setError("");
+    try {
+      const uploads: { fieldId: string; documentId: string; filename: string }[] = [];
+      for (const [fieldId, files] of Object.entries(pendingUploads)) {
+        for (const file of files) {
+          const body = new FormData();
+          body.set("file", file);
+          body.set("assignmentId", review.id);
+          body.set("fieldId", fieldId);
+          body.set("vendorId", review.vendor.id);
+          const uploaded = await api<{ data: { id: string; versions: { filename: string }[] } }>("/documents", { method: "POST", body });
+          uploads.push({
+            fieldId,
+            documentId: uploaded.data.id,
+            filename: uploaded.data.versions[0]?.filename ?? file.name,
+          });
+        }
+      }
+      const result = await api<Review>(`/assignments/${review.id}/form-documents`, {
+        method: "POST",
+        body: JSON.stringify({ lockVersion: review.lockVersion, removedDocumentIds: removedIds, uploads }),
+      });
+      setRemovedIds([]);
+      setPendingUploads({});
+      setMessage(`Saved. An email was sent to ${review.vendor.email} and to you.`);
+      client.setQueryData(["assignment", params.id], result);
+      await client.invalidateQueries({ queryKey: ["assignment", params.id] });
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : caught instanceof Error ? caught.message : "The files could not be saved.");
+    } finally {
+      setSavingDocuments(false);
+    }
+  }
+
   return (
     <div>
       <PageHeader
@@ -189,11 +233,19 @@ export default function ReviewDetailPage() {
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
         <div className="grid min-w-0 gap-4">
           {reviewable ? <p className="text-sm text-muted">Each answer is shown below. Mark a field that needs a change and write a comment on that field. The vendor gets one email with every marked field and its comment.</p> : null}
+          {canEditDocuments ? <p className="text-sm text-muted">Remove a file or upload a replacement, then Save. The contractor and the review team are emailed. A removed file must be uploaded again by the contractor.</p> : null}
           <AnswerList
             schema={review.form.schema}
             values={review.values}
             previous={review.correction?.fields ?? []}
             reviewable={reviewable}
+            canEditDocuments={canEditDocuments}
+            removedIds={removedIds}
+            pendingUploads={pendingUploads}
+            onRemoveFile={(documentId) => setRemovedIds((current) => current.includes(documentId) ? current : [...current, documentId])}
+            onUndoRemove={(documentId) => setRemovedIds((current) => current.filter((id) => id !== documentId))}
+            onPickFiles={(fieldId, files, multiple) => setPendingUploads((current) => ({ ...current, [fieldId]: multiple ? [...(current[fieldId] ?? []), ...files] : files.slice(0, 1) }))}
+            onDropPending={(fieldId, index) => setPendingUploads((current) => ({ ...current, [fieldId]: (current[fieldId] ?? []).filter((_, itemIndex) => itemIndex !== index) }))}
             marked={marked}
             comments={comments}
             attached={attached}
@@ -210,6 +262,14 @@ export default function ReviewDetailPage() {
         </div>
         <aside className="panel grid h-fit min-w-0 gap-3 p-4">
           <h2 className="text-base font-semibold">Decision</h2>
+          {canEditDocuments ? (
+            <>
+              <p className="text-xs text-muted">{documentChanges === 0 ? "No file changes yet." : `${documentChanges} file change${documentChanges === 1 ? "" : "s"} ready to save.`}</p>
+              <Button variant="primary" onClick={() => void saveDocuments()} disabled={savingDocuments || documentChanges === 0}>
+                {savingDocuments ? "Saving…" : "Save"}
+              </Button>
+            </>
+          ) : null}
           {reviewable ? (
             <>
               <p className="text-xs text-muted">{markedIds.length === 0 ? "No fields marked." : `${readyFields.length} of ${markedIds.length} marked fields have a comment.`}</p>
@@ -270,6 +330,9 @@ function AnswerList({
   values,
   previous,
   reviewable,
+  canEditDocuments,
+  removedIds,
+  pendingUploads,
   marked,
   comments,
   attached,
@@ -279,11 +342,18 @@ function AnswerList({
   onDetach,
   onMark,
   onComment,
+  onRemoveFile,
+  onUndoRemove,
+  onPickFiles,
+  onDropPending,
 }: {
   schema: FormSchemaDefinition;
   values: Record<string, unknown>;
   previous: { fieldId: string; note: string; files?: AttachedFile[] }[];
   reviewable: boolean;
+  canEditDocuments: boolean;
+  removedIds: string[];
+  pendingUploads: Record<string, File[]>;
   marked: Record<string, boolean>;
   comments: Record<string, string>;
   attached: Record<string, AttachedFile[]>;
@@ -293,6 +363,10 @@ function AnswerList({
   onDetach: (fieldId: string, file: AttachedFile) => void;
   onMark: (fieldId: string, on: boolean) => void;
   onComment: (fieldId: string, value: string) => void;
+  onRemoveFile: (documentId: string) => void;
+  onUndoRemove: (documentId: string) => void;
+  onPickFiles: (fieldId: string, files: File[], multiple: boolean) => void;
+  onDropPending: (fieldId: string, index: number) => void;
 }) {
   const byId = new Map(schema.fields.map((field) => [field.id, field]));
   const sections = [...schema.sections].sort((a, b) => a.order - b.order);
@@ -316,7 +390,17 @@ function AnswerList({
                 return (
                   <article key={field.id} className={`grid min-w-0 gap-2 rounded-lg border p-3 sm:p-4 ${on ? "border-brand bg-[var(--badge-info-bg)]" : "border-border"}`}>
                     <h3 className="text-sm font-semibold">{field.label}</h3>
-                    <Answer field={field} value={values[field.id]} />
+                    <Answer
+                      field={field}
+                      value={values[field.id]}
+                      canEditDocuments={canEditDocuments}
+                      removedIds={removedIds}
+                      pendingFiles={pendingUploads[field.id] ?? []}
+                      onRemoveFile={onRemoveFile}
+                      onUndoRemove={onUndoRemove}
+                      onPickFiles={(files) => onPickFiles(field.id, files, field.type === "files")}
+                      onDropPending={(index) => onDropPending(field.id, index)}
+                    />
                     {earlier ? (
                       <p className="text-sm text-[var(--badge-warning-fg)]">
                         Previous comment: {earlier}
@@ -374,7 +458,7 @@ function AnswerList({
  * Opens the file picker from a button. The input is `display: none` on purpose: a visually hidden input
  * is positioned against the page, not this scrolling panel, and the browser then scrolls the whole page to it.
  */
-function AttachButton({ label, disabled, onPick }: { label: string; disabled: boolean; onPick: (files: File[]) => void }) {
+function AttachButton({ label, disabled, onPick, multiple = true, accept }: { label: string; disabled: boolean; onPick: (files: File[]) => void; multiple?: boolean; accept?: string }) {
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
@@ -389,7 +473,8 @@ function AttachButton({ label, disabled, onPick }: { label: string; disabled: bo
       <input
         ref={input}
         type="file"
-        multiple
+        multiple={multiple}
+        accept={accept}
         className="hidden"
         tabIndex={-1}
         onChange={(event) => {
@@ -402,44 +487,91 @@ function AttachButton({ label, disabled, onPick }: { label: string; disabled: bo
   );
 }
 
-function Answer({ field, value }: { field: FormField; value: unknown }) {
+function Answer({
+  field,
+  value,
+  canEditDocuments,
+  removedIds,
+  pendingFiles,
+  onRemoveFile,
+  onUndoRemove,
+  onPickFiles,
+  onDropPending,
+}: {
+  field: FormField;
+  value: unknown;
+  canEditDocuments: boolean;
+  removedIds: string[];
+  pendingFiles: File[];
+  onRemoveFile: (documentId: string) => void;
+  onUndoRemove: (documentId: string) => void;
+  onPickFiles: (files: File[]) => void;
+  onDropPending: (index: number) => void;
+}) {
+  const fileField = field.type === "file" || field.type === "image" || field.type === "files" || field.type === "reupload";
   const text = displayAnswer(field, value);
-  if (!text) return <p className="text-sm text-muted">Not answered</p>;
-  if (field.type === "reupload") {
-    const files = fileEntries(value);
-    return (
-      <div className="grid gap-3 text-sm">
-        {field.template?.assetId && field.template.filename ? (
-          <div>
-            <p className="text-xs text-muted">File provided to the vendor</p>
-            <RemoteFileLink path={`/form-assets/${field.template.assetId}/content`} filename={field.template.filename} />
-          </div>
-        ) : null}
-        {files.length === 0 ? <p className="text-sm text-muted">Not answered</p> : (
-          <ul className="grid gap-1">
-            {files.map((file) => (
-              <li key={file.documentId || file.filename}>
-                <p className="text-xs text-muted">Completed file</p>
-                {file.documentId ? <InlineFilePreview documentId={file.documentId} filename={file.filename} /> : file.filename}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    );
+  if (!fileField) {
+    if (!text) return <p className="text-sm text-muted">Not answered</p>;
+    return <p className="whitespace-pre-wrap break-words text-sm">{text}</p>;
   }
-  if (field.type === "file" || field.type === "image" || field.type === "files") {
-    const files = fileEntries(value);
-    if (files.length === 0) return <p className="text-sm text-muted">Not answered</p>;
-    return (
-      <ul className="grid gap-1 text-sm">
-        {files.map((file) => (
-          <li key={file.documentId || file.filename}>
-            {file.documentId ? <InlineFilePreview documentId={file.documentId} filename={file.filename} /> : file.filename}
-          </li>
-        ))}
-      </ul>
-    );
-  }
-  return <p className="whitespace-pre-wrap break-words text-sm">{text}</p>;
+  const files = fileEntries(value);
+  const visible = files.filter((file) => !file.documentId || !removedIds.includes(file.documentId));
+  const removed = files.filter((file) => file.documentId && removedIds.includes(file.documentId));
+  const accept = field.type === "image" ? "image/*" : field.file?.accept?.join(",");
+  return (
+    <div className="grid gap-3 text-sm">
+      {field.type === "reupload" && field.template?.assetId && field.template.filename ? (
+        <div>
+          <p className="text-xs text-muted">File provided to the vendor</p>
+          <RemoteFileLink path={`/form-assets/${field.template.assetId}/content`} filename={field.template.filename} />
+        </div>
+      ) : null}
+      {visible.length === 0 && pendingFiles.length === 0 ? <p className="text-sm text-muted">Not answered</p> : null}
+      {visible.length ? (
+        <ul className="grid gap-2">
+          {visible.map((file) => (
+            <li key={file.documentId || file.filename} className="grid gap-1">
+              {field.type === "reupload" ? <p className="text-xs text-muted">Completed file</p> : null}
+              {file.documentId ? <InlineFilePreview documentId={file.documentId} filename={file.filename} /> : file.filename}
+              {canEditDocuments && file.documentId ? (
+                <button type="button" className="justify-self-start text-sm font-medium text-[var(--badge-danger-fg,#ff8a8a)] underline" onClick={() => onRemoveFile(file.documentId)}>
+                  Remove
+                </button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {removed.length ? (
+        <ul className="grid gap-1">
+          {removed.map((file) => (
+            <li key={file.documentId} className="flex flex-wrap items-center gap-2 text-sm text-muted">
+              <span className="line-through">{file.filename}</span>
+              <button type="button" className="underline" onClick={() => onUndoRemove(file.documentId)}>Undo remove</button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {pendingFiles.length ? (
+        <ul className="grid gap-1">
+          {pendingFiles.map((file, index) => (
+            <li key={`${file.name}-${index}`} className="flex flex-wrap items-center gap-2">
+              <span>{file.name}</span>
+              <span className="text-xs text-muted">Not saved yet</span>
+              <button type="button" className="underline" onClick={() => onDropPending(index)}>Remove</button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {canEditDocuments ? (
+        <AttachButton
+          label={field.type === "files" ? "Upload file" : visible.length || pendingFiles.length ? "Replace file" : "Upload file"}
+          disabled={false}
+          multiple={field.type === "files"}
+          accept={accept}
+          onPick={onPickFiles}
+        />
+      ) : null}
+    </div>
+  );
 }

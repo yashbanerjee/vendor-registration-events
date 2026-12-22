@@ -25,6 +25,13 @@ import { ACTIVE_CONTRACTOR } from "../common/active-vendor";
 import { randomToken, sha256 } from "../common/crypto";
 import { decodeCursor, encodeCursor } from "../common/http";
 import {
+  chooseLockRevision,
+  fileEntries,
+  formLockBaseline,
+  revisionValues,
+  staffIdsForRevisions,
+} from "../common/form-baseline";
+import {
   latestDocumentsByAssignmentField,
   withLatestFileAnswers,
 } from "../common/latest-files";
@@ -1228,6 +1235,156 @@ export class WorkflowService {
     return this.get(user, id);
   }
 
+  /** Organizer removes or replaces form files, then the contractor and reviewers are emailed. */
+  async saveFormDocuments(user: AuthContext, id: string, body: unknown) {
+    if (user.vendorId) throw new ForbiddenException("Only an organizer can change files on a submitted form.");
+    if (!user.permissions.includes("submissions.review")) {
+      throw new ForbiddenException("You do not have permission for this action.");
+    }
+    const input = z.object({
+      lockVersion: z.number().int().nonnegative(),
+      removedDocumentIds: z.array(z.string().uuid()).max(100).default([]),
+      uploads: z.array(z.object({
+        fieldId: z.string().uuid(),
+        documentId: z.string().uuid(),
+        filename: z.string().min(1).max(180),
+      })).max(100).default([]),
+    }).parse(body);
+    if (!input.removedDocumentIds.length && !input.uploads.length) {
+      throw new ConflictException("Remove or upload a file before saving.");
+    }
+    await this.tenant.transaction(user.organizationId, async (tx) => {
+      const assignment = await this.load(tx, user, id);
+      if (assignment.status === "REVOKED" || assignment.status === "WITHDRAWN") {
+        throw new ConflictException("This form can no longer be changed.");
+      }
+      const schema = formSchemaDefinition.parse(assignment.formVersion.schema);
+      const fileFields = new Map(schema.fields.filter((field) => ["file", "files", "image", "reupload"].includes(field.type)).map((field) => [field.id, field]));
+      const submission = await this.ensureSubmission(tx, assignment.organizationId, assignment.id);
+      const latestFiles = await latestDocumentsByAssignmentField(tx, user.organizationId, [assignment.id]);
+      const values = withLatestFileAnswers(schema, this.currentValues(assignment), latestFiles, assignment.id);
+      const removed = new Set(input.removedDocumentIds);
+      const removedLabels: string[] = [];
+      const uploadedLabels: string[] = [];
+
+      if (removed.size) {
+        const documents = await tx.document.findMany({
+          where: {
+            id: { in: [...removed] },
+            organizationId: user.organizationId,
+            assignmentId: assignment.id,
+            vendorId: assignment.vendorId,
+            deletedAt: null,
+          },
+          select: { id: true, fieldId: true },
+        });
+        if (documents.length !== removed.size) throw new ConflictException("A file to remove was not found on this form.");
+        for (const field of fileFields.values()) {
+          const current = fileEntries(values[field.id]);
+          const removing = current.filter((file) => file.documentId && removed.has(file.documentId));
+          if (!removing.length) continue;
+          removedLabels.push(field.label);
+          if (field.type === "files") {
+            const kept = current.filter((file) => !file.documentId || !removed.has(file.documentId));
+            if (kept.length) values[field.id] = kept;
+            else delete values[field.id];
+            await tx.document.updateMany({
+              where: { id: { in: removing.map((file) => file.documentId) }, organizationId: user.organizationId },
+              data: { status: "ARCHIVED", archivedAt: new Date() },
+            });
+          } else {
+            delete values[field.id];
+            await tx.document.updateMany({
+              where: {
+                organizationId: user.organizationId,
+                assignmentId: assignment.id,
+                fieldId: field.id,
+                deletedAt: null,
+                status: { in: ["AVAILABLE", "REPLACED"] },
+              },
+              data: { status: "ARCHIVED", archivedAt: new Date() },
+            });
+          }
+        }
+      }
+
+      for (const upload of input.uploads) {
+        const field = fileFields.get(upload.fieldId);
+        if (!field) throw new ConflictException("That field does not accept files.");
+        const document = await tx.document.findFirst({
+          where: {
+            id: upload.documentId,
+            organizationId: user.organizationId,
+            assignmentId: assignment.id,
+            vendorId: assignment.vendorId,
+            fieldId: upload.fieldId,
+            status: "AVAILABLE",
+            deletedAt: null,
+          },
+        });
+        if (!document) throw new ConflictException("An uploaded file was not found on this form.");
+        const entry = { documentId: upload.documentId, filename: upload.filename };
+        if (field.type === "files") {
+          const current = fileEntries(values[field.id]).filter((file) => file.documentId !== upload.documentId);
+          values[field.id] = [...current, entry];
+        } else {
+          values[field.id] = entry;
+        }
+        uploadedLabels.push(field.label);
+      }
+
+      const revision = await this.appendRevision(tx, assignment, submission.id, values, user.id);
+      const updated = await tx.formAssignment.updateMany({
+        where: { id, lockVersion: input.lockVersion },
+        data: { lockVersion: { increment: 1 } },
+      });
+      if (updated.count !== 1) throw new ConflictException("This record was updated by someone else. Reload and try again.");
+
+      const stand = this.assignmentStands(assignment)[0];
+      const standLabel = stand?.standNumber
+        ? `stand ${stand.standNumber}${stand.sponsorCompanyName ? ` (${stand.sponsorCompanyName})` : ""}`
+        : "";
+      const removedText = [...new Set(removedLabels)].join(", ");
+      const uploadedText = [...new Set(uploadedLabels)].join(", ");
+      const changeText = [
+        removedText ? `removed: ${removedText}` : "",
+        uploadedText ? `uploaded: ${uploadedText}` : "",
+      ].filter(Boolean).join("; ");
+      if (!assignment.vendor.hidden) {
+        await this.notifyReviewers(tx, user.organizationId, {
+          idempotencyKey: `form-documents:${revision.id}`,
+          link: `/admin/reviews/${assignment.id}`,
+          assignmentId: assignment.id,
+          vendorEmail: assignment.vendor.email,
+          vendorUserId: assignment.vendor.users[0]?.id,
+          vars: {
+            companyName: assignment.vendor.companyName,
+            formName: assignment.formVersion.template.name,
+            exhibitionName: assignment.exhibition.name,
+            subjectLine: `Form files updated for ${assignment.vendor.companyName}${stand?.standNumber ? ` · ${stand.standNumber}` : ""}`,
+            bodyText: `${assignment.vendor.companyName} form files were updated on ${assignment.formVersion.template.name} for ${assignment.exhibition.name}${standLabel ? ` · ${standLabel}` : ""} (${changeText}).`,
+            vendorSubjectLine: `Please check your form files – ${assignment.exhibition.name}${stand?.standNumber ? ` · ${stand.standNumber}` : ""}`,
+            vendorBodyText: removedText
+              ? `Dear ${assignment.vendor.companyName},\n\nThe organizer updated files on ${assignment.formVersion.template.name}${standLabel ? ` (${standLabel})` : ""}.\n\nThese files were removed and need to be uploaded again: ${removedText}.${uploadedText ? `\n\nThese files were uploaded for you: ${uploadedText}.` : ""}\n\nOpen your contractor portal, upload the missing files, and submit the form again.`
+              : `Dear ${assignment.vendor.companyName},\n\nThe organizer uploaded files on ${assignment.formVersion.template.name}${standLabel ? ` (${standLabel})` : ""}: ${uploadedText}.\n\nYou can review them in your contractor portal.`,
+          },
+        });
+      }
+      await this.audit.record(tx, {
+        organizationId: user.organizationId,
+        actorId: user.id,
+        actorRole: user.roles.join(","),
+        action: "submission.documents_updated",
+        resourceType: "submission_revision",
+        resourceId: revision.id,
+        vendorId: assignment.vendorId,
+        newValue: { assignmentId: id, removed: removedLabels, uploaded: uploadedLabels },
+      });
+    }, { timeout: 25_000, maxWait: 10_000 });
+    await this.kickMailQueue(10);
+    return this.get(user, id);
+  }
+
   async submissions(user: AuthContext) {
     this.assertCanRead(user);
     if (user.vendorId) throw new ForbiddenException("Vendors cannot open the submissions list.");
@@ -2048,38 +2205,13 @@ export class WorkflowService {
     return {};
   }
 
-  private revisionValues(data: unknown): Record<string, unknown> {
-    if (data && typeof data === "object" && !Array.isArray(data)) return data as Record<string, unknown>;
-    return {};
-  }
-
-  /** Answers from the last real submit. Later drafts can fill gaps without moving that baseline. */
-  private pickBaseline<T extends { createdAt: Date; revisionNumber: number }>(
-    revisions: T[],
-    submittedAt: Date | null,
-  ): T | undefined {
-    if (!revisions.length) return undefined;
-    const ordered = [...revisions].sort((a, b) => a.revisionNumber - b.revisionNumber);
-    if (!submittedAt) return ordered.at(-1);
-    const cutoff = submittedAt.getTime() + 2000;
-    let chosen = ordered[0];
-    for (const revision of ordered) {
-      if (revision.createdAt.getTime() <= cutoff) chosen = revision;
-    }
-    return chosen;
-  }
-
+  /** Answers the contractor is locked against. An organizer document save after submit becomes the new baseline. */
   private async baselineValues(
     tx: Tx,
     assignment: { submittedAt: Date | null; submission: { id: string } | null },
   ): Promise<Record<string, unknown>> {
     if (!assignment.submission) return {};
-    const revisions = await tx.submissionRevision.findMany({
-      where: { submissionId: assignment.submission.id },
-      orderBy: { revisionNumber: "asc" },
-      select: { data: true, createdAt: true, revisionNumber: true },
-    });
-    return this.revisionValues(this.pickBaseline(revisions, assignment.submittedAt)?.data);
+    return formLockBaseline(tx, assignment.submission.id, assignment.submittedAt);
   }
 
   private async baselineMap(
@@ -2095,8 +2227,9 @@ export class WorkflowService {
     const revisions = await tx.submissionRevision.findMany({
       where: { submissionId: { in: [...new Set(relevant.map((assignment) => assignment.submission!.id))] } },
       orderBy: { revisionNumber: "asc" },
-      select: { submissionId: true, data: true, createdAt: true, revisionNumber: true },
+      select: { submissionId: true, data: true, createdAt: true, revisionNumber: true, createdById: true },
     });
+    const staffIds = await staffIdsForRevisions(tx, revisions);
     const bySubmission = new Map<string, typeof revisions>();
     for (const revision of revisions) {
       const list = bySubmission.get(revision.submissionId) ?? [];
@@ -2104,8 +2237,8 @@ export class WorkflowService {
       bySubmission.set(revision.submissionId, list);
     }
     for (const assignment of relevant) {
-      const chosen = this.pickBaseline(bySubmission.get(assignment.submission!.id) ?? [], assignment.submittedAt);
-      result.set(assignment.id, this.revisionValues(chosen?.data));
+      const chosen = chooseLockRevision(bySubmission.get(assignment.submission!.id) ?? [], assignment.submittedAt, staffIds);
+      result.set(assignment.id, revisionValues(chosen?.data));
     }
     return result;
   }

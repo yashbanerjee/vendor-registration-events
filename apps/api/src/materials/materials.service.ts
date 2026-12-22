@@ -1,6 +1,7 @@
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { materialSpecificationDownloadFilename } from "@vmp/shared";
 import type { AuthContext } from "../common/auth";
 import { ACTIVE_CONTRACTOR } from "../common/active-vendor";
 import { AuditService } from "../audit/audit.service";
@@ -85,7 +86,7 @@ export class MaterialsService {
       if (!vendor) throw new NotFoundException();
       return this.ensureRow(tx, user.organizationId, vendorId);
     });
-    return { data: this.presentVendor(row) };
+    return { data: await this.presentVendorDownload(user, row) };
   }
 
   async uploadMine(user: AuthContext, file: Upload | undefined) {
@@ -123,7 +124,7 @@ export class MaterialsService {
       return updated;
     });
     await this.flush();
-    return { data: this.presentVendor(row) };
+    return { data: await this.presentVendorDownload(user, row) };
   }
 
   async requestReupload(user: AuthContext, id: string, note: string, files: Upload[]) {
@@ -245,21 +246,43 @@ export class MaterialsService {
           organizationId: user.organizationId,
           ...(user.vendorId ? { vendorId: user.vendorId } : {}),
         },
+        include: {
+          vendor: {
+            select: {
+              companyName: true,
+              standNumber: true,
+              sponsorCompanyName: true,
+              stands: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], select: { standNumber: true, sponsorCompanyName: true } },
+            },
+          },
+        },
       });
       if (!found?.storageKey) throw new NotFoundException("This material specification sheet is not available.");
       return found;
     });
     if (!user.vendorId) await this.markOpened(user, row.id);
-    return this.readStored(user.organizationId, row.storageKey, row.filename, row.mimeType);
+    return this.readStored(user.organizationId, row.storageKey, this.sheetDownloadName(row.vendor, row.filename), row.mimeType);
   }
 
   async downloadMine(user: AuthContext) {
     const vendorId = this.requireVendor(user);
     const row = await this.tenant.transaction(user.organizationId, (tx) =>
-      tx.materialSpecification.findFirst({ where: { organizationId: user.organizationId, vendorId } }),
+      tx.materialSpecification.findFirst({
+        where: { organizationId: user.organizationId, vendorId },
+        include: {
+          vendor: {
+            select: {
+              companyName: true,
+              standNumber: true,
+              sponsorCompanyName: true,
+              stands: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], select: { standNumber: true, sponsorCompanyName: true } },
+            },
+          },
+        },
+      }),
     );
     if (!row?.storageKey) throw new NotFoundException("This material specification sheet is not available.");
-    return this.readStored(user.organizationId, row.storageKey, row.filename, row.mimeType);
+    return this.readStored(user.organizationId, row.storageKey, this.sheetDownloadName(row.vendor, row.filename), row.mimeType);
   }
 
   async downloadAttachment(user: AuthContext, id: string) {
@@ -340,17 +363,46 @@ export class MaterialsService {
     adminNote: string;
     uploadedAt: Date | null;
     attachments: { id: string; filename: string; mimeType: string }[];
-  }) {
+  }, downloadFilename = row.filename) {
     return {
       id: row.id,
       status: row.status,
       filename: row.filename,
+      downloadFilename,
       mimeType: row.mimeType,
       adminNote: row.adminNote,
       uploadedAt: row.uploadedAt?.toISOString() ?? null,
       needsUpload: row.status !== "SUBMITTED",
       attachments: row.attachments.map((file) => ({ id: file.id, filename: file.filename, mimeType: file.mimeType })),
     };
+  }
+
+  private async presentVendorDownload(
+    user: AuthContext,
+    row: {
+      id: string;
+      vendorId: string;
+      status: string;
+      filename: string;
+      mimeType: string;
+      adminNote: string;
+      uploadedAt: Date | null;
+      attachments: { id: string; filename: string; mimeType: string }[];
+    },
+  ) {
+    const vendor = await this.tenant.transaction(user.organizationId, (tx) =>
+      tx.vendor.findFirst({
+        where: { id: row.vendorId, organizationId: user.organizationId },
+        select: {
+          companyName: true,
+          standNumber: true,
+          sponsorCompanyName: true,
+          stands: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], select: { standNumber: true, sponsorCompanyName: true } },
+        },
+      }),
+    );
+    const downloadFilename = vendor && row.filename ? this.sheetDownloadName(vendor, row.filename) : row.filename;
+    return this.presentVendor(row, downloadFilename);
   }
 
   private async ensureRow(tx: Tx, organizationId: string, vendorId: string) {
@@ -398,6 +450,24 @@ export class MaterialsService {
       sizeBytes: file.size,
       checksum: createHash("sha256").update(file.buffer).digest("hex"),
     };
+  }
+
+  private sheetDownloadName(
+    vendor: {
+      companyName: string;
+      standNumber: string;
+      sponsorCompanyName: string;
+      stands: { standNumber: string; sponsorCompanyName: string }[];
+    },
+    filename: string,
+  ) {
+    const first = vendor.stands[0];
+    return materialSpecificationDownloadFilename({
+      sponsor: first?.sponsorCompanyName || vendor.sponsorCompanyName,
+      stand: first?.standNumber || vendor.standNumber,
+      company: vendor.companyName,
+      filename,
+    });
   }
 
   private async readStored(organizationId: string, storageKey: string, filename: string, mimeType: string) {

@@ -112,9 +112,44 @@ export function powerOrderDownloadFilename(input: {
   contractor?: string | null;
   filename?: string | null;
 }) {
-  const original = safePart(input.filename || "") || "filled.pdf";
-  const base = original.replace(/\.pdf$/i, "") || "filled";
-  const parts = [input.sponsor, input.stand, input.contractor]
+  return requirementDownloadFilename({
+    sponsor: input.sponsor,
+    stand: input.stand,
+    company: input.contractor,
+    filename: input.filename,
+    fallback: "filled",
+  });
+}
+
+/**
+ * Download name for a material specification PDF:
+ * `first sponsor name_stand number_company name_file name.pdf`
+ */
+export function materialSpecificationDownloadFilename(input: {
+  sponsor?: string | null;
+  stand?: string | null;
+  company?: string | null;
+  filename?: string | null;
+}) {
+  return requirementDownloadFilename({
+    sponsor: input.sponsor,
+    stand: input.stand,
+    company: input.company,
+    filename: input.filename,
+    fallback: "material-specification",
+  });
+}
+
+function requirementDownloadFilename(input: {
+  sponsor?: string | null;
+  stand?: string | null;
+  company?: string | null;
+  filename?: string | null;
+  fallback: string;
+}) {
+  const original = safePart(input.filename || "") || `${input.fallback}.pdf`;
+  const base = original.replace(/\.pdf$/i, "") || input.fallback;
+  const parts = [input.sponsor, input.stand, input.company]
     .map((part) => safePart(part || ""))
     .filter(Boolean);
   const name = [...parts, base].join("_");

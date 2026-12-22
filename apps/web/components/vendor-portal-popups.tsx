@@ -28,6 +28,7 @@ export type MaterialSpecification = {
   id: string;
   status: string;
   filename: string;
+  downloadFilename?: string;
   mimeType: string;
   adminNote: string;
   uploadedAt: string | null;
@@ -555,7 +556,7 @@ export function MaterialSpecificationCard() {
       {spec.filename ? (
         <p className="mt-3 text-sm">
           Current file:{" "}
-          <button type="button" className="underline" onClick={() => void download("/my/material-specification/file?disposition=attachment", spec.filename)}>
+          <button type="button" className="underline" onClick={() => void download("/my/material-specification/file?disposition=attachment", spec.downloadFilename || spec.filename)}>
             {spec.filename}
           </button>
         </p>

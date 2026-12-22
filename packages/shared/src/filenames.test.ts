@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { contractorZipDownloadFilename, matchStandFromFilename, powerOrderDownloadFilename } from "./filenames";
+import { contractorZipDownloadFilename, matchStandFromFilename, materialSpecificationDownloadFilename, powerOrderDownloadFilename } from "./filenames";
 
 test("power order download names follow sponsor_stand_contractor_file.pdf", () => {
   assert.equal(
@@ -44,6 +44,18 @@ test("matchStandFromFilename falls back to sponsor name when stand code is absen
   ];
   const matched = matchStandFromFilename("Electrical_PowerSupply_Delta.pdf", stands);
   assert.equal(matched?.standNumber, "TE-P06");
+});
+
+test("material specification download names follow first sponsor_stand_company_file.pdf", () => {
+  assert.equal(
+    materialSpecificationDownloadFilename({
+      sponsor: "Tamimi Energy",
+      stand: "H1-G01",
+      company: "event concept",
+      filename: "Material Spec.pdf",
+    }),
+    "Tamimi Energy_H1-G01_event concept_Material Spec.pdf",
+  );
 });
 
 test("contractor zip names follow sponsor_stand_contractor.zip", () => {

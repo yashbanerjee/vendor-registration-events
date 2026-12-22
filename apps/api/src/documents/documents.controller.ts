@@ -71,7 +71,7 @@ export class DocumentsController {
   @UseInterceptors(FileInterceptor("file", { storage: memoryStorage(), limits: { fileSize: 1_073_741_824 } }))
   upload(@Req() request: AuthedRequest, @UploadedFile() file: { buffer: Buffer; originalname: string; mimetype: string; size: number }, @Body() body: unknown) {
     const user = request.user!;
-    if (!user.vendorId && !user.permissions.includes(PERMISSIONS.documentsWrite)) {
+    if (!user.vendorId && !user.permissions.includes(PERMISSIONS.documentsWrite) && !user.permissions.includes(PERMISSIONS.submissionsReview)) {
       throw new ForbiddenException("You do not have permission for this action.");
     }
     return this.documents.upload(user, file, uploadFields.parse(body));

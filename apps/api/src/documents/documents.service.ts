@@ -11,6 +11,7 @@ import { OutboxProcessor, OutboxService } from "../jobs/jobs.service";
 import { effectiveSettings, parseStored } from "../platform/org-settings";
 import { TenantService, type Tx } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
+import { formLockBaseline } from "../common/form-baseline";
 import { resolveLatestDocumentId } from "../common/latest-files";
 import { cellText } from "../platform/review-export";
 import { fileMatchesAccept, isPreviewableMime, mimeForFilename, scanBuffer } from "./scan";
@@ -33,7 +34,7 @@ export class DocumentsService {
     file: { buffer: Buffer; originalname: string; mimetype: string; size: number } | undefined,
     fields: { vendorId?: string; assignmentId?: string; fieldId?: string; category?: string },
   ) {
-    if (!user.vendorId && !user.permissions.includes("documents.write")) {
+    if (!user.vendorId && !user.permissions.includes("documents.write") && !user.permissions.includes("submissions.review")) {
       throw new ForbiddenException("You do not have permission for this action.");
     }
     if (!file) throw new ConflictException("Choose a file to upload.");
@@ -94,20 +95,9 @@ export class DocumentsService {
           const field = schema.fields.find((item) => item.id === fields.fieldId);
           if (!field || !["file", "files", "image", "reupload"].includes(field.type)) throw new ConflictException("That field does not accept files.");
           if (user.vendorId && completingMissing) {
-            const revisions = assignment.submission
-              ? await tx.submissionRevision.findMany({
-                  where: { submissionId: assignment.submission.id },
-                  orderBy: { revisionNumber: "asc" },
-                  select: { data: true, createdAt: true },
-                })
-              : [];
-            const cutoff = assignment.submittedAt ? assignment.submittedAt.getTime() + 2000 : Number.POSITIVE_INFINITY;
-            const baseline = revisions.reduce<(typeof revisions)[number] | undefined>((chosen, revision) => {
-              if (!chosen) return revision;
-              return revision.createdAt.getTime() <= cutoff ? revision : chosen;
-            }, undefined);
-            const raw = baseline?.data ?? assignment.submission?.revisions[0]?.data;
-            const values = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+            const values = assignment.submission
+              ? await formLockBaseline(tx, assignment.submission.id, assignment.submittedAt)
+              : {};
             const answer = fieldAnswers(schema, values).find((item) => item.id === field.id);
             if (!answer || answer.filled) throw new ConflictException("This file was already submitted and cannot be replaced.");
           }

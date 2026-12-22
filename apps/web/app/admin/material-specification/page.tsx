@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { materialSpecificationDownloadFilename } from "@vmp/shared";
 import { ApiError, api, download } from "@/lib/api";
 import { expandRowsByStand } from "@/lib/stands";
 import { formatDate } from "@/lib/utils";
@@ -121,7 +122,16 @@ export default function MaterialSpecificationPage() {
         window.open(`/api/v1/material-specifications/${row.id}/file`, "_blank", "noopener,noreferrer");
         await refresh();
       } else {
-        await download(`/material-specifications/${row.id}/file?disposition=attachment`, row.filename);
+        const first = row.vendor.stands?.[0];
+        await download(
+          `/material-specifications/${row.id}/file?disposition=attachment`,
+          materialSpecificationDownloadFilename({
+            sponsor: first?.sponsorCompanyName || row.vendor.sponsorCompanyName,
+            stand: first?.standNumber || row.vendor.standNumber,
+            company: row.vendor.companyName,
+            filename: row.filename,
+          }),
+        );
         await refresh();
       }
     } catch (caught) {
