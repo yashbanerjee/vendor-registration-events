@@ -8,7 +8,7 @@ import nodemailer from "nodemailer";
 import { z } from "zod";
 import { StorageService } from "../storage/storage.service";
 import { cellText, columnTitles, fileRefs, safeSegment, sheetTitle, uniqueName } from "./review-export";
-import { buildContractorReport, contractorStatusLabel, DESIGN_RECEIVED } from "./contractor-report";
+import { approvedDesignStandKeys, buildContractorReport, contractorStatusLabel, DESIGN_RECEIVED } from "./contractor-report";
 import { rowsToXlsx } from "./xlsx-export";
 import type { AuthContext } from "../common/auth";
 import { decryptString, safeEqualText } from "../common/crypto";
@@ -388,12 +388,31 @@ export class PlatformService {
             vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
           },
         });
+        const approvedDesigns = await tx.document.findMany({
+          where: {
+            organizationId: user.organizationId,
+            deletedAt: null,
+            status: "AVAILABLE",
+            designApprovedAt: { not: null },
+            vendor: ACTIVE_CONTRACTOR,
+          },
+          select: {
+            vendor: {
+              select: {
+                standNumber: true,
+                stands: { select: { standNumber: true } },
+              },
+            },
+            assignment: { select: { vendorStand: { select: { standNumber: true } } } },
+          },
+        });
         const origin = env().WEB_ORIGIN.replace(/\/$/, "");
         const downloadOrigin = /localhost|127\.0\.0\.1/i.test(origin) ? "https://iktva.raa-controldeck.com" : origin;
         const report = await buildContractorReport({
           orgName: org?.name || "Contractor portal",
           vendors,
           assignments,
+          approvedStandKeys: approvedDesignStandKeys(approvedDesigns),
           downloadOrigin,
         });
         return report.buffer;

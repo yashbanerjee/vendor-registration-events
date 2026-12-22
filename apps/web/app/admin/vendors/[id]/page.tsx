@@ -51,6 +51,7 @@ export default function VendorProfilePage() {
   const [nextFormId, setNextFormId] = useState("");
   const [nextExhibitionId, setNextExhibitionId] = useState("");
   const [removing, setRemoving] = useState(false);
+  const [removingStand, setRemovingStand] = useState<string | null>(null);
   const query = useQuery({ queryKey: ["vendor", params.id], queryFn: () => api<Profile>(`/vendors/${params.id}`) });
   const vendor = query.data?.data;
   const current = vendor?.assignments.find((assignment) => assignment.status !== "REVOKED");
@@ -81,6 +82,22 @@ export default function VendorProfilePage() {
     onSuccess: () => router.push("/admin/vendors"),
     onError: (caught) => setError(caught instanceof ApiError ? caught.message : archived ? "Could not permanently delete the contractor." : "Could not archive the contractor."),
   });
+  const removeStand = useMutation({
+    mutationFn: (standNumber: string) => api<{ data: { standNumber: string; contractorDeleted: boolean } }>("/vendors/stands/delete", {
+      method: "POST",
+      body: JSON.stringify({ vendorId: vendor?.id, standNumber }),
+    }),
+    onSuccess: async (result) => {
+      setRemovingStand(null);
+      if (result.data.contractorDeleted) {
+        router.push("/admin/vendors");
+        return;
+      }
+      setNotice(`Stand ${result.data.standNumber} deleted.`);
+      await client.invalidateQueries({ queryKey: ["vendor", params.id] });
+    },
+    onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not delete the stand."),
+  });
   if (!vendor) {
     return <LoadingState label="Loading contractor…" description="Opening this contractor profile." />;
   }
@@ -106,7 +123,7 @@ export default function VendorProfilePage() {
           <h2 className="section-title">Assignments</h2>
           <div className="table-wrap">
             <table className="data">
-              <thead><tr><th>Stand</th><th>Exhibition</th><th>Form</th><th>Status</th></tr></thead>
+              <thead><tr><th>Stand</th><th>Exhibition</th><th>Form</th><th>Status</th><th></th></tr></thead>
               <tbody>
                 {assignments.rows.map((assignment) => (
                   <tr key={assignment.id}>
@@ -118,6 +135,11 @@ export default function VendorProfilePage() {
                     <td>{formatBrandName(assignment.exhibition.name)}</td>
                     <td data-label="Form"><Link className="underline" href={`/admin/reviews/${assignment.id}`}>{assignment.formVersion.template.name} v{assignment.formVersion.versionNumber}</Link></td>
                     <td data-label="Status"><StatusBadge status={assignment.status} /></td>
+                    <td data-label="Delete">
+                      {can("vendors.write") && !archived && assignment.vendorStand && assignment.status !== "REVOKED" ? (
+                        <Button size="sm" variant="danger" onClick={() => { setError(""); setRemovingStand(assignment.vendorStand!.standNumber); }}>Delete stand</Button>
+                      ) : null}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -198,6 +220,18 @@ export default function VendorProfilePage() {
           <ModalActions>
             <Button type="button" onClick={() => setRemoving(false)}>Cancel</Button>
             <Button type="submit" variant="danger" disabled={remove.isPending}>{archived ? "Permanently delete" : "Archive"}</Button>
+          </ModalActions>
+        </form>
+      </Modal>
+      <Modal open={Boolean(removingStand)} title="Delete stand" onClose={() => setRemovingStand(null)}>
+        <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); if (removingStand) removeStand.mutate(removingStand); }}>
+          <ErrorNote message={error} />
+          <p className="text-sm">
+            Delete stand {removingStand}? This removes the stand and its form. If it is the contractor&apos;s only stand, the contractor account is deleted too.
+          </p>
+          <ModalActions>
+            <Button type="button" onClick={() => setRemovingStand(null)}>Cancel</Button>
+            <Button type="submit" variant="danger" disabled={removeStand.isPending}>Delete stand</Button>
           </ModalActions>
         </form>
       </Modal>

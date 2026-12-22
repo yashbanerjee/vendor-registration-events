@@ -185,9 +185,10 @@ function VendorActions({
   onCopyLink,
   onChange,
   onDelete,
+  onDeleteStand,
   archived = false,
 }: {
-  vendor: Vendor;
+  vendor: VendorStandRow;
   sending: boolean;
   reminding: boolean;
   copying: boolean;
@@ -197,6 +198,7 @@ function VendorActions({
   onCopyLink: (vendor: Vendor) => void;
   onChange: (vendor: Vendor) => void;
   onDelete: (vendor: Vendor) => void;
+  onDeleteStand: (vendor: VendorStandRow) => void;
 }) {
   const anchorRef = useRef<HTMLSpanElement>(null);
   const can = useCan();
@@ -264,6 +266,9 @@ function VendorActions({
                 </button>
                 <button type="button" role="menuitem" className="block w-full rounded px-2 py-1.5 text-left text-sm hover:bg-secondary" onClick={() => { setMenu(null); onChange(vendor); }}>Change form</button>
               </>
+            ) : null}
+            {canDelete && !archived && vendor.standNumber ? (
+              <button type="button" role="menuitem" className="block w-full rounded px-2 py-1.5 text-left text-sm text-danger hover:bg-secondary" onClick={() => { setMenu(null); onDeleteStand(vendor); }}>Delete stand</button>
             ) : null}
             {canDelete ? (
               <button type="button" role="menuitem" className="block w-full rounded px-2 py-1.5 text-left text-sm text-danger hover:bg-secondary" onClick={() => { setMenu(null); onDelete(vendor); }}>{archived ? "Permanently delete" : "Archive"}</button>
@@ -353,6 +358,7 @@ export default function VendorsPage() {
   const [nextFormId, setNextFormId] = useState("");
   const [nextExhibitionId, setNextExhibitionId] = useState("");
   const [removing, setRemoving] = useState<Vendor | null>(null);
+  const [removingStand, setRemovingStand] = useState<VendorStandRow | null>(null);
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
   const [bulkFormId, setBulkFormId] = useState("");
   const [bulkExhibitionId, setBulkExhibitionId] = useState("");
@@ -501,6 +507,22 @@ export default function VendorsPage() {
       await refresh();
     },
     onError: (caught) => setError(caught instanceof ApiError ? caught.message : showArchived ? "Could not permanently delete the contractor." : "Could not archive the contractor."),
+  });
+  const removeStand = useMutation({
+    mutationFn: (row: VendorStandRow) => api<{ data: { standNumber: string; contractorDeleted: boolean } }>("/vendors/stands/delete", {
+      method: "POST",
+      body: JSON.stringify({ vendorId: row.id, standNumber: row.standNumber }),
+    }),
+    onSuccess: async (result) => {
+      const standNumber = result.data.standNumber;
+      setRemovingStand(null);
+      setError("");
+      setNotice(result.data.contractorDeleted
+        ? `Stand ${standNumber} deleted. The contractor account was removed because it had no other stands.`
+        : `Stand ${standNumber} deleted.`);
+      await refresh();
+    },
+    onError: (caught) => setError(caught instanceof ApiError ? caught.message : "Could not delete the stand."),
   });
   const createRegistrationLink = useMutation({
     mutationFn: () =>
@@ -743,6 +765,7 @@ export default function VendorsPage() {
             }}
             onChange={(row) => { setError(""); const current = row.assignments[0]; setNextFormId(current?.formVersion.id ?? ""); setNextExhibitionId(current?.exhibitionId ?? ""); setChanging(row); }}
             onDelete={(row) => { setError(""); setRemoving(row); }}
+            onDeleteStand={(row) => { setError(""); setRemovingStand(row); }}
             archived={showArchived}
           />
         );
@@ -991,6 +1014,18 @@ export default function VendorsPage() {
           <ModalActions>
             <Button type="button" onClick={() => setRemoving(null)}>Cancel</Button>
             <Button type="submit" variant="danger" disabled={remove.isPending}>{showArchived ? "Permanently delete" : "Archive"}</Button>
+          </ModalActions>
+        </form>
+      </Modal>
+      <Modal open={Boolean(removingStand)} title="Delete stand" onClose={() => setRemovingStand(null)}>
+        <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); if (removingStand) removeStand.mutate(removingStand); }}>
+          <ErrorNote message={error} />
+          <p className="text-sm">
+            Delete stand {removingStand?.standNumber}? This removes the stand and its form. If it is the contractor&apos;s only stand, the contractor account is deleted too.
+          </p>
+          <ModalActions>
+            <Button type="button" onClick={() => setRemovingStand(null)}>Cancel</Button>
+            <Button type="submit" variant="danger" disabled={removeStand.isPending}>Delete stand</Button>
           </ModalActions>
         </form>
       </Modal>

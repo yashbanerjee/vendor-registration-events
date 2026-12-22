@@ -8,7 +8,7 @@
 import os from "node:os";
 import path from "node:path";
 import { PrismaClient } from "@prisma/client";
-import { buildContractorReport } from "../src/platform/contractor-report";
+import { approvedDesignStandKeys, buildContractorReport } from "../src/platform/contractor-report";
 
 const databaseUrl = `${(process.env.DATABASE_URL ?? "").split("?")[0]}?connect_timeout=90&pool_timeout=90&connection_limit=1`;
 const prisma = new PrismaClient({ datasources: { db: { url: databaseUrl } } });
@@ -59,7 +59,26 @@ async function main() {
         },
       });
 
-      return { org, vendors, assignments };
+      const approvedDesigns = await tx.document.findMany({
+        where: {
+          organizationId: org.id,
+          deletedAt: null,
+          status: "AVAILABLE",
+          designApprovedAt: { not: null },
+          vendor: { archivedAt: null, hidden: false, status: { not: "ARCHIVED" } },
+        },
+        select: {
+          vendor: {
+            select: {
+              standNumber: true,
+              stands: { select: { standNumber: true } },
+            },
+          },
+          assignment: { select: { vendorStand: { select: { standNumber: true } } } },
+        },
+      });
+
+      return { org, vendors, assignments, approvedDesigns };
     },
     { timeout: 120_000 },
   );
@@ -68,6 +87,7 @@ async function main() {
     orgName: data.org.name,
     vendors: data.vendors,
     assignments: data.assignments,
+    approvedStandKeys: approvedDesignStandKeys(data.approvedDesigns),
     generatedAt,
     downloadOrigin: "https://iktva.raa-controldeck.com",
   });

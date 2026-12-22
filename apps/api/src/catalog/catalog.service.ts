@@ -2,7 +2,7 @@ import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundExce
 import { Prisma } from "@prisma/client";
 import { createHash, randomInt, randomUUID } from "node:crypto";
 import { Algorithm, hash as argonHash } from "@node-rs/argon2";
-import { assertTransition, fieldAnswers, formatBrandName, formSchemaDefinition, PERMISSIONS, type FormField, type FormSchemaDefinition } from "@vmp/shared";
+import { assertTransition, fieldAnswers, filenameMentionsStand, formatBrandName, formSchemaDefinition, normalizeStandKey, PERMISSIONS, type FormField, type FormSchemaDefinition } from "@vmp/shared";
 import { z } from "zod";
 import type { AuthContext } from "../common/auth";
 import { ACTIVE_CONTRACTOR } from "../common/active-vendor";
@@ -17,6 +17,7 @@ import { StorageService } from "../storage/storage.service";
 import { WorkflowService } from "../workflow/workflow.service";
 import {
   findStandConflicts,
+  flattenedDetails,
   normalizeStands,
   replaceVendorStands,
   standTakenMessage,
@@ -579,8 +580,134 @@ export class CatalogService {
         });
       }
       return vendors.length;
-    });
+    }, { timeout: 90_000, maxWait: 10_000 });
     return { data: { deleted: result } };
+  }
+
+  async deleteVendorStand(user: AuthContext, body: unknown) {
+    const input = z.object({
+      vendorId: z.string().uuid(),
+      standNumber: z.string().trim().min(1).max(80),
+    }).parse(body);
+    const result = await this.tenant.transaction(user.organizationId, async (tx) => {
+      const vendor = await tx.vendor.findFirst({
+        where: { id: input.vendorId, organizationId: user.organizationId, archivedAt: null, status: { not: "ARCHIVED" } },
+        select: { id: true, companyName: true, standNumber: true },
+      });
+      if (!vendor) throw new NotFoundException();
+      const stands = await tx.vendorStand.findMany({
+        where: { organizationId: user.organizationId, vendorId: vendor.id },
+        orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+        select: { id: true, standNumber: true, sponsorCompanyName: true },
+      });
+      const wanted = normalizeStandKey(input.standNumber);
+      const stand = stands.find((row) => normalizeStandKey(row.standNumber) === wanted);
+      if (!stand && !(stands.length === 0 && normalizeStandKey(vendor.standNumber) === wanted)) {
+        throw new NotFoundException("That stand was not found.");
+      }
+      const remaining = stand ? stands.filter((row) => row.id !== stand.id) : [];
+      if (!remaining.length) {
+        await this.permanentlyDeleteVendor(tx, user.organizationId, vendor.id);
+        await this.audit.record(tx, {
+          organizationId: user.organizationId,
+          actorId: user.id,
+          actorRole: user.roles.join(","),
+          action: "vendor.stand_deleted",
+          resourceType: "vendor",
+          resourceId: vendor.id,
+          vendorId: vendor.id,
+          newValue: { standNumber: input.standNumber, contractorDeleted: true, companyName: vendor.companyName },
+        });
+        return { standNumber: input.standNumber, contractorDeleted: true };
+      }
+
+      const assignments = await tx.formAssignment.findMany({
+        where: { organizationId: user.organizationId, vendorId: vendor.id, vendorStandId: stand!.id },
+        select: { id: true },
+      });
+      await this.deleteAssignmentRecords(tx, user.organizationId, assignments.map((row) => row.id));
+      await this.deleteStandPowerFiles(tx, user.organizationId, vendor.id, stand!.standNumber);
+      await tx.vendorStand.delete({ where: { id: stand!.id } });
+      const flat = flattenedDetails({ stands: remaining });
+      await tx.vendor.update({
+        where: { id: vendor.id },
+        data: { standNumber: flat.standNumber, sponsorCompanyName: flat.sponsorCompanyName },
+      });
+      await this.audit.record(tx, {
+        organizationId: user.organizationId,
+        actorId: user.id,
+        actorRole: user.roles.join(","),
+        action: "vendor.stand_deleted",
+        resourceType: "vendor_stand",
+        resourceId: stand!.id,
+        vendorId: vendor.id,
+        newValue: { standNumber: stand!.standNumber, contractorDeleted: false },
+      });
+      return { standNumber: stand!.standNumber, contractorDeleted: false };
+    }, { timeout: 90_000, maxWait: 10_000 });
+    return { data: result };
+  }
+
+  private async deleteAssignmentRecords(tx: Prisma.TransactionClient, organizationId: string, assignmentIds: string[]) {
+    if (!assignmentIds.length) return;
+    const submissions = await tx.submission.findMany({
+      where: { organizationId, assignmentId: { in: assignmentIds } },
+      select: { id: true },
+    });
+    const submissionIds = submissions.map((row) => row.id);
+    const documents = await tx.document.findMany({
+      where: { organizationId, assignmentId: { in: assignmentIds } },
+      select: { id: true },
+    });
+    const documentIds = documents.map((row) => row.id);
+    await tx.correctionAttachment.deleteMany({ where: { organizationId, assignmentId: { in: assignmentIds } } });
+    await tx.invitation.deleteMany({ where: { organizationId, assignmentId: { in: assignmentIds } } });
+    if (submissionIds.length) {
+      await tx.correctionRequestField.deleteMany({
+        where: { correctionRequest: { submissionId: { in: submissionIds } } },
+      });
+      await tx.correctionRequest.deleteMany({ where: { organizationId, submissionId: { in: submissionIds } } });
+      await tx.reviewNote.deleteMany({ where: { organizationId, submissionId: { in: submissionIds } } });
+      await tx.submission.updateMany({
+        where: { id: { in: submissionIds } },
+        data: { currentRevisionId: null },
+      });
+      await tx.submissionRevision.deleteMany({ where: { organizationId, submissionId: { in: submissionIds } } });
+      await tx.submission.deleteMany({ where: { id: { in: submissionIds } } });
+    }
+    if (documentIds.length) {
+      await tx.documentRead.deleteMany({ where: { organizationId, documentId: { in: documentIds } } });
+      await tx.documentVersion.deleteMany({ where: { organizationId, documentId: { in: documentIds } } });
+      await tx.document.deleteMany({ where: { id: { in: documentIds } } });
+    }
+    await tx.assignmentRead.deleteMany({ where: { organizationId, assignmentId: { in: assignmentIds } } });
+    await tx.shareLink.deleteMany({ where: { organizationId, assignmentId: { in: assignmentIds } } });
+    await tx.formAssignment.deleteMany({ where: { id: { in: assignmentIds } } });
+  }
+
+  private async deleteStandPowerFiles(tx: Prisma.TransactionClient, organizationId: string, vendorId: string, standNumber: string) {
+    const returns = await tx.exhibitionFormReturn.findMany({
+      where: { organizationId, vendorId },
+      select: {
+        id: true,
+        filename: true,
+        files: { select: { id: true, name: true, filename: true } },
+      },
+    });
+    for (const row of returns) {
+      const fileIds = row.files
+        .filter((file) => filenameMentionsStand(file.filename, standNumber) || filenameMentionsStand(file.name, standNumber))
+        .map((file) => file.id);
+      if (fileIds.length) {
+        await tx.exhibitionFormFile.deleteMany({ where: { organizationId, id: { in: fileIds } } });
+      }
+      if (row.filename && filenameMentionsStand(row.filename, standNumber)) {
+        await tx.exhibitionFormReturn.update({
+          where: { id: row.id },
+          data: { filename: "", storageKey: "", mimeType: "", sizeBytes: 0, checksum: "", status: "AWAITING", submittedAt: null, uploadedAt: null },
+        });
+      }
+    }
   }
 
   private async permanentlyDeleteVendor(tx: Prisma.TransactionClient, organizationId: string, vendorId: string) {
