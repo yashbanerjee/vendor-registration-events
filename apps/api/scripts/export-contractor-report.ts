@@ -71,24 +71,27 @@ async function main() {
           })
         : [];
 
-      const approvedDesigns = await tx.document.findMany({
-        where: {
-          organizationId: org.id,
-          deletedAt: null,
-          status: "AVAILABLE",
-          designApprovedAt: { not: null },
-          vendor: { archivedAt: null, hidden: false, status: { not: "ARCHIVED" } },
-        },
-        select: {
-          vendor: {
-            select: {
-              standNumber: true,
-              stands: { select: { standNumber: true } },
+      const approvedDesigns = renderFieldIds.length
+        ? await tx.document.findMany({
+            where: {
+              organizationId: org.id,
+              deletedAt: null,
+              status: "AVAILABLE",
+              fieldId: { in: renderFieldIds },
+              designApprovedAt: { not: null },
+              vendor: { archivedAt: null, hidden: false, status: { not: "ARCHIVED" } },
             },
-          },
-          assignment: { select: { vendorStand: { select: { standNumber: true } } } },
-        },
-      });
+            select: {
+              vendor: {
+                select: {
+                  standNumber: true,
+                  stands: { select: { standNumber: true } },
+                },
+              },
+              assignment: { select: { vendorStand: { select: { standNumber: true } } } },
+            },
+          })
+        : [];
 
       return { org, vendors, submittedDesigns, approvedDesigns };
     },
@@ -100,6 +103,7 @@ async function main() {
     vendors: data.vendors,
     submittedStandKeys: approvedDesignStandKeys(data.submittedDesigns),
     approvedStandKeys: approvedDesignStandKeys(data.approvedDesigns),
+    approvedDesignCount: data.approvedDesigns.length,
     generatedAt,
     downloadOrigin: "https://iktva.raa-controldeck.com",
   });

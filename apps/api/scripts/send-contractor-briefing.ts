@@ -51,10 +51,25 @@ async function main() {
     const recipients = vendors
       .map((vendor) => ({ ...vendor, email: vendor.email.trim().toLowerCase() }))
       .filter((vendor) => vendor.email.includes("@"));
+    const alreadySent = SEND
+      ? new Set(
+          (
+            await tx.emailMessage.findMany({
+              where: {
+                template: "contractor-briefing",
+                status: "SENT",
+                subject: SUBJECT,
+              },
+              select: { toAddress: true },
+            })
+          ).map((row) => row.toAddress.trim().toLowerCase()),
+        )
+      : new Set<string>();
     return {
       org,
       settings: effectiveSettings(parseStored(org.settings)),
-      recipients,
+      recipients: recipients.filter((vendor) => !alreadySent.has(vendor.email)),
+      skipped: recipients.filter((vendor) => alreadySent.has(vendor.email)).length,
     };
   }, { timeout: 60_000 });
 
@@ -66,6 +81,7 @@ async function main() {
     mode: SEND ? "SEND_TO_CONTRACTORS" : "TEST_ONLY",
     testTo: TEST_TO || null,
     contractors: prepared.recipients.length,
+    skipped: prepared.skipped,
     meetingUrl: MEETING_URL,
   }, null, 2));
 

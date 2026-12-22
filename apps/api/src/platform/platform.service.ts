@@ -412,24 +412,27 @@ export class PlatformService {
               },
             })
           : [];
-        const approvedDesigns = await tx.document.findMany({
-          where: {
-            organizationId: user.organizationId,
-            deletedAt: null,
-            status: "AVAILABLE",
-            designApprovedAt: { not: null },
-            vendor: ACTIVE_CONTRACTOR,
-          },
-          select: {
-            vendor: {
-              select: {
-                standNumber: true,
-                stands: { select: { standNumber: true } },
+        const approvedDesigns = renderFieldIds.length
+          ? await tx.document.findMany({
+              where: {
+                organizationId: user.organizationId,
+                deletedAt: null,
+                status: "AVAILABLE",
+                fieldId: { in: renderFieldIds },
+                designApprovedAt: { not: null },
+                vendor: ACTIVE_CONTRACTOR,
               },
-            },
-            assignment: { select: { vendorStand: { select: { standNumber: true } } } },
-          },
-        });
+              select: {
+                vendor: {
+                  select: {
+                    standNumber: true,
+                    stands: { select: { standNumber: true } },
+                  },
+                },
+                assignment: { select: { vendorStand: { select: { standNumber: true } } } },
+              },
+            })
+          : [];
         const origin = env().WEB_ORIGIN.replace(/\/$/, "");
         const downloadOrigin = /localhost|127\.0\.0\.1/i.test(origin) ? "https://iktva.raa-controldeck.com" : origin;
         const report = await buildContractorReport({
@@ -437,6 +440,7 @@ export class PlatformService {
           vendors,
           submittedStandKeys: approvedDesignStandKeys(submittedDesigns),
           approvedStandKeys: approvedDesignStandKeys(approvedDesigns),
+          approvedDesignCount: approvedDesigns.length,
           downloadOrigin,
         });
         return report.buffer;
