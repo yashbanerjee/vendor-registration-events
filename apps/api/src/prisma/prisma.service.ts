@@ -27,7 +27,7 @@ export class TenantService {
       await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'off', true)`;
       await tx.$executeRaw`SELECT set_config('app.current_org', ${organizationId}, true)`;
       return fn(tx);
-    }, { timeout: options?.timeout ?? 5_000, maxWait: options?.maxWait ?? 2_000 });
+    }, { timeout: options?.timeout ?? 15_000, maxWait: options?.maxWait ?? 10_000 });
   }
 
   /** Auth bootstrap only. Business queries must use transaction(). */
@@ -35,6 +35,6 @@ export class TenantService {
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.bypass_rls', 'on', true)`;
       return fn(tx);
-    });
+    }, { timeout: 15_000, maxWait: 10_000 });
   }
 }

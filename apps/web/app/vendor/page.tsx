@@ -40,7 +40,7 @@ function MasterForm() {
   const failed = assignments.isError;
   const powerPending = pdfForms.some((form) => isPowerPacket(form) && form.status !== "SUBMITTED");
   const complianceNeeded = forms.some((assignment) => {
-    if (!["INVITED", "IN_PROGRESS", "CORRECTION_REQUESTED", "EXPIRED"].includes(assignment.status)) return false;
+    if (!["INVITED", "IN_PROGRESS", "CORRECTION_REQUESTED", "EXPIRED", "SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW", "APPROVED"].includes(assignment.status)) return false;
     const address = assignment.form.schema.fields.find((field) => field.key === "national_address");
     const vat = assignment.form.schema.fields.find((field) => field.key === "vat_certificate");
     if (!address && !vat) return false;
@@ -150,6 +150,16 @@ function Detail({ label, value, wide }: { label: string; value: string; wide?: b
 
 const OPEN_STATUSES = new Set(["INVITED", "IN_PROGRESS", "CORRECTION_REQUESTED", "EXPIRED"]);
 
+function canContinueForm(assignment: VendorAssignment) {
+  if (OPEN_STATUSES.has(assignment.status)) return true;
+  return (
+    (assignment.status === "SUBMITTED_PENDING_REVIEW" ||
+      assignment.status === "RESUBMITTED_PENDING_REVIEW" ||
+      assignment.status === "APPROVED") &&
+    assignment.editableFieldIds.length > 0
+  );
+}
+
 function FormCard({ assignment }: { assignment: VendorAssignment }) {
   const answers = fieldAnswers(assignment.form.schema, assignment.values ?? {});
   const total = answers.length;
@@ -158,7 +168,7 @@ function FormCard({ assignment }: { assignment: VendorAssignment }) {
   const mandatoryTotal = mandatory.length;
   const mandatoryCompleted = mandatory.filter((answer) => answer.filled).length;
   const percent = total === 0 ? 0 : Math.round((completed / total) * 100);
-  const canContinue = OPEN_STATUSES.has(assignment.status);
+  const canContinue = canContinueForm(assignment);
   const overdue = canContinue && assignment.deadline ? new Date(assignment.deadline).getTime() < Date.now() : false;
   const corrections = assignment.correction?.fields.length ?? 0;
   const standNumber = assignment.stand?.standNumber?.trim() || "";
@@ -204,10 +214,12 @@ function FormCard({ assignment }: { assignment: VendorAssignment }) {
       {assignment.status === "CORRECTION_REQUESTED" ? (
         <p className="mt-3 text-sm text-[var(--badge-warning-fg)]">{corrections === 1 ? "1 question needs a change." : `${corrections} questions need a change.`}</p>
       ) : null}
-      {assignment.status === "SUBMITTED_PENDING_REVIEW" || assignment.status === "RESUBMITTED_PENDING_REVIEW" ? (
+      {canContinue && (assignment.status === "SUBMITTED_PENDING_REVIEW" || assignment.status === "RESUBMITTED_PENDING_REVIEW" || assignment.status === "APPROVED") ? (
+        <p className="mt-3 text-sm text-muted">Some answers are still empty. Open the form, fill those questions, then submit again.</p>
+      ) : assignment.status === "SUBMITTED_PENDING_REVIEW" || assignment.status === "RESUBMITTED_PENDING_REVIEW" ? (
         <p className="mt-3 text-sm text-muted">Sent{assignment.submittedAt ? ` ${formatDate(assignment.submittedAt)}` : ""}. The organizer will look at it.</p>
       ) : null}
-      {assignment.status === "APPROVED" ? <p className="mt-3 text-sm text-muted">Accepted. This form cannot be changed.</p> : null}
+      {assignment.status === "APPROVED" && !canContinue ? <p className="mt-3 text-sm text-muted">Accepted. This form cannot be changed.</p> : null}
       {assignment.status === "REJECTED" ? <p className="mt-3 text-sm text-muted">Not accepted.</p> : null}
       <div className="mt-5">
         <Button className="w-full sm:w-auto" variant={canContinue ? "primary" : "secondary"} size="xl" asChild>

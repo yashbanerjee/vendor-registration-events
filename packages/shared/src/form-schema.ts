@@ -233,6 +233,11 @@ function hasAnswer(value: unknown): boolean {
   return false;
 }
 
+/** Visible answerable fields that still have no answer. */
+export function unfilledFieldIds(schema: FormSchemaDefinition, values: Record<string, unknown>): string[] {
+  return fieldAnswers(schema, values).filter((answer) => !answer.filled).map((answer) => answer.id);
+}
+
 /** Answerable fields on a form, and whether the current answers include a value for each one. */
 export function fieldAnswers(schema: FormSchemaDefinition, values: Record<string, unknown>): FieldAnswer[] {
   const byId = new Map<string, FormField>();

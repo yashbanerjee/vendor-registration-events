@@ -104,13 +104,23 @@ export function VendorAssignmentForm({
   const statusRef = useRef(assignment.status);
   const restoredRef = useRef(false);
 
+  const completingMissing =
+    (assignment.status === "SUBMITTED_PENDING_REVIEW" ||
+      assignment.status === "RESUBMITTED_PENDING_REVIEW" ||
+      assignment.status === "APPROVED") &&
+    assignment.editableFieldIds.length > 0;
   const editable =
     assignment.status === "INVITED" ||
     assignment.status === "IN_PROGRESS" ||
     assignment.status === "CORRECTION_REQUESTED" ||
-    assignment.status === "EXPIRED";
+    assignment.status === "EXPIRED" ||
+    completingMissing;
   // A form sent back for correction is not saved as a draft: the vendor fixes the marked fields and sends again.
-  const canDraft = assignment.status === "INVITED" || assignment.status === "IN_PROGRESS" || assignment.status === "EXPIRED";
+  const canDraft =
+    assignment.status === "INVITED" ||
+    assignment.status === "IN_PROGRESS" ||
+    assignment.status === "EXPIRED" ||
+    completingMissing;
 
   useEffect(() => {
     const server = assignment.values ?? {};
@@ -129,9 +139,16 @@ export function VendorAssignmentForm({
 
   useEffect(() => {
     lockVersionRef.current = assignment.lockVersion;
-    canDraftRef.current = assignment.status === "INVITED" || assignment.status === "IN_PROGRESS";
+    canDraftRef.current =
+      assignment.status === "INVITED" ||
+      assignment.status === "IN_PROGRESS" ||
+      assignment.status === "EXPIRED" ||
+      ((assignment.status === "SUBMITTED_PENDING_REVIEW" ||
+        assignment.status === "RESUBMITTED_PENDING_REVIEW" ||
+        assignment.status === "APPROVED") &&
+        assignment.editableFieldIds.length > 0);
     statusRef.current = assignment.status;
-  }, [assignment.lockVersion, assignment.status]);
+  }, [assignment.lockVersion, assignment.status, assignment.editableFieldIds.length]);
 
   const cacheAssignment = useCallback((result: { data: VendorAssignment }) => {
     client.setQueryData<{ data: VendorAssignment[] }>(["my-assignments"], (current) =>
@@ -144,7 +161,14 @@ export function VendorAssignmentForm({
 
   const persistDraft = useCallback(async (options?: { manual?: boolean }) => {
     if (!canDraftRef.current) return false;
-    if (statusRef.current !== "INVITED" && statusRef.current !== "IN_PROGRESS") return false;
+    if (
+      statusRef.current !== "INVITED" &&
+      statusRef.current !== "IN_PROGRESS" &&
+      statusRef.current !== "EXPIRED" &&
+      statusRef.current !== "SUBMITTED_PENDING_REVIEW" &&
+      statusRef.current !== "RESUBMITTED_PENDING_REVIEW" &&
+      statusRef.current !== "APPROVED"
+    ) return false;
 
     const snapshot = valuesRef.current;
     const serialized = serializeValues(snapshot);
@@ -299,7 +323,13 @@ export function VendorAssignmentForm({
       validateSubmission({
         schema: assignment.form.schema,
         values: valuesRef.current,
-        editableFieldIds: statusRef.current === "CORRECTION_REQUESTED" ? new Set(assignment.editableFieldIds) : undefined,
+        editableFieldIds:
+          statusRef.current === "CORRECTION_REQUESTED" ||
+          statusRef.current === "SUBMITTED_PENDING_REVIEW" ||
+          statusRef.current === "RESUBMITTED_PENDING_REVIEW" ||
+          statusRef.current === "APPROVED"
+            ? new Set(assignment.editableFieldIds)
+            : undefined,
       });
     } catch {
       save.mutate("submit");
@@ -333,11 +363,25 @@ export function VendorAssignmentForm({
       }
 
       const correcting = statusRef.current === "CORRECTION_REQUESTED";
+      const completing =
+        statusRef.current === "SUBMITTED_PENDING_REVIEW" ||
+        statusRef.current === "RESUBMITTED_PENDING_REVIEW" ||
+        statusRef.current === "APPROVED";
       validateSubmission({
         schema: assignment.form.schema,
         values: valuesRef.current,
         editableFieldIds: correcting ? new Set(assignment.editableFieldIds) : undefined,
       });
+      if (completing && !assignment.editableFieldIds.some((fieldId) => {
+        const value = valuesRef.current[fieldId];
+        if (value === undefined || value === null) return false;
+        if (typeof value === "string") return value.trim() !== "";
+        if (Array.isArray(value)) return value.length > 0;
+        if (typeof value === "object") return Boolean((value as { documentId?: string }).documentId) || Object.keys(value as object).length > 0;
+        return true;
+      })) {
+        throw new Error("Fill at least one empty field before submitting.");
+      }
       return api<{ data: VendorAssignment }>(`/assignments/${assignment.id}/submit`, {
         method: "POST",
         body: JSON.stringify({ lockVersion: lockVersionRef.current, values: valuesRef.current }),
@@ -446,13 +490,15 @@ export function VendorAssignmentForm({
         {editable && assignment.deadline ? <DeadlineCountdown deadline={assignment.deadline} /> : null}
         <ErrorNote message={error} />
         <Notice message={message} />
-        {assignment.status === "SUBMITTED_PENDING_REVIEW" || assignment.status === "RESUBMITTED_PENDING_REVIEW" ? (
+        {completingMissing ? (
+          <Alert><AlertDescription>Some answers are still empty. Fill only those questions, then submit again. Answers you already sent stay locked.</AlertDescription></Alert>
+        ) : assignment.status === "SUBMITTED_PENDING_REVIEW" || assignment.status === "RESUBMITTED_PENDING_REVIEW" ? (
           <Alert><AlertDescription>Sent. The organizer will look at it.</AlertDescription></Alert>
         ) : null}
         {assignment.status === "CORRECTION_REQUESTED" ? (
           <Alert variant="warning"><AlertDescription>Please fix the marked questions, then press Send again.</AlertDescription></Alert>
         ) : null}
-        {assignment.status === "APPROVED" ? (
+        {assignment.status === "APPROVED" && !completingMissing ? (
           <Alert variant="success"><AlertDescription>Accepted. This part cannot be changed.</AlertDescription></Alert>
         ) : null}
       </div>
@@ -488,7 +534,7 @@ export function VendorAssignmentForm({
             </>
           ) : null}
           <Button size="xl" variant="primary" className="is-primary" onClick={requestSubmit} disabled={save.isPending}>
-            {save.isPending && save.variables === "submit" ? "Submitting…" : assignment.status === "CORRECTION_REQUESTED" ? "Submit again" : "Submit"}
+            {save.isPending && save.variables === "submit" ? "Submitting…" : assignment.status === "CORRECTION_REQUESTED" || completingMissing ? "Submit again" : "Submit"}
           </Button>
         </div>
       ) : null}

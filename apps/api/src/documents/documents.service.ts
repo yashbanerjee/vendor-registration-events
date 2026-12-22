@@ -1,6 +1,6 @@
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
-import { formSchemaDefinition } from "@vmp/shared";
+import { canCompleteMissingFields, fieldAnswers, formSchemaDefinition, type AssignmentStatus } from "@vmp/shared";
 import { z } from "zod";
 import type { AuthContext } from "../common/auth";
 import { ACTIVE_CONTRACTOR } from "../common/active-vendor";
@@ -67,21 +67,50 @@ export class DocumentsService {
       if (fields.assignmentId) {
         const assignment = await tx.formAssignment.findFirst({
           where: { id: fields.assignmentId, organizationId: user.organizationId, vendorId },
-          include: { formVersion: true, submission: { include: { corrections: { where: { status: "OPEN" }, include: { fields: true } } } } },
+          include: {
+            formVersion: true,
+            submission: {
+              include: {
+                revisions: { orderBy: { revisionNumber: "desc" }, take: 1 },
+                corrections: { where: { status: "OPEN" }, include: { fields: true } },
+              },
+            },
+          },
         });
         if (!assignment) throw new NotFoundException();
         // Same edit window as draft save: invited / in progress / expired / correction requested
         // (so the National Address + VAT popup can upload while a correction is open).
+        // Submitted forms can still receive a file for a field that was left empty.
+        const completingMissing = canCompleteMissingFields(assignment.status as AssignmentStatus);
         const openForUpload =
           assignment.status === "INVITED" ||
           assignment.status === "IN_PROGRESS" ||
           assignment.status === "EXPIRED" ||
-          assignment.status === "CORRECTION_REQUESTED";
+          assignment.status === "CORRECTION_REQUESTED" ||
+          completingMissing;
         if (user.vendorId && !openForUpload) throw new ConflictException("This form is not accepting files.");
         if (fields.fieldId) {
           const schema = formSchemaDefinition.parse(assignment.formVersion.schema);
           const field = schema.fields.find((item) => item.id === fields.fieldId);
           if (!field || !["file", "files", "image", "reupload"].includes(field.type)) throw new ConflictException("That field does not accept files.");
+          if (user.vendorId && completingMissing) {
+            const revisions = assignment.submission
+              ? await tx.submissionRevision.findMany({
+                  where: { submissionId: assignment.submission.id },
+                  orderBy: { revisionNumber: "asc" },
+                  select: { data: true, createdAt: true },
+                })
+              : [];
+            const cutoff = assignment.submittedAt ? assignment.submittedAt.getTime() + 2000 : Number.POSITIVE_INFINITY;
+            const baseline = revisions.reduce<(typeof revisions)[number] | undefined>((chosen, revision) => {
+              if (!chosen) return revision;
+              return revision.createdAt.getTime() <= cutoff ? revision : chosen;
+            }, undefined);
+            const raw = baseline?.data ?? assignment.submission?.revisions[0]?.data;
+            const values = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+            const answer = fieldAnswers(schema, values).find((item) => item.id === field.id);
+            if (!answer || answer.filled) throw new ConflictException("This file was already submitted and cannot be replaced.");
+          }
           if (field.type === "image" && !mimeType.startsWith("image/")) throw new ConflictException(`${field.label} must be an image.`);
           if (field.file?.accept?.length && !fileMatchesAccept(field.file.accept, filename, mimeType)) {
             throw new ConflictException(`${field.label} must be uploaded as ${field.file.accept.join(", ")}.`);

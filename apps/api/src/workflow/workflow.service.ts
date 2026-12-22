@@ -5,6 +5,7 @@ import {
   assertLockedFieldsUnchanged,
   stripUnknownAnswers,
   assertTransition,
+  canCompleteMissingFields,
   canVendorEdit,
   collectDocumentIds,
   exportableFields,
@@ -13,6 +14,7 @@ import {
   formSchemaDefinition,
   isReviewable,
   toCsv,
+  unfilledFieldIds,
   validateSubmission,
   type AssignmentStatus,
   type FormSchemaDefinition,
@@ -231,12 +233,13 @@ export class WorkflowService {
         user.organizationId,
         found.map((row) => row.id),
       );
-      return { found, latestFiles };
-    });
+      const baselines = await this.baselineMap(tx, found);
+      return { found, latestFiles, baselines };
+    }, { timeout: 25_000, maxWait: 10_000 });
     const page = rows.found.slice(0, limit);
     const last = page.at(-1);
     return {
-      data: page.map((row) => this.present(row, Boolean(user.vendorId), rows.latestFiles)),
+      data: page.map((row) => this.present(row, Boolean(user.vendorId), rows.latestFiles, rows.baselines.get(row.id))),
       nextCursor: rows.found.length > limit && last ? encodeCursor(last.createdAt, last.id) : null,
     };
   }
@@ -250,10 +253,11 @@ export class WorkflowService {
         await this.markAssignmentRead(tx, user, assignment.id, assignment.updatedAt);
       }
       const latestFiles = await latestDocumentsByAssignmentField(tx, user.organizationId, [assignment.id]);
-      return { assignment, latestFiles };
-    });
+      const baseline = await this.baselineValues(tx, assignment);
+      return { assignment, latestFiles, baseline };
+    }, { timeout: 25_000, maxWait: 10_000 });
     return {
-      data: { ...this.present(row.assignment, Boolean(user.vendorId), row.latestFiles), unread: false },
+      data: { ...this.present(row.assignment, Boolean(user.vendorId), row.latestFiles, row.baseline), unread: false },
     };
   }
 
@@ -784,30 +788,44 @@ export class WorkflowService {
       const assignment = await this.load(tx, user, id);
       await this.adoptLatestPublished(tx, assignment);
       this.assertVendorActor(user, assignment.vendorId);
+      const completing = canCompleteMissingFields(assignment.status as AssignmentStatus);
       // Past deadline / correction requests must not block completing required details (address, VAT, etc.).
-      if (!canVendorEdit(assignment.status as AssignmentStatus)) {
+      if (!canVendorEdit(assignment.status as AssignmentStatus) && !completing) {
         throw new ConflictException("This form is not open for editing.");
       }
-      // Correction-requested stays in that status (contractor still needs to Submit again).
+      // Correction-requested and already-submitted forms keep their status until Submit.
       // Invited / expired reopen into in-progress.
       const nextStatus: AssignmentStatus =
-        assignment.status === "CORRECTION_REQUESTED"
-          ? "CORRECTION_REQUESTED"
+        assignment.status === "CORRECTION_REQUESTED" || completing
+          ? (assignment.status as AssignmentStatus)
           : "IN_PROGRESS";
       if (assignment.status === "INVITED" || assignment.status === "EXPIRED") {
         assertTransition(assignment.status, "IN_PROGRESS");
       }
       const submission = await this.ensureSubmission(tx, assignment.organizationId, assignment.id);
       const draftSchema = formSchemaDefinition.parse(assignment.formVersion.schema);
+      const previous = this.currentValues(assignment);
+      const vendorDetails = { stands: this.assignmentStands(assignment) };
       const draftValues = stripUnknownAnswers(
         draftSchema.fields,
         mergeProvidedDetails(
           draftSchema,
-          { stands: this.assignmentStands(assignment) },
-          this.currentValues(assignment),
+          vendorDetails,
+          previous,
           input.values,
         ),
       );
+      if (completing) {
+        const baseline = withLiveStandAnswers(draftSchema, vendorDetails, await this.baselineValues(tx, assignment));
+        const editable = new Set(unfilledFieldIds(draftSchema, baseline));
+        if (!editable.size) throw new ConflictException("Every field on this form is already filled.");
+        for (const field of providedDetailFields(draftSchema, vendorDetails)) {
+          const live = withLiveStandAnswers(draftSchema, vendorDetails, {});
+          if (live[field.id] === undefined) delete draftValues[field.id];
+          else draftValues[field.id] = live[field.id];
+        }
+        assertLockedFieldsUnchanged({ fields: draftSchema.fields, previous: baseline, next: draftValues, editableFieldIds: editable });
+      }
       await this.appendRevision(tx, assignment, submission.id, draftValues, user.id);
       const updated = await tx.formAssignment.updateMany({
         where: { id, lockVersion: input.lockVersion, status: assignment.status },
@@ -823,7 +841,7 @@ export class WorkflowService {
         resourceId: id,
         vendorId: assignment.vendorId,
       });
-    });
+    }, { timeout: 25_000, maxWait: 10_000 });
     return this.get(user, id);
   }
 
@@ -834,18 +852,41 @@ export class WorkflowService {
       await this.adoptLatestPublished(tx, assignment);
       this.assertVendorActor(user, assignment.vendorId);
       const correcting = assignment.status === "CORRECTION_REQUESTED";
-      const next = correcting ? "RESUBMITTED_PENDING_REVIEW" : "SUBMITTED_PENDING_REVIEW";
-      assertTransition(assignment.status, next);
+      const completing = canCompleteMissingFields(assignment.status as AssignmentStatus);
+      const next = correcting || completing ? "RESUBMITTED_PENDING_REVIEW" : "SUBMITTED_PENDING_REVIEW";
+      if (!(completing && assignment.status === "RESUBMITTED_PENDING_REVIEW")) {
+        assertTransition(assignment.status, next);
+      }
       const schema = formSchemaDefinition.parse(assignment.formVersion.schema);
       const previous = this.currentValues(assignment);
       // Only this stand's number / sponsor are filled in — each booth has its own form copy.
       const vendorDetails = { stands: this.assignmentStands(assignment) };
       const values = stripUnknownAnswers(schema.fields, mergeProvidedDetails(schema, vendorDetails, previous, input.values));
       let storedValues = values;
-      if (correcting) {
+      if (completing) {
+        const baseline = withLiveStandAnswers(schema, vendorDetails, await this.baselineValues(tx, assignment));
+        const editable = new Set(unfilledFieldIds(schema, baseline));
+        if (!editable.size) throw new ConflictException("Every field on this form is already filled.");
+        for (const field of providedDetailFields(schema, vendorDetails)) {
+          if (editable.has(field.id)) continue;
+          const live = withLiveStandAnswers(schema, vendorDetails, {});
+          if (live[field.id] === undefined) delete values[field.id];
+          else values[field.id] = live[field.id];
+        }
+        assertLockedFieldsUnchanged({ fields: schema.fields, previous: baseline, next: values, editableFieldIds: editable });
+        const filledMissing = [...editable].some((fieldId) => !unfilledFieldIds(schema, values).includes(fieldId));
+        if (!filledMissing) throw new ConflictException("Fill at least one empty field before submitting.");
+        validateSubmission({ schema, values });
+        storedValues = values;
+      } else if (correcting) {
         const open = assignment.submission?.corrections[0];
         if (!open) throw new ConflictException("There is no open correction request.");
-        const editable = new Set(open.fields.map((field) => field.fieldId));
+        const submitted = await this.baselineValues(tx, assignment);
+        const baseline = withLiveStandAnswers(schema, vendorDetails, Object.keys(submitted).length ? submitted : previous);
+        const editable = new Set([
+          ...open.fields.map((field) => field.fieldId),
+          ...unfilledFieldIds(schema, baseline),
+        ]);
         for (const field of providedDetailFields(schema, vendorDetails)) {
           if (editable.has(field.id)) continue;
           // Locked stand / sponsor fields always follow the live contractor profile.
@@ -853,7 +894,7 @@ export class WorkflowService {
           if (live[field.id] === undefined) delete values[field.id];
           else values[field.id] = live[field.id];
         }
-        assertLockedFieldsUnchanged({ fields: schema.fields, previous, next: values, editableFieldIds: editable });
+        assertLockedFieldsUnchanged({ fields: schema.fields, previous: baseline, next: values, editableFieldIds: editable });
         validateSubmission({ schema, values, editableFieldIds: editable });
         storedValues = values;
         await tx.correctionRequest.update({
@@ -887,6 +928,9 @@ export class WorkflowService {
           status: next,
           lockVersion: { increment: 1 },
           submittedAt: new Date(),
+          ...(completing && assignment.status === "APPROVED"
+            ? { approvedAt: null, approvedById: null, approvedRevisionId: null }
+            : {}),
         },
       });
       if (updated.count !== 1) throw new ConflictException("This record was updated by someone else. Reload and try again.");
@@ -905,29 +949,37 @@ export class WorkflowService {
           companyName: assignment.vendor.companyName,
           formName: assignment.formVersion.template.name,
           exhibitionName: assignment.exhibition.name,
-          subjectLine: correcting
-            ? `Resubmission from ${assignment.vendor.companyName}${stand?.standNumber ? ` · ${stand.standNumber}` : ""}`
-            : `Submission from ${assignment.vendor.companyName}${stand?.standNumber ? ` · ${stand.standNumber}` : ""}`,
-          bodyText: `${assignment.vendor.companyName} ${correcting ? "resubmitted" : "submitted"} ${assignment.formVersion.template.name} for ${assignment.exhibition.name}${standLabel ? ` · ${standLabel}` : ""}.`,
-          vendorSubjectLine: correcting
-            ? `We received your corrections – ${assignment.exhibition.name}${stand?.standNumber ? ` · ${stand.standNumber}` : ""}`
-            : `We received your submission – ${assignment.exhibition.name}${stand?.standNumber ? ` · ${stand.standNumber}` : ""}`,
-          vendorBodyText: correcting
-            ? `Dear ${assignment.vendor.companyName},\n\nThank you. Your corrections for ${assignment.formVersion.template.name}${standLabel ? ` (${standLabel})` : ""} were received and are waiting for review.\n\nOur team will review them and contact you if anything else is needed. You can follow the status at any time in your contractor portal.`
-            : `Dear ${assignment.vendor.companyName},\n\nThank you. We received your submission for ${assignment.formVersion.template.name}${standLabel ? ` (${standLabel})` : ""} (${assignment.exhibition.name}). It is now waiting for review.\n\nOur team will check your documents and contact you if anything needs to be corrected. You can follow the status at any time in your contractor portal.`,
+          subjectLine: completing
+            ? `Missing details from ${assignment.vendor.companyName}${stand?.standNumber ? ` · ${stand.standNumber}` : ""}`
+            : correcting
+              ? `Resubmission from ${assignment.vendor.companyName}${stand?.standNumber ? ` · ${stand.standNumber}` : ""}`
+              : `Submission from ${assignment.vendor.companyName}${stand?.standNumber ? ` · ${stand.standNumber}` : ""}`,
+          bodyText: completing
+            ? `${assignment.vendor.companyName} filled in fields that were left empty on ${assignment.formVersion.template.name} for ${assignment.exhibition.name}${standLabel ? ` · ${standLabel}` : ""}.`
+            : `${assignment.vendor.companyName} ${correcting ? "resubmitted" : "submitted"} ${assignment.formVersion.template.name} for ${assignment.exhibition.name}${standLabel ? ` · ${standLabel}` : ""}.`,
+          vendorSubjectLine: completing
+            ? `We received your completed details – ${assignment.exhibition.name}${stand?.standNumber ? ` · ${stand.standNumber}` : ""}`
+            : correcting
+              ? `We received your corrections – ${assignment.exhibition.name}${stand?.standNumber ? ` · ${stand.standNumber}` : ""}`
+              : `We received your submission – ${assignment.exhibition.name}${stand?.standNumber ? ` · ${stand.standNumber}` : ""}`,
+          vendorBodyText: completing
+            ? `Dear ${assignment.vendor.companyName},\n\nThank you. The details you added to ${assignment.formVersion.template.name}${standLabel ? ` (${standLabel})` : ""} were received and are waiting for review.\n\nOur team will review them and contact you if anything else is needed. You can follow the status at any time in your contractor portal.`
+            : correcting
+              ? `Dear ${assignment.vendor.companyName},\n\nThank you. Your corrections for ${assignment.formVersion.template.name}${standLabel ? ` (${standLabel})` : ""} were received and are waiting for review.\n\nOur team will review them and contact you if anything else is needed. You can follow the status at any time in your contractor portal.`
+              : `Dear ${assignment.vendor.companyName},\n\nThank you. We received your submission for ${assignment.formVersion.template.name}${standLabel ? ` (${standLabel})` : ""} (${assignment.exhibition.name}). It is now waiting for review.\n\nOur team will check your documents and contact you if anything needs to be corrected. You can follow the status at any time in your contractor portal.`,
         },
       });
       await this.audit.record(tx, {
         organizationId: user.organizationId,
         actorId: user.id,
         actorRole: user.roles.join(","),
-        action: correcting ? "submission.resubmitted" : "submission.submitted",
+        action: correcting || completing ? "submission.resubmitted" : "submission.submitted",
         resourceType: "submission_revision",
         resourceId: revision.id,
         vendorId: assignment.vendorId,
         newValue: { assignmentId: id, revisionNumber: revision.revisionNumber },
       });
-    });
+    }, { timeout: 25_000, maxWait: 10_000 });
     await this.kickMailQueue(10);
     return this.get(user, id);
   }
@@ -1996,10 +2048,73 @@ export class WorkflowService {
     return {};
   }
 
+  private revisionValues(data: unknown): Record<string, unknown> {
+    if (data && typeof data === "object" && !Array.isArray(data)) return data as Record<string, unknown>;
+    return {};
+  }
+
+  /** Answers from the last real submit. Later drafts can fill gaps without moving that baseline. */
+  private pickBaseline<T extends { createdAt: Date; revisionNumber: number }>(
+    revisions: T[],
+    submittedAt: Date | null,
+  ): T | undefined {
+    if (!revisions.length) return undefined;
+    const ordered = [...revisions].sort((a, b) => a.revisionNumber - b.revisionNumber);
+    if (!submittedAt) return ordered.at(-1);
+    const cutoff = submittedAt.getTime() + 2000;
+    let chosen = ordered[0];
+    for (const revision of ordered) {
+      if (revision.createdAt.getTime() <= cutoff) chosen = revision;
+    }
+    return chosen;
+  }
+
+  private async baselineValues(
+    tx: Tx,
+    assignment: { submittedAt: Date | null; submission: { id: string } | null },
+  ): Promise<Record<string, unknown>> {
+    if (!assignment.submission) return {};
+    const revisions = await tx.submissionRevision.findMany({
+      where: { submissionId: assignment.submission.id },
+      orderBy: { revisionNumber: "asc" },
+      select: { data: true, createdAt: true, revisionNumber: true },
+    });
+    return this.revisionValues(this.pickBaseline(revisions, assignment.submittedAt)?.data);
+  }
+
+  private async baselineMap(
+    tx: Tx,
+    assignments: { id: string; status: string; submittedAt: Date | null; submission: { id: string } | null }[],
+  ) {
+    const result = new Map<string, Record<string, unknown>>();
+    const relevant = assignments.filter((assignment) =>
+      assignment.submission &&
+      (canCompleteMissingFields(assignment.status as AssignmentStatus) || assignment.status === "CORRECTION_REQUESTED"),
+    );
+    if (!relevant.length) return result;
+    const revisions = await tx.submissionRevision.findMany({
+      where: { submissionId: { in: [...new Set(relevant.map((assignment) => assignment.submission!.id))] } },
+      orderBy: { revisionNumber: "asc" },
+      select: { submissionId: true, data: true, createdAt: true, revisionNumber: true },
+    });
+    const bySubmission = new Map<string, typeof revisions>();
+    for (const revision of revisions) {
+      const list = bySubmission.get(revision.submissionId) ?? [];
+      list.push(revision);
+      bySubmission.set(revision.submissionId, list);
+    }
+    for (const assignment of relevant) {
+      const chosen = this.pickBaseline(bySubmission.get(assignment.submission!.id) ?? [], assignment.submittedAt);
+      result.set(assignment.id, this.revisionValues(chosen?.data));
+    }
+    return result;
+  }
+
   private present(
     assignment: Awaited<ReturnType<WorkflowService["load"]>>,
     vendorView: boolean,
     latestFiles?: Awaited<ReturnType<typeof latestDocumentsByAssignmentField>>,
+    baselineValues?: Record<string, unknown>,
   ) {
     const fullSchema = formSchemaDefinition.parse(assignment.formVersion.schema);
     const standDetails = { stands: this.assignmentStands(assignment) };
@@ -2007,18 +2122,32 @@ export class WorkflowService {
     const schema = vendorView ? withoutProvidedDetails(fullSchema, standDetails) : fullSchema;
     const latest = assignment.submission?.revisions[0];
     const open = assignment.submission?.corrections.find((correction) => correction.status === "OPEN") ?? assignment.submission?.corrections[0];
-    const editableFieldIds =
-      assignment.status === "CORRECTION_REQUESTED"
-        ? (open?.fields.map((field) => field.fieldId) ?? [])
-        : assignment.status === "INVITED" || assignment.status === "IN_PROGRESS" || assignment.status === "EXPIRED"
-          ? schema.fields.filter((field) => field.type !== "heading" && field.type !== "info").map((field) => field.id)
-          : [];
     const stand = standDetails.stands[0] ?? null;
     const rawValues = (latest?.data as Record<string, unknown> | undefined) ?? {};
     const withStands = withLiveStandAnswers(fullSchema, standDetails, rawValues);
     const values = latestFiles
       ? withLatestFileAnswers(fullSchema, withStands, latestFiles, assignment.id)
       : withStands;
+    // Missing answers are judged from the saved revision, not from a newer upload overlay,
+    // so a file uploaded for an empty field stays editable until the contractor submits.
+    const missingFieldIds = unfilledFieldIds(
+      schema,
+      withLiveStandAnswers(
+        schema,
+        standDetails,
+        canCompleteMissingFields(assignment.status as AssignmentStatus) || assignment.status === "CORRECTION_REQUESTED"
+          ? (baselineValues ?? rawValues)
+          : rawValues,
+      ),
+    );
+    const editableFieldIds =
+      assignment.status === "CORRECTION_REQUESTED"
+        ? [...new Set([...(open?.fields.map((field) => field.fieldId) ?? []), ...missingFieldIds])]
+        : assignment.status === "INVITED" || assignment.status === "IN_PROGRESS" || assignment.status === "EXPIRED"
+          ? schema.fields.filter((field) => field.type !== "heading" && field.type !== "info").map((field) => field.id)
+          : canCompleteMissingFields(assignment.status as AssignmentStatus)
+            ? missingFieldIds
+            : [];
     return {
       id: assignment.id,
       status: assignment.status,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assertTransition, WorkflowError } from "./workflow";
-import { assertLockedFieldsUnchanged, collectDocumentIds, fieldAnswers, formSchemaDefinition, LockedFieldError, stripUnknownAnswers, validateSubmission } from "./form-schema";
+import { assertLockedFieldsUnchanged, collectDocumentIds, fieldAnswers, formSchemaDefinition, LockedFieldError, stripUnknownAnswers, unfilledFieldIds, validateSubmission } from "./form-schema";
 import { escapeSpreadsheetCell, toCsv } from "./csv";
 
 const sectionId = "11111111-1111-4111-8111-111111111111";
@@ -57,6 +57,12 @@ test("expired deadline still allows reopen and submit", () => {
   assert.doesNotThrow(() => assertTransition("EXPIRED", "SUBMITTED_PENDING_REVIEW"));
 });
 
+test("a submitted form can return to review after missing fields are filled", () => {
+  assert.doesNotThrow(() => assertTransition("SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW"));
+  assert.doesNotThrow(() => assertTransition("RESUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW"));
+  assert.doesNotThrow(() => assertTransition("APPROVED", "RESUBMITTED_PENDING_REVIEW"));
+});
+
 test("locked fields reject tampered values and unknown keys", () => {
   const editable = new Set([boothId]);
   assert.throws(
@@ -103,6 +109,7 @@ test("field answers mark filled and empty inputs", () => {
     { id: boothId, label: "Booth", filled: false, required: true },
     { id: notesId, label: "Notes", filled: false, required: false },
   ]);
+  assert.deepEqual(unfilledFieldIds(schema, { [companyId]: "Harbor", [boothId]: "  ", [notesId]: "" }), [boothId, notesId]);
 });
 
 test("a download and reupload field requires the vendor file", () => {

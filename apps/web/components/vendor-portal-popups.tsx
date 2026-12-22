@@ -3,13 +3,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ClipboardList, FileUp, Layers, Zap } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { validateSubmission } from "@vmp/shared";
 import { api, download } from "@/lib/api";
 import { vendorErrorMessage } from "@/lib/errors";
 import type { VendorAssignment } from "@/components/vendor-assignment-form";
 import { isPowerPacket, type Packet } from "@/components/vendor-packets";
 import { Button, ErrorNote, Field, Modal, ModalActions, inputClass } from "@/components/ui";
 
-const OPEN_STATUSES = new Set(["INVITED", "IN_PROGRESS", "CORRECTION_REQUESTED", "EXPIRED"]);
+const OPEN_STATUSES = new Set([
+  "INVITED",
+  "IN_PROGRESS",
+  "CORRECTION_REQUESTED",
+  "EXPIRED",
+  "SUBMITTED_PENDING_REVIEW",
+  "RESUBMITTED_PENDING_REVIEW",
+  "APPROVED",
+]);
 const ADDRESS_KEY = "national_address";
 const VAT_KEY = "vat_certificate";
 const POWER_SESSION_KEY = "vmp-power-popup-dismissed";
@@ -128,9 +137,21 @@ export function ComplianceFieldsPopup({
         if (addressTarget) nextValues[addressTarget.id] = address.trim();
         if (vatTarget && vatValue) nextValues[vatTarget.id] = vatValue;
 
-        await api(`/assignments/${assignment.id}/draft`, {
+        const saved = await api<{ data: VendorAssignment }>(`/assignments/${assignment.id}/draft`, {
           method: "PUT",
           body: JSON.stringify({ lockVersion: assignment.lockVersion, values: nextValues }),
+        });
+        const submittedAlready = ["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW", "APPROVED"].includes(assignment.status);
+        if (!submittedAlready) continue;
+        try {
+          validateSubmission({ schema: saved.data.form.schema, values: saved.data.values });
+        } catch {
+          // Other required answers are still empty. The contractor finishes those on the form, then submits.
+          continue;
+        }
+        await api(`/assignments/${assignment.id}/submit`, {
+          method: "POST",
+          body: JSON.stringify({ lockVersion: saved.data.lockVersion, values: saved.data.values }),
         });
       }
     },
