@@ -191,7 +191,7 @@ function FormCard({ assignment }: { assignment: VendorAssignment }) {
             {overdue ? " · Deadline expired" : ""}
           </p>
         </div>
-        <StatusBadge status={assignment.status} />
+        <StatusBadge status={assignment.status === "APPROVED" ? "SUBMITTED_PENDING_REVIEW" : assignment.status} />
       </div>
       {canContinue && assignment.deadline ? <DeadlineCountdown className="mt-5" deadline={assignment.deadline} /> : null}
       <dl className="mt-5 grid grid-cols-2 items-start gap-x-4 gap-y-4 border-t border-[var(--border)] pt-5 sm:gap-x-6 lg:grid-cols-3">
@@ -216,10 +216,9 @@ function FormCard({ assignment }: { assignment: VendorAssignment }) {
       ) : null}
       {canContinue && (assignment.status === "SUBMITTED_PENDING_REVIEW" || assignment.status === "RESUBMITTED_PENDING_REVIEW" || assignment.status === "APPROVED") ? (
         <p className="mt-3 text-sm text-muted">Some answers are still empty. Open the form, fill those questions, then submit again.</p>
-      ) : assignment.status === "SUBMITTED_PENDING_REVIEW" || assignment.status === "RESUBMITTED_PENDING_REVIEW" ? (
+      ) : assignment.status === "SUBMITTED_PENDING_REVIEW" || assignment.status === "RESUBMITTED_PENDING_REVIEW" || assignment.status === "APPROVED" ? (
         <p className="mt-3 text-sm text-muted">Sent{assignment.submittedAt ? ` ${formatDate(assignment.submittedAt)}` : ""}. The organizer will look at it.</p>
       ) : null}
-      {assignment.status === "APPROVED" && !canContinue ? <p className="mt-3 text-sm text-muted">Accepted. This form cannot be changed.</p> : null}
       {assignment.status === "REJECTED" ? <p className="mt-3 text-sm text-muted">Not accepted.</p> : null}
       <div className="mt-5">
         <Button className="w-full sm:w-auto" variant={canContinue ? "primary" : "secondary"} size="xl" asChild>

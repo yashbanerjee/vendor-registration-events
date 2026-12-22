@@ -110,6 +110,17 @@ export class PlatformController {
     response.send(bytes);
   }
 
+  /** Latest contractor documents master sheet. */
+  @Get("reports/contractor-documents")
+  @RequirePermissions(PERMISSIONS.reportsExport)
+  async contractorDocuments(@Req() request: AuthedRequest, @Res() response: Response) {
+    const report = await this.platform.contractorDocumentsReport(request.user!);
+    response.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    response.setHeader("Content-Disposition", contentDisposition(report.filename, false));
+    response.setHeader("Content-Length", String(report.buffer.length));
+    response.send(report.buffer);
+  }
+
   @Get("reports/:kind")
   @RequirePermissions(PERMISSIONS.reportsExport)
   async report(@Req() request: AuthedRequest, @Param("kind") kind: "contractors" | "vendors" | "submissions" | "corrections" | "emails" | "documents", @Res() response: Response) {

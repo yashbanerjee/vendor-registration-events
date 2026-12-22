@@ -1111,33 +1111,13 @@ export class WorkflowService {
         },
       });
       if (updated.count !== 1) throw new ConflictException("This record was updated by someone else. Reload and try again.");
+      // Design / form approval stays internal. Contractors are not emailed.
       const idempotencyKey = `approval:${revisionId}`;
-      const account = assignment.vendor.users[0];
       const approvalVars = {
         companyName: assignment.vendor.companyName,
         formName: assignment.formVersion.template.name,
         exhibitionName: assignment.exhibition.name,
       };
-      const approvedCopy = await this.mailCopy(tx, user.organizationId, "approved", approvalVars);
-      await this.outbox.enqueue(tx, {
-        organizationId: user.organizationId,
-        type: "email.approved",
-        idempotencyKey,
-        payload: {
-          to: assignment.vendor.email,
-          userId: account?.id,
-          template: "approved",
-          subject: approvedCopy.subject,
-          title: approvedCopy.title,
-          text: approvedCopy.body,
-          actionLabel: approvedCopy.actionLabel,
-          vars: approvalVars,
-          link: `/vendor/assignments/${assignment.id}`,
-          actionUrl: `${env().WEB_ORIGIN.replace(/\/$/, "")}/vendor/assignments/${assignment.id}`,
-          audience: "vendor",
-          idempotencyKey,
-        },
-      });
       await this.notifyAdmins(tx, user.organizationId, {
         idempotencyKey,
         template: "approved",
@@ -2283,12 +2263,13 @@ export class WorkflowService {
             : [];
     return {
       id: assignment.id,
-      status: assignment.status,
+      // Contractors never see an approval state. An approved form stays "Waiting for review".
+      status: vendorView && assignment.status === "APPROVED" ? "SUBMITTED_PENDING_REVIEW" : assignment.status,
       lockVersion: assignment.lockVersion,
       deadline: assignment.deadline,
       submittedAt: assignment.submittedAt,
-      approvedAt: assignment.approvedAt,
-      approvedRevisionId: assignment.approvedRevisionId,
+      approvedAt: vendorView ? null : assignment.approvedAt,
+      approvedRevisionId: vendorView ? null : assignment.approvedRevisionId,
       stand: stand
         ? {
             id: assignment.vendorStandId,

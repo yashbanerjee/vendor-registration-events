@@ -179,6 +179,11 @@ test("milestone workflow, tenant isolation, and idempotent retry", async () => {
   assert.equal(approved.body.data.status, "APPROVED");
   await processor.flush();
 
+  const vendorApprovedView = await vendorAgent.get(`/api/v1/assignments/${assignment.body.data.id}`).set("x-csrf-token", vendorCsrf);
+  assert.equal(vendorApprovedView.status, 200, JSON.stringify(vendorApprovedView.body));
+  assert.equal(vendorApprovedView.body.data.status, "SUBMITTED_PENDING_REVIEW");
+  assert.equal(vendorApprovedView.body.data.approvedAt, null);
+
   const lockedEdit = await vendorAgent.put(`/api/v1/assignments/${assignment.body.data.id}/draft`).set("x-csrf-token", vendorCsrf).send({
     lockVersion: approved.body.data.lockVersion,
     values,
@@ -211,15 +216,9 @@ test("milestone workflow, tenant isolation, and idempotent retry", async () => {
   assert.equal(foreignDoc.status, 404);
 
   const emails = await tenant.unscoped((tx) => tx.emailMessage.findMany({ where: { toAddress: vendorEmail, template: "approved" } }));
-  assert.equal(emails.length, 1);
-  assert.equal(emails[0].status, "SENT");
-  const approvalEvent = await tenant.unscoped((tx) => tx.outboxEvent.findFirst({ where: { idempotencyKey: emails[0].idempotencyKey } }));
-  assert.ok(approvalEvent);
-  await tenant.unscoped((tx) => tx.outboxEvent.update({ where: { id: approvalEvent.id }, data: { status: "FAILED", lastError: "forced" } }));
-  const retried = await admin.post(`/api/v1/jobs/${approvalEvent.id}/retry`).set(authed()).send({});
-  assert.equal(retried.status, 201, JSON.stringify(retried.body));
-  const emailsAfter = await tenant.unscoped((tx) => tx.emailMessage.findMany({ where: { idempotencyKey: emails[0].idempotencyKey } }));
-  assert.equal(emailsAfter.length, 1);
+  assert.equal(emails.length, 0);
+  const approvalEvents = await tenant.unscoped((tx) => tx.outboxEvent.findMany({ where: { type: "email.approved", idempotencyKey: { startsWith: "approval:" } } }));
+  assert.equal(approvalEvents.filter((event) => !event.idempotencyKey.includes(":admin:")).length, 0);
 
   const allAudits = await tenant.unscoped((tx) => tx.auditLog.findMany({ where: { vendorId: vendor.body.data.id } }));
   const vendorActions = new Set(allAudits.map((entry) => entry.action));

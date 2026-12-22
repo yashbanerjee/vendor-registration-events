@@ -13,6 +13,9 @@ const actions: Record<string, string> = {
   packet: "Open your forms",
   "material-specification": "Upload material specification",
   "material-specification-reupload": "Upload material specification",
+  "power-deadline": "Upload filled PDF now",
+  "render-deadline": "Upload 3D render design",
+  "power-render-deadline": "Open contractor portal",
 };
 
 function escapeHtml(value: string) {

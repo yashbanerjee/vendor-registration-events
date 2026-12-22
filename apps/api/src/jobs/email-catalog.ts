@@ -25,6 +25,9 @@ export type EmailTemplateKey =
   | "material-specification"
   | "material-specification-reupload"
   | "material-specification-submitted-admin"
+  | "power-deadline"
+  | "render-deadline"
+  | "power-render-deadline"
   | "invitations-queued";
 
 export type EmailTemplateAudience = "vendor" | "admin";
@@ -459,6 +462,48 @@ export const EMAIL_TEMPLATES: EmailTemplateDefinition[] = [
       { key: "note", label: "Organizer note" },
       { key: "exhibitionName", label: "Event name" },
       { key: "link", label: "Upload link" },
+    ],
+  },
+  {
+    key: "power-deadline",
+    label: "Electrical Power Requirement deadline",
+    description: "Reminder for contractors who have not submitted the Electrical Power Requirement form.",
+    audience: "vendor",
+    actionLabel: "Upload filled PDF now",
+    subject: "Reminder: Electrical Power Requirement form deadline tomorrow at 10:00 AM",
+    title: "Electrical Power Requirement form deadline",
+    body: "Dear Contractors,\n\nThis is a reminder that you have not submitted your Electrical Power Requirement form.\n\nTomorrow, 23 December 2026 at 10:00 AM, is the deadline to submit. After that, if the form is submitted, we are not able to provide you with an electric connection.\n\nPlease download the Electrical Power Supply Order Form, fill it in for your stand, upload the completed PDF, and press Send before the deadline.\n\nStand number: {{standNumber}}\n\nIf you have more than one stand, upload one filled form for each stand and put the stand number in the file name.\n\nThank you.\n\nExhibition Administration Team\niktva 2027",
+    variables: [
+      { key: "standNumber", label: "Stand number(s)" },
+      { key: "link", label: "Upload link" },
+    ],
+  },
+  {
+    key: "render-deadline",
+    label: "3D render design deadline",
+    description: "Reminder for contractors who have not submitted the 3D render design.",
+    audience: "vendor",
+    actionLabel: "Upload 3D render design",
+    subject: "Reminder: 3D render design deadline tomorrow at 10:00 AM",
+    title: "3D render design deadline",
+    body: "Dear Contractors,\n\nThis is a reminder that you have not submitted your 3D render design.\n\nTomorrow, 23 December 2026 at 10:00 AM, is the deadline to submit.\n\nPlease sign in to the contractor portal and upload the 3D render design for your stand before the deadline.\n\nStand number: {{standNumber}}\n\nThank you.\n\nExhibition Administration Team\niktva 2027",
+    variables: [
+      { key: "standNumber", label: "Stand number(s)" },
+      { key: "link", label: "Portal link" },
+    ],
+  },
+  {
+    key: "power-render-deadline",
+    label: "Power form and 3D render deadline",
+    description: "Reminder for contractors who have not submitted the Electrical Power Requirement form or the 3D render design.",
+    audience: "vendor",
+    actionLabel: "Open contractor portal",
+    subject: "Reminder: Electrical Power Requirement form and 3D render design deadline tomorrow at 10:00 AM",
+    title: "Electrical Power Requirement form and 3D render design deadline",
+    body: "Dear Contractors,\n\nThis is a reminder that you have not submitted your Electrical Power Requirement form and your 3D render design.\n\nTomorrow, 23 December 2026 at 10:00 AM, is the deadline to submit. After that, if the Electrical Power Requirement form is submitted, we are not able to provide you with an electric connection.\n\nPlease download the Electrical Power Supply Order Form, fill it in for your stand, upload the completed PDF, and press Send. Also upload the 3D render design for your stand before the deadline.\n\nStand number: {{standNumber}}\n\nIf you have more than one stand, upload one filled power form for each stand and put the stand number in the file name.\n\nThank you.\n\nExhibition Administration Team\niktva 2027",
+    variables: [
+      { key: "standNumber", label: "Stand number(s)" },
+      { key: "link", label: "Portal link" },
     ],
   },
   {

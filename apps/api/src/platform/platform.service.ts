@@ -9,6 +9,7 @@ import { z } from "zod";
 import { StorageService } from "../storage/storage.service";
 import { cellText, columnTitles, fileRefs, safeSegment, sheetTitle, uniqueName } from "./review-export";
 import { approvedDesignStandKeys, buildContractorReport, contractorStatusLabel, DESIGN_RECEIVED, render3dFieldIds } from "./contractor-report";
+import { buildContractorDocumentsReport } from "./contractor-documents-report";
 import { rowsToXlsx } from "./xlsx-export";
 import type { AuthContext } from "../common/auth";
 import { decryptString, safeEqualText } from "../common/crypto";
@@ -348,6 +349,14 @@ export class PlatformService {
       }),
     );
     return { data: rows, nextCursor: rows.length === 50 ? rows.at(-1)?.id ?? null : null };
+  }
+
+  async contractorDocumentsReport(user: AuthContext) {
+    return this.tenant.transaction(
+      user.organizationId,
+      (tx) => buildContractorDocumentsReport(tx, user.organizationId),
+      { timeout: 120_000 },
+    );
   }
 
   async report(user: AuthContext, kind: "contractors" | "vendors" | "submissions" | "corrections" | "emails" | "documents") {

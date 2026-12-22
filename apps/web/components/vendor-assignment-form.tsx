@@ -483,7 +483,7 @@ export function VendorAssignmentForm({
               {assignment.deadline ? ` – Due ${formatDate(assignment.deadline)}` : ""}
             </span>
           </span>
-          <StatusBadge status={assignment.status} />
+          <StatusBadge status={assignment.status === "APPROVED" ? "SUBMITTED_PENDING_REVIEW" : assignment.status} />
         </div>
       )}
       <div className="mt-4 grid min-w-0 grid-cols-1 gap-3 empty:hidden">
@@ -492,14 +492,11 @@ export function VendorAssignmentForm({
         <Notice message={message} />
         {completingMissing ? (
           <Alert><AlertDescription>Some answers are still empty. Fill only those questions, then submit again. Answers you already sent stay locked.</AlertDescription></Alert>
-        ) : assignment.status === "SUBMITTED_PENDING_REVIEW" || assignment.status === "RESUBMITTED_PENDING_REVIEW" ? (
+        ) : assignment.status === "SUBMITTED_PENDING_REVIEW" || assignment.status === "RESUBMITTED_PENDING_REVIEW" || (assignment.status === "APPROVED" && !completingMissing) ? (
           <Alert><AlertDescription>Sent. The organizer will look at it.</AlertDescription></Alert>
         ) : null}
         {assignment.status === "CORRECTION_REQUESTED" ? (
           <Alert variant="warning"><AlertDescription>Please fix the marked questions, then press Send again.</AlertDescription></Alert>
-        ) : null}
-        {assignment.status === "APPROVED" && !completingMissing ? (
-          <Alert variant="success"><AlertDescription>Accepted. This part cannot be changed.</AlertDescription></Alert>
         ) : null}
       </div>
       <FormRenderer

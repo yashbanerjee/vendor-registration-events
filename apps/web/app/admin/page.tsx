@@ -85,8 +85,21 @@ function DashboardView() {
   const deadlines = usePagedRows(deadlineRows);
   const counts = data?.counts;
   const [zippingId, setZippingId] = useState("");
+  const [downloadingMaster, setDownloadingMaster] = useState(false);
   const [exportError, setExportError] = useState("");
   const [sharing, setSharing] = useState<HomeRow | null>(null);
+
+  async function downloadMasterSheet() {
+    setExportError("");
+    setDownloadingMaster(true);
+    try {
+      await download("/reports/contractor-documents", "IKTVA27-Contractor-Documents.xlsx");
+    } catch (caught) {
+      setExportError(caught instanceof ApiError ? caught.message : "Could not download the contractor documents sheet. Please try again.");
+    } finally {
+      setDownloadingMaster(false);
+    }
+  }
 
   async function exportContractor(row: HomeRow) {
     setExportError("");
@@ -107,7 +120,22 @@ function DashboardView() {
 
   return (
     <div>
-      <PageHeader title="Home" description="Sponsor and contractor totals, plus recent submissions and deadlines." />
+      <PageHeader
+        title="Home"
+        description="Sponsor and contractor totals, plus recent submissions and deadlines."
+        actions={
+          canExport ? (
+            <Button
+              variant="primary"
+              disabled={downloadingMaster}
+              onClick={() => void downloadMasterSheet()}
+              title="Download the latest contractor documents master sheet"
+            >
+              {downloadingMaster ? "Preparing…" : "Download master sheet"}
+            </Button>
+          ) : null
+        }
+      />
       {query.isLoading ? <LoadingState label="Loading dashboard…" description="Gathering the latest activity." /> : null}
       <ErrorNote className="mb-3" message={query.isError ? "The home page could not be loaded." : exportError} />
       {sharing ? (

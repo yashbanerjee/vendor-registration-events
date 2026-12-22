@@ -283,11 +283,14 @@ export class DocumentsService {
     const page = rows.slice(0, limit);
     const last = page.at(-1);
     return {
-      data: page.map((row) => ({
-        ...row,
-        active: row.status === "AVAILABLE",
-        replaced: row.status === "REPLACED",
-      })),
+      data: page.map((row) => {
+        const { designApprovedAt: _designApprovedAt, designApprovedById: _designApprovedById, ...visible } = row;
+        return {
+          ...(user.vendorId ? visible : row),
+          active: row.status === "AVAILABLE",
+          replaced: row.status === "REPLACED",
+        };
+      }),
       nextCursor: rows.length > limit && last ? encodeCursor(last.createdAt, last.id) : null,
     };
   }
@@ -308,7 +311,13 @@ export class DocumentsService {
       });
       return { vendor, documents };
     });
-    return { data };
+    if (!user.vendorId) return { data };
+    return {
+      data: {
+        ...data,
+        documents: data.documents.map(({ designApprovedAt: _designApprovedAt, designApprovedById: _designApprovedById, ...document }) => document),
+      },
+    };
   }
 
   /** Admin list of 3D / design render uploads (Check Answers–style rows). */
@@ -932,6 +941,7 @@ export class DocumentsService {
         vendorId: document.vendorId,
         newValue: { approved, files: updated.count, assignmentId: document.assignmentId },
       });
+      // Design approval is admin-only. Do not email the contractor or change the form status.
       return { data: { id: document.id, designApproved: approved, designApprovedAt: approvedAt, files: updated.count } };
     });
   }
