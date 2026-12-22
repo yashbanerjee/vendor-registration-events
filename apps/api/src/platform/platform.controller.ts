@@ -4,6 +4,7 @@ import type { Response } from "express";
 import { PERMISSIONS } from "@vmp/shared";
 import { Public, RequirePermissions } from "../common/auth";
 import type { AuthedRequest } from "../common/guards";
+import { contentDisposition } from "../common/http";
 import { PlatformService } from "./platform.service";
 
 @ApiTags("platform")
@@ -72,7 +73,7 @@ export class PlatformController {
   async contractorZip(@Req() request: AuthedRequest, @Param("id") id: string, @Res() response: Response) {
     const { filename, bytes } = await this.platform.reviewQueueExport(request.user!, id);
     response.setHeader("Content-Type", "application/zip");
-    response.setHeader("Content-Disposition", `attachment; filename="${filename.replace(/[^\w.\- ]+/g, "_")}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+    response.setHeader("Content-Disposition", contentDisposition(filename, false));
     response.setHeader("Content-Length", String(bytes.length));
     response.send(bytes);
   }
@@ -90,7 +91,7 @@ export class PlatformController {
   async reviewQueueExport(@Req() request: AuthedRequest, @Res() response: Response) {
     const { filename, bytes } = await this.platform.reviewQueueExport(request.user!);
     response.setHeader("Content-Type", "application/zip");
-    response.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    response.setHeader("Content-Disposition", contentDisposition(filename, false));
     response.setHeader("Content-Length", String(bytes.length));
     response.send(bytes);
   }
@@ -104,7 +105,7 @@ export class PlatformController {
       : undefined;
     const { filename, bytes } = await this.platform.reviewQueueExport(request.user!, undefined, assignmentIds);
     response.setHeader("Content-Type", "application/zip");
-    response.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    response.setHeader("Content-Disposition", contentDisposition(filename, false));
     response.setHeader("Content-Length", String(bytes.length));
     response.send(bytes);
   }
@@ -115,7 +116,7 @@ export class PlatformController {
     const bytes = await this.platform.report(request.user!, kind);
     response.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     const filename = kind === "contractors" ? "IKTVA27-Contractor-Report.xlsx" : `${kind}-report.xlsx`;
-    response.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    response.setHeader("Content-Disposition", contentDisposition(filename, false));
     response.setHeader("Content-Length", String(bytes.length));
     response.send(bytes);
   }

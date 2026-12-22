@@ -6,6 +6,7 @@ import type { Response } from "express";
 import { PERMISSIONS } from "@vmp/shared";
 import { RequirePermissions } from "../common/auth";
 import type { AuthedRequest } from "../common/guards";
+import { contentDisposition } from "../common/http";
 import { isPreviewableMime } from "../documents/scan";
 import { CatalogService } from "./catalog.service";
 import { VendorDetailsService } from "./vendor-details.service";
@@ -212,11 +213,11 @@ export class CatalogController {
     const file = await this.catalog.readAsset(request.user!, id);
     const inline = disposition !== "attachment" && isPreviewableMime(file.mimeType);
     const type = inline ? file.mimeType : "application/octet-stream";
-    const contentDisposition = `${inline ? "inline" : "attachment"}; filename="${file.filename}"`;
+    const dispositionHeader = contentDisposition(file.filename, inline);
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Content-Type", type);
-    response.setHeader("Content-Disposition", contentDisposition);
+    response.setHeader("Content-Disposition", dispositionHeader);
     response.setHeader("Content-Length", String(file.bytes.length));
-    return new StreamableFile(file.bytes, { type, disposition: contentDisposition, length: file.bytes.length });
+    return new StreamableFile(file.bytes, { type, disposition: dispositionHeader, length: file.bytes.length });
   }
 }

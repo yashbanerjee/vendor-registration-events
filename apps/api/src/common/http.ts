@@ -63,3 +63,10 @@ export function decodeCursor(cursor?: string): { createdAt: Date; id: string } |
 export function isUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
+
+/** Content-Disposition that stays inside Latin-1 header bytes and still carries the real filename. */
+export function contentDisposition(filename: string, inline: boolean) {
+  const cleaned = (filename || "download").replace(/[\r\n"]/g, "").trim() || "download";
+  const ascii = cleaned.replace(/[^\x20-\x7e]/g, "_") || "download";
+  return `${inline ? "inline" : "attachment"}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(cleaned)}`;
+}

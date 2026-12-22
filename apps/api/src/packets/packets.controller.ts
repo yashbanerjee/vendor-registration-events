@@ -6,6 +6,7 @@ import { memoryStorage } from "multer";
 import { PERMISSIONS } from "@vmp/shared";
 import { RequirePermissions } from "../common/auth";
 import type { AuthedRequest } from "../common/guards";
+import { contentDisposition } from "../common/http";
 import { isPreviewableMime } from "../documents/scan";
 import { PacketsService } from "./packets.service";
 
@@ -121,12 +122,12 @@ export class PacketsController {
     const safeMime = file.mimeType === "image/svg+xml" ? "application/octet-stream" : file.mimeType || "application/octet-stream";
     const inline = disposition !== "attachment" && isPreviewableMime(safeMime);
     const type = inline ? safeMime : "application/octet-stream";
-    const contentDisposition = `${inline ? "inline" : "attachment"}; filename="${file.filename}"`;
+    const dispositionHeader = contentDisposition(file.filename, inline);
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Content-Type", type);
-    response.setHeader("Content-Disposition", contentDisposition);
+    response.setHeader("Content-Disposition", dispositionHeader);
     response.setHeader("Content-Length", String(file.bytes.length));
-    return new StreamableFile(file.bytes, { type, disposition: contentDisposition, length: file.bytes.length });
+    return new StreamableFile(file.bytes, { type, disposition: dispositionHeader, length: file.bytes.length });
   }
 
   private assertReader(request: AuthedRequest) {

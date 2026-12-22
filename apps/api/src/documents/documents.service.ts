@@ -14,7 +14,7 @@ import { StorageService } from "../storage/storage.service";
 import { formLockBaseline } from "../common/form-baseline";
 import { resolveLatestDocumentId } from "../common/latest-files";
 import { cellText } from "../platform/review-export";
-import { fileMatchesAccept, isPreviewableMime, mimeForFilename, scanBuffer } from "./scan";
+import { fileMatchesAccept, isPreviewableMime, mimeForFilename, prepareUploadFilename, scanBuffer } from "./scan";
 
 const FILE_FIELD_TYPES = new Set(["file", "files", "image", "reupload"]);
 const FIELD_KEY = /^[a-z][a-z0-9_]{0,79}$/;
@@ -46,7 +46,7 @@ export class DocumentsService {
     if (user.vendorId && fields.vendorId && fields.vendorId !== user.vendorId) throw new NotFoundException();
     const documentId = randomUUID();
     const versionId = randomUUID();
-    const filename = file.originalname.replace(/[^\w.\- ]+/g, "_").slice(0, 180) || "upload";
+    const filename = prepareUploadFilename(file.originalname, file.buffer, file.mimetype || "");
     const mimeType = mimeForFilename(filename, file.mimetype || "");
     const scan = await scanBuffer(file.buffer, filename, mimeType, { host: env().CLAMAV_HOST, port: env().CLAMAV_PORT });
     if (!scan.clean) throw new ConflictException(scan.details || "This file was rejected.");

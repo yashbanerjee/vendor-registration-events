@@ -4,12 +4,12 @@ import { vendorErrorMessage, vendorFieldMessage } from "./errors";
 describe("vendorErrorMessage", () => {
   it("never returns raw API payload text", () => {
     const error = { name: "ApiError", message: '{"statusCode":500,"message":"Internal server error"}', status: 500, code: "INTERNAL" };
-    expect(vendorErrorMessage(error, "Please try again.")).toBe("Something went wrong on the server. Please try again.");
+    expect(vendorErrorMessage(error, "Please try again.")).toBe("Something went wrong. Please try again.");
   });
 
   it("maps network failures to a plain connection message", () => {
     const error = { name: "ApiError", message: "fetch failed", status: 0, code: "NETWORK" };
-    expect(vendorErrorMessage(error)).toBe("Could not reach the server. Check your internet connection and try again.");
+    expect(vendorErrorMessage(error)).toBe("The connection dropped while opening this page. Please tap Try again.");
   });
 
   it("uses the fallback for unknown client errors", () => {

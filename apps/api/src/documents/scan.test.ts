@@ -1,19 +1,32 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fileMatchesAccept, sniffAllowed } from "./scan";
+import { fileMatchesAccept, prepareUploadFilename, sniffAllowed } from "./scan";
 
 test("file rules match the extension or mime type that was asked for", () => {
   assert.equal(fileMatchesAccept([".pdf"], "layout.PDF", "application/pdf"), true);
   assert.equal(fileMatchesAccept([".pdf"], "photo.png", "image/png"), false);
   assert.equal(fileMatchesAccept([".png", ".jpg", ".jpeg"], "view.jpg", "image/jpeg"), true);
   assert.equal(fileMatchesAccept(["image/*"], "stamp.png", "image/png"), true);
+  assert.equal(fileMatchesAccept([".pdf"], "layout", "application/pdf"), true);
+  assert.equal(fileMatchesAccept([".pdf"], "layout", "image/png"), false);
 });
 
 test("accepts a PDF signature and rejects an executable renamed as pdf", () => {
   const pdf = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n");
   assert.equal(sniffAllowed(pdf, "booth.pdf", "application/pdf").clean, true);
+  assert.equal(sniffAllowed(pdf, "booth.pdf", "image/jpeg").clean, true);
+  assert.equal(sniffAllowed(Buffer.concat([Buffer.from("\n"), pdf]), "booth.pdf", "application/pdf").clean, true);
   const exe = Buffer.from([0x4d, 0x5a, 0x00, 0x00]);
   assert.equal(sniffAllowed(exe, "booth.pdf", "application/pdf").clean, false);
+});
+
+test("keeps the extension when a phone omits it or the name is very long", () => {
+  const pdf = Buffer.from("%PDF-1.4\n");
+  assert.equal(prepareUploadFilename("Risk Assessment", pdf, "application/pdf"), "Risk Assessment.pdf");
+  const long = `${"A".repeat(190)}.pdf`;
+  const stored = prepareUploadFilename(long, pdf, "application/pdf");
+  assert.equal(stored.endsWith(".pdf"), true);
+  assert.equal(stored.length <= 180, true);
 });
 
 test("accepts a glTF model and another extension, and rejects scripts", () => {

@@ -40,7 +40,7 @@ export function vendorErrorMessage(error: unknown, fallback = "Something went wr
       return raw && isHumanMessage(raw) ? raw : "Please check your file and try again.";
     }
     if (status >= 500 || code === "INVALID_JSON") {
-      return "Something went wrong while uploading. Please try again.";
+      return "Something went wrong. Please try again.";
     }
     return raw && isHumanMessage(raw) ? raw : fallback;
   }
@@ -88,7 +88,7 @@ function messageForApiError(error: ApiLikeError, fallback: string) {
   }
   if (code === "UPLOAD_ABORTED") return "The upload was cancelled. Please try again.";
   if (code === "INVALID_JSON" || looksTechnical(raw) || looksLikeApiPayload(raw) || /^Internal Server Error$/i.test(raw)) {
-    return "Something went wrong while uploading. Please try again.";
+    return "Something went wrong. Please try again.";
   }
   if (status === 401) return "Your session has expired. Please sign in again.";
   if (status === 403) return raw && isHumanMessage(raw) ? raw : "You do not have permission for this action.";
@@ -114,7 +114,7 @@ function messageForApiError(error: ApiLikeError, fallback: string) {
     return raw && isHumanMessage(raw) ? raw : "Please check your file and try again.";
   }
   if (status >= 500) {
-    return "Something went wrong while uploading. Please try again.";
+    return "Something went wrong. Please try again.";
   }
   if (raw && isHumanMessage(raw) && !looksLikeApiPayload(raw)) return raw;
   return fallback;

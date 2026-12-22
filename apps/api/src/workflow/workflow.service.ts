@@ -53,7 +53,7 @@ import { catalogKeyFor, composeEmailTemplate, type EmailTemplateKey } from "../j
 import { OutboxProcessor, OutboxService } from "../jobs/jobs.service";
 import { effectiveSettings, parseStored } from "../platform/org-settings";
 import { TenantService, type Tx } from "../prisma/prisma.service";
-import { mimeForFilename, scanBuffer } from "../documents/scan";
+import { mimeForFilename, prepareUploadFilename, scanBuffer } from "../documents/scan";
 import { StorageService } from "../storage/storage.service";
 
 /** Files a reviewer can attach to one field's comment, and how big each may be (they travel by email). */
@@ -125,7 +125,7 @@ export class WorkflowService {
     const field = z.string().uuid().parse(fieldId);
     if (!file?.buffer?.length) throw new ConflictException("Choose a file to attach.");
     if (file.size > CORRECTION_FILE_MAX_BYTES) throw new ConflictException("Each file can be up to 10 MB so it can go by email.");
-    const filename = file.originalname.replace(/[^\w.\- ]+/g, "_").slice(0, 180) || "attachment";
+    const filename = prepareUploadFilename(file.originalname, file.buffer, file.mimetype || "", "attachment");
     const mimeType = mimeForFilename(filename, file.mimetype || "");
     const scan = await scanBuffer(file.buffer, filename, mimeType, { host: env().CLAMAV_HOST, port: env().CLAMAV_PORT });
     if (!scan.clean) throw new ConflictException(scan.details || "This file was rejected.");

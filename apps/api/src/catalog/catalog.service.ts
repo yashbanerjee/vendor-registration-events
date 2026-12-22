@@ -10,7 +10,7 @@ import { randomReference, randomToken } from "../common/crypto";
 import { decodeCursor, encodeCursor } from "../common/http";
 import { env } from "../config/env";
 import { AuditService } from "../audit/audit.service";
-import { mimeForFilename, scanBuffer } from "../documents/scan";
+import { mimeForFilename, prepareUploadFilename, scanBuffer } from "../documents/scan";
 import { effectiveSettings, parseStored } from "../platform/org-settings";
 import { TenantService } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
@@ -1202,7 +1202,7 @@ export class CatalogService {
       return effectiveSettings(parseStored(organization?.settings)).maxUploadBytes;
     });
     if (file.size > limit) throw new ConflictException("The file is larger than the allowed limit.");
-    const filename = file.originalname.replace(/[^\w.\- ]+/g, "_").slice(0, 180) || "upload";
+    const filename = prepareUploadFilename(file.originalname, file.buffer, file.mimetype || "");
     const mimeType = mimeForFilename(filename, file.mimetype || "");
     const scan = await scanBuffer(file.buffer, filename, mimeType, { host: env().CLAMAV_HOST, port: env().CLAMAV_PORT });
     if (!scan.clean) throw new ConflictException(scan.details || "This file was rejected.");

@@ -685,7 +685,7 @@ function FileField({
   const previews = useRef<string[]>([]);
   const files = fileItems(value);
   const multiple = field.type === "files";
-  const accept = field.type === "image" ? "image/*" : field.file?.accept?.join(",");
+  const accept = fileInputAccept(field);
   const hasFiles = files.length > 0 || Boolean(uploadedHint);
   const blocked = !editable || !onUpload || pending;
 
@@ -802,9 +802,43 @@ function isStoredDocument(id: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
 }
 
+const MIME_BY_EXTENSION: Record<string, string> = {
+  pdf: "application/pdf",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  dwg: "image/vnd.dwg",
+  dxf: "image/vnd.dxf",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+};
+
+/** Include MIME types so phone pickers still show PDFs and Excel files. */
+function fileInputAccept(field: FormField) {
+  if (field.type === "image") return "image/*";
+  const rules = field.file?.accept ?? [];
+  if (!rules.length) return "";
+  const values = new Set<string>();
+  for (const rule of rules) {
+    const value = rule.trim().toLowerCase();
+    if (!value) continue;
+    values.add(value.startsWith(".") || value.includes("/") ? value : `.${value}`);
+    const extension = value.replace(/^\./, "");
+    const mime = MIME_BY_EXTENSION[extension];
+    if (mime) values.add(mime);
+  }
+  return [...values].join(",");
+}
+
+function fileExtension(name: string) {
+  const base = name.trim().toLowerCase().split(/[/\\]/).pop() ?? "";
+  const dot = base.lastIndexOf(".");
+  return dot >= 0 ? base.slice(dot + 1).trim() : "";
+}
+
 /** Catch wrong file types / oversized files before upload so vendors see a clear message, not a server error. */
 function fileAcceptError(field: FormField, file: File) {
-  if (field.type === "image" && !file.type.startsWith("image/")) {
+  if (field.type === "image" && file.type && !file.type.startsWith("image/")) {
     return `${field.label} must be an image.`;
   }
   const maxBytes = field.file?.maxSizeBytes;
@@ -814,13 +848,20 @@ function fileAcceptError(field: FormField, file: File) {
   }
   const accept = field.file?.accept ?? [];
   if (!accept.length) return "";
-  const name = file.name.toLowerCase();
+  const extension = fileExtension(file.name);
+  const mime = (file.type || "").toLowerCase().split(";")[0]?.trim() ?? "";
   const ok = accept.some((rule) => {
     const value = rule.trim().toLowerCase();
     if (!value) return false;
-    if (value.startsWith(".")) return name.endsWith(value);
-    if (value.endsWith("/*")) return file.type.startsWith(value.slice(0, -1));
-    return file.type === value || name.endsWith(`.${value.replace(/^\./, "")}`);
+    if (value.startsWith(".")) {
+      if (extension && `.${extension}` === value) return true;
+      // Some phones omit the extension. Allow the file when its type matches the requested format.
+      if (extension) return false;
+      const expected = MIME_BY_EXTENSION[value.slice(1)];
+      return Boolean(expected && mime && mime === expected);
+    }
+    if (value.endsWith("/*")) return mime.startsWith(value.slice(0, -1));
+    return mime === value || (extension !== "" && `.${extension}` === `.${value.replace(/^\./, "")}`);
   });
   if (ok) return "";
   const formats = accept.map((item) => item.replace(/^\./, "").toUpperCase()).join(", ");

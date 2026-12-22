@@ -6,7 +6,7 @@ import type { AuthContext } from "../common/auth";
 import { ACTIVE_CONTRACTOR } from "../common/active-vendor";
 import { AuditService } from "../audit/audit.service";
 import { env } from "../config/env";
-import { mimeForFilename, scanBuffer } from "../documents/scan";
+import { mimeForFilename, prepareUploadFilename, scanBuffer } from "../documents/scan";
 import { composeEmailTemplate } from "../jobs/email-catalog";
 import { OutboxProcessor, OutboxService } from "../jobs/jobs.service";
 import { effectiveSettings, parseStored } from "../platform/org-settings";
@@ -424,7 +424,7 @@ export class MaterialsService {
       return effectiveSettings(parseStored(organization?.settings)).maxUploadBytes;
     });
     if (file.size > limit) throw new ConflictException("The file is larger than the allowed limit.");
-    const filename = file.originalname.replace(/[^\w.\- ]+/g, "_").slice(0, 180) || "upload";
+    const filename = prepareUploadFilename(file.originalname, file.buffer, file.mimetype || "");
     const extension = filename.toLowerCase().split(".").pop() ?? "";
     if (!allowed.has(extension)) {
       throw new ConflictException(

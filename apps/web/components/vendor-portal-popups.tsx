@@ -109,7 +109,7 @@ export function ComplianceFieldsPopup({
       if (!primary) throw new Error("No open form.");
       if (!address.trim()) throw new Error("Enter your national address.");
       if (!file && !existingVatName) throw new Error("Upload your VAT certificate PDF.");
-      if (file && file.type && file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      if (file && !pdfFileAllowed(file)) {
         throw new Error("VAT Certificate must be a PDF.");
       }
 
@@ -324,10 +324,17 @@ export function PowerRequirementPopup({
 
 const SHEET_ACCEPT = ".pdf,application/pdf";
 
-function sheetAllowed(file: File) {
-  const pdfName = /\.pdf$/i.test(file.name);
+function pdfFileAllowed(file: File) {
+  const name = file.name.trim();
+  const pdfName = /\.pdf$/i.test(name);
   const pdfType = !file.type || file.type === "application/pdf" || file.type === "application/octet-stream";
-  return pdfName && pdfType;
+  if (pdfName && pdfType) return true;
+  // Some phones drop the .pdf ending. The server still checks that the file is a PDF.
+  return !/\.[a-z0-9]+$/i.test(name) && pdfType;
+}
+
+function sheetAllowed(file: File) {
+  return pdfFileAllowed(file);
 }
 
 /**

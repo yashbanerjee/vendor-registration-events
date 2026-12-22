@@ -12,7 +12,7 @@ import type { AuthContext } from "../common/auth";
 import { ACTIVE_CONTRACTOR } from "../common/active-vendor";
 import { env } from "../config/env";
 import { AuditService } from "../audit/audit.service";
-import { mimeForFilename, scanBuffer } from "../documents/scan";
+import { mimeForFilename, prepareUploadFilename, scanBuffer } from "../documents/scan";
 import { composeEmailTemplate, type EmailTemplateKey } from "../jobs/email-catalog";
 import { OutboxProcessor, OutboxService } from "../jobs/jobs.service";
 import { effectiveSettings, parseStored } from "../platform/org-settings";
@@ -1247,7 +1247,7 @@ export class PacketsService {
       return effectiveSettings(parseStored(organization?.settings)).maxUploadBytes;
     });
     if (file.size > limit) throw new ConflictException("The file is larger than the allowed limit.");
-    const filename = file.originalname.replace(/[^\w.\- ]+/g, "_").slice(0, 180) || "upload.pdf";
+    const filename = prepareUploadFilename(file.originalname, file.buffer, file.mimetype || "", "upload.pdf");
     if (options.pdfOnly && !filename.toLowerCase().endsWith(".pdf")) throw new ConflictException("Upload a PDF.");
     const mimeType = options.pdfOnly ? "application/pdf" : mimeForFilename(filename, file.mimetype || "");
     const scan = await scanBuffer(file.buffer, filename, mimeType, { host: env().CLAMAV_HOST, port: env().CLAMAV_PORT });

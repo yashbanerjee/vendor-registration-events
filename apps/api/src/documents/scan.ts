@@ -57,12 +57,26 @@ export function mimeForFilename(filename: string, declaredMime = "") {
   return MIME_BY_EXTENSION[extension] ?? (declaredMime && declaredMime !== "application/octet-stream" ? declaredMime : "application/octet-stream");
 }
 
+/** Keep a usable stored name: decode multipart filenames, keep the extension, and restore one when the phone omitted it. */
+export function prepareUploadFilename(originalname: string, buffer: Buffer, declaredMime = "", fallback = "upload") {
+  const decoded = decodeMultipartFilename(originalname);
+  const cleaned = decoded.replace(/[^\w.\- ]+/g, "_").replace(/\s+/g, " ").trim() || fallback;
+  let filename = clipFilename(cleaned);
+  if (!extensionOf(filename)) {
+    const detected = extensionFromContent(buffer) || extensionFromMime(declaredMime);
+    if (detected) filename = clipFilename(`${filename}.${detected}`);
+  }
+  return filename;
+}
+
 export function sniffAllowed(buffer: Buffer, filename: string, declaredMime: string): ScanResult {
   const extension = extensionOf(filename);
   if (!extension || BLOCKED_EXTENSIONS.has(extension)) return { clean: false, details: "This file type is not allowed." };
   const expected = MIME_BY_EXTENSION[extension];
   const declared = normalizeMime(declaredMime);
-  if (expected && declared && declared !== "application/octet-stream" && declared !== expected && !compatibleMime(declared, expected)) {
+  const magicOk = magicMatches(buffer, extension);
+  // Phones often label a real PDF as octet-stream or even image/jpeg. The file signature is the check that matters.
+  if (!magicOk && expected && declared && declared !== "application/octet-stream" && declared !== expected && !compatibleMime(declared, expected)) {
     return { clean: false, details: "The file extension does not match its content type." };
   }
   if (buffer.includes(Buffer.from(EICAR))) return { clean: false, details: "Malware signature detected." };
@@ -70,14 +84,48 @@ export function sniffAllowed(buffer: Buffer, filename: string, declaredMime: str
   if (buffer.length >= 4 && buffer[0] === 0x7f && buffer[1] === 0x45 && buffer[2] === 0x4c && buffer[3] === 0x46) {
     return { clean: false, details: "Executable content is not allowed." };
   }
-  if (!magicMatches(buffer, extension)) return { clean: false, details: "File content does not match its extension." };
+  if (!magicOk) return { clean: false, details: "File content does not match its extension." };
   return { clean: true, details: "signature checks passed" };
 }
 
 function extensionOf(filename: string) {
-  const base = filename.toLowerCase().split(/[/\\]/).pop() ?? "";
+  const base = filename.trim().toLowerCase().split(/[/\\]/).pop() ?? "";
   const dot = base.lastIndexOf(".");
-  return dot >= 0 ? base.slice(dot + 1) : "";
+  return dot >= 0 ? base.slice(dot + 1).trim() : "";
+}
+
+function decodeMultipartFilename(name: string) {
+  const raw = (name || "").replace(/[\r\n"]/g, "").trim();
+  if (!raw) return "";
+  // Busboy/multer often hand UTF-8 names over as latin1. ASCII names are left unchanged.
+  if (![...raw].some((char) => {
+    const code = char.charCodeAt(0);
+    return code >= 0x80 && code <= 0xff;
+  })) return raw;
+  const decoded = Buffer.from(raw, "latin1").toString("utf8");
+  return decoded.includes("\uFFFD") ? raw : decoded;
+}
+
+function clipFilename(name: string, max = 180) {
+  if (name.length <= max) return name;
+  const dot = name.lastIndexOf(".");
+  const extension = dot > 0 ? name.slice(dot) : "";
+  if (!extension || extension.length >= max || extension.length > 12) return name.slice(0, max);
+  return `${name.slice(0, max - extension.length)}${extension}`;
+}
+
+function extensionFromMime(mime: string) {
+  const normalized = normalizeMime(mime);
+  if (!normalized || normalized === "application/octet-stream") return "";
+  const match = Object.entries(MIME_BY_EXTENSION).find(([, value]) => value === normalized);
+  return match?.[0] ?? "";
+}
+
+function extensionFromContent(buffer: Buffer) {
+  if (buffer.subarray(0, Math.min(buffer.length, 1024)).toString("latin1").includes("%PDF")) return "pdf";
+  if (buffer.length >= 4 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) return "png";
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return "jpg";
+  return "";
 }
 
 function normalizeMime(mime: string) {
@@ -106,7 +154,7 @@ function compatibleMime(declared: string, expected: string) {
 
 function magicMatches(buffer: Buffer, extension: string): boolean {
   const starts = (...bytes: number[]) => bytes.every((byte, index) => buffer[index] === byte);
-  if (extension === "pdf") return buffer.subarray(0, 4).toString("utf8") === "%PDF";
+  if (extension === "pdf") return buffer.subarray(0, Math.min(buffer.length, 1024)).toString("latin1").includes("%PDF");
   if (extension === "png") return starts(0x89, 0x50, 0x4e, 0x47);
   if (extension === "jpg" || extension === "jpeg" || extension === "jpe" || extension === "jfif") return starts(0xff, 0xd8, 0xff);
   if (extension === "gif") return buffer.subarray(0, 6).toString("utf8") === "GIF87a" || buffer.subarray(0, 6).toString("utf8") === "GIF89a";
@@ -168,12 +216,19 @@ export async function scanWithClamAv(buffer: Buffer, host: string, port: number)
 }
 
 export function fileMatchesAccept(accept: string[], filename: string, mimeType: string) {
-  const extension = `.${extensionOf(filename)}`;
+  const extension = extensionOf(filename);
+  const dotted = extension ? `.${extension}` : "";
   const mime = normalizeMime(mimeType);
   return accept.some((rule) => {
     const item = rule.toLowerCase().trim();
     if (!item) return false;
-    if (item.startsWith(".")) return item === extension;
+    if (item.startsWith(".")) {
+      if (item === dotted) return true;
+      // A phone may omit the extension. Trust the declared type only when the name has no extension.
+      if (dotted) return false;
+      const expected = MIME_BY_EXTENSION[item.slice(1)];
+      return Boolean(expected && mime && (mime === expected || compatibleMime(mime, expected)));
+    }
     if (item.endsWith("/*")) return mime.startsWith(item.slice(0, -1));
     return normalizeMime(item) === mime;
   });

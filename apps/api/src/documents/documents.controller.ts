@@ -6,6 +6,7 @@ import { memoryStorage } from "multer";
 import { PERMISSIONS } from "@vmp/shared";
 import { RequirePermissions } from "../common/auth";
 import type { AuthedRequest } from "../common/guards";
+import { contentDisposition } from "../common/http";
 import { DocumentsService, uploadFields } from "./documents.service";
 
 @ApiTags("documents")
@@ -105,12 +106,12 @@ export class DocumentsController {
     }
     const file = await this.documents.read(user, id, disposition);
     const type = file.inline ? file.mimeType : "application/octet-stream";
-    const contentDisposition = `${file.inline ? "inline" : "attachment"}; filename="${file.filename}"`;
+    const dispositionHeader = contentDisposition(file.filename, file.inline);
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Content-Type", type);
-    response.setHeader("Content-Disposition", contentDisposition);
+    response.setHeader("Content-Disposition", dispositionHeader);
     response.setHeader("Content-Length", String(file.bytes.length));
-    return new StreamableFile(file.bytes, { type, disposition: contentDisposition, length: file.bytes.length });
+    return new StreamableFile(file.bytes, { type, disposition: dispositionHeader, length: file.bytes.length });
   }
 
   @Get(":id/presign")
