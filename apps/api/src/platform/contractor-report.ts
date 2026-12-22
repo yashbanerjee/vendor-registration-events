@@ -299,14 +299,14 @@ export async function buildContractorReport(input: {
   const notes = [
     "1. Registered Contractors — one row per unique stand",
     "2. Form Submissions — contractor details, design received, and status",
-    "Design received YES = design submitted · Status colours: amber = needs changes · blue = waiting · purple = resubmitted · green = approved",
+    "Design received YES = design submitted · Verified YES = design approved · Status colours: amber = needs changes · blue = waiting · purple = resubmitted · green = approved",
   ];
   notes.forEach((note, index) => {
     overview.getCell(12 + index, 2).value = note;
     overview.getCell(12 + index, 2).font = { name: "Calibri", size: 10, color: { argb: COLORS.muted } };
   });
 
-  const registeredHeaders = [...CONTRACTOR_HEADERS, "Stand number", "Sponsor name", "Design received", "Approved", "Registered on"];
+  const registeredHeaders = [...CONTRACTOR_HEADERS, "Stand number", "Sponsor name", "Design received", "Registered on", "Verified"];
   const registered = workbook.addWorksheet("Registered Contractors", {
     views: [{ state: "frozen", ySplit: 4, showGridLines: false }],
     properties: { tabColor: { argb: COLORS.teal } },
@@ -319,8 +319,8 @@ export async function buildContractorReport(input: {
     { width: 16 },
     { width: 36 },
     { width: 16 },
-    { width: 14 },
     { width: 22 },
+    { width: 14 },
   ];
   addTitle(registered, "Registered Contractors", `${registeredRows.length} contractors  ·  ${fmtDate(generatedAt)}`, registeredHeaders.length);
   registered.getRow(4).values = registeredHeaders;
@@ -330,7 +330,7 @@ export async function buildContractorReport(input: {
     const standKey = normalizeStandKey(stand.standNumber || "");
     const status = statusByStand.get(standKey) || "INVITED";
     const received = DESIGN_RECEIVED.has(status);
-    const approved = approvedStands.has(standKey);
+    const verified = approvedStands.has(standKey);
     const row = registered.getRow(5 + index);
     row.values = [
       vendor.companyName,
@@ -340,13 +340,13 @@ export async function buildContractorReport(input: {
       stand.standNumber || "",
       stand.sponsorCompanyName || "",
       received ? "YES" : "",
-      approved ? "YES" : "",
       fmtDate(vendor.createdAt),
+      verified ? "YES" : "",
     ];
     row.height = 22;
     paintRow(row, registeredHeaders.length, index % 2 === 1);
     paintYes(row.getCell(7), received);
-    paintYes(row.getCell(8), approved);
+    paintYes(row.getCell(9), verified);
   });
 
   const submissionHeaders = [...CONTRACTOR_HEADERS, "Stand number", "Sponsor name", "Design received", "Status"];
