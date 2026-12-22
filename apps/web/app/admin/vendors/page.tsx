@@ -311,7 +311,7 @@ function ExportMenu({ onBasicDetails }: { onBasicDetails: () => void }) {
             onClick={() => { setOpen(false); onBasicDetails(); }}
           >
             <span className="block font-medium">Basic details</span>
-            <span className="block text-xs text-muted">Contractor report with registered stands and form submissions</span>
+            <span className="block text-xs text-muted">Contractor report with registered stands, form submissions, and material specifications</span>
           </button>
           <button
             type="button"

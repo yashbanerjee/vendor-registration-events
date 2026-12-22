@@ -228,12 +228,12 @@ function NavLinks({
 }) {
   const pathname = usePathname();
   return (
-    <nav className="grid gap-0.5 px-2 pb-4" aria-label="Primary">
+    <nav className="grid min-w-0 gap-0.5 px-2 pb-4" aria-label="Primary">
       {items.map((item, index) => {
         const active = pathname === item.href || (item.href !== home && pathname.startsWith(`${item.href}/`));
         const showMore = item.secondary && !items[index - 1]?.secondary;
         return (
-          <div key={item.href}>
+          <div key={item.href} className="min-w-0">
             {showMore ? (
               <p className={cn("px-3 pb-1.5 pt-5 text-[0.62rem] font-bold uppercase tracking-[0.18em] text-dim", collapsed ? "md:sr-only" : "")}>
                 More
@@ -245,7 +245,7 @@ function NavLinks({
               onClick={onNavigate}
               className={cn(
                 // Capitals with wide tracking, like the parent site's nav. The current page gets a blue edge.
-                "relative flex items-center gap-3 rounded-md px-3 py-2.5 text-[0.7rem] font-medium uppercase tracking-[0.12em] transition-colors",
+                "relative flex min-w-0 items-center gap-3 rounded-md px-3 py-2.5 text-[0.7rem] font-medium uppercase tracking-[0.12em] transition-colors [&_svg]:shrink-0",
                 collapsed ? "md:justify-center md:px-0" : "",
                 active
                   ? "bg-[color-mix(in_srgb,var(--brand)_13%,transparent)] font-bold text-[var(--heading)] shadow-[inset_2px_0_0_var(--brand)] [&_svg]:text-brand"
@@ -259,7 +259,7 @@ function NavLinks({
               {item.badge && item.badge > 0 ? (
                 <span
                   className={cn(
-                    "inline-flex min-w-5 items-center justify-center rounded-full bg-brand px-1.5 text-[0.65rem] font-bold leading-5 text-white",
+                    "inline-flex min-w-5 shrink-0 items-center justify-center rounded-full bg-brand px-1.5 text-[0.65rem] font-bold leading-5 text-white",
                     collapsed ? "md:absolute md:right-1 md:top-1 md:min-w-4 md:px-1 md:text-[0.55rem] md:leading-4" : "",
                   )}
                   aria-label={`${item.badge} unread`}
@@ -297,7 +297,7 @@ function ShellNav({
     <>
       <aside
         className={cn(
-          "hidden border-r border-border bg-[var(--nav-bg)] backdrop-blur md:flex md:h-dvh md:flex-col md:overflow-y-auto md:overscroll-contain",
+          "hidden min-w-0 border-r border-border bg-[var(--nav-bg)] backdrop-blur md:flex md:h-dvh md:flex-col md:overflow-x-hidden md:overflow-y-auto md:overscroll-contain",
           collapsed ? "md:w-20" : "md:w-60",
         )}
       >

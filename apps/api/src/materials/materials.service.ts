@@ -33,7 +33,16 @@ export class MaterialsService {
     if (user.vendorId) throw new ForbiddenException("You do not have permission for this action.");
     const rows = await this.tenant.transaction(user.organizationId, async (tx) => {
       const vendors = await tx.vendor.findMany({
-        where: { organizationId: user.organizationId, archivedAt: null, status: { not: "ARCHIVED" } },
+        where: {
+          organizationId: user.organizationId,
+          archivedAt: null,
+          hidden: false,
+          status: { not: "ARCHIVED" },
+          materialSpecification: {
+            storageKey: { not: "" },
+            status: { in: ["SUBMITTED", "REUPLOAD"] },
+          },
+        },
         orderBy: [{ companyName: "asc" }, { createdAt: "asc" }],
         select: {
           id: true,

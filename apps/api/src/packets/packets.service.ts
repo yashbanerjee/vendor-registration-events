@@ -863,7 +863,7 @@ export class PacketsService {
           powerUnreadCount,
         },
       };
-    });
+    }, { timeout: 25_000, maxWait: 10_000 });
   }
 
   private async electricalGridFieldIds(tx: Tx, organizationId: string) {

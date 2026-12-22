@@ -427,6 +427,9 @@ export class PlatformService {
               orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
               select: { standNumber: true, sponsorCompanyName: true },
             },
+            materialSpecification: {
+              select: { id: true, status: true, filename: true, uploadedAt: true, storageKey: true },
+            },
           },
         });
         const assignments = await tx.formAssignment.findMany({
@@ -439,10 +442,13 @@ export class PlatformService {
             vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
           },
         });
+        const origin = env().WEB_ORIGIN.replace(/\/$/, "");
+        const downloadOrigin = /localhost|127\.0\.0\.1/i.test(origin) ? "https://iktva.raa-controldeck.com" : origin;
         const report = await buildContractorReport({
           orgName: org?.name || "Contractor portal",
           vendors,
           assignments,
+          downloadOrigin,
         });
         return report.buffer;
       }
@@ -603,7 +609,7 @@ export class PlatformService {
         columns,
         "Documents",
       );
-    });
+    }, { timeout: 60_000, maxWait: 10_000 });
   }
 
   /** Fields available for a form export picker (latest published version, else latest draft). */

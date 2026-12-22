@@ -1374,7 +1374,7 @@ export class WorkflowService {
       });
       const unreadById = await this.unreadMap(tx, user.organizationId, user.id, assignments);
       return [...unreadById.values()].filter(Boolean).length;
-    });
+    }, { timeout: 25_000, maxWait: 10_000 });
     return { data: { unreadCount: count } };
   }
 
@@ -1391,7 +1391,7 @@ export class WorkflowService {
         orderBy: [{ approvedAt: "desc" }, { updatedAt: "desc" }],
         take: 500,
       }),
-    );
+    { timeout: 25_000, maxWait: 10_000 });
     return { data: rows.map((row) => this.present(row, false)) };
   }
 
@@ -1432,7 +1432,7 @@ export class WorkflowService {
         orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
         take: 300,
       }),
-    );
+    { timeout: 25_000, maxWait: 10_000 });
 
     return {
       data: rows.map((row) => {

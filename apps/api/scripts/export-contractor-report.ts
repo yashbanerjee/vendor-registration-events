@@ -25,7 +25,7 @@ async function main() {
       if (!org) throw new Error("No organization found.");
 
       const vendors = await tx.vendor.findMany({
-        where: { organizationId: org.id, archivedAt: null, hidden: false },
+        where: { organizationId: org.id, archivedAt: null, hidden: false, status: { not: "ARCHIVED" } },
         orderBy: [{ companyName: "asc" }, { contactName: "asc" }],
         select: {
           companyName: true,
@@ -39,13 +39,16 @@ async function main() {
             orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
             select: { standNumber: true, sponsorCompanyName: true },
           },
+          materialSpecification: {
+            select: { id: true, status: true, filename: true, uploadedAt: true, storageKey: true },
+          },
         },
       });
 
       const assignments = await tx.formAssignment.findMany({
         where: {
           organizationId: org.id,
-          vendor: { archivedAt: null, hidden: false },
+          vendor: { archivedAt: null, hidden: false, status: { not: "ARCHIVED" } },
         },
         select: {
           status: true,
@@ -66,6 +69,7 @@ async function main() {
     vendors: data.vendors,
     assignments: data.assignments,
     generatedAt,
+    downloadOrigin: "https://iktva.raa-controldeck.com",
   });
 
   const stamp = generatedAt.toISOString().slice(0, 19).replace(/[:T]/g, "-");

@@ -387,7 +387,7 @@ export class DocumentsService {
         };
       });
       return { data, unreadCount: data.filter((row) => row.unread).length };
-    });
+    }, { timeout: 25_000, maxWait: 10_000 });
   }
 
   async renders3dUnreadCount(user: AuthContext) {

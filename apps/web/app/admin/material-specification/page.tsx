@@ -1,11 +1,13 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Download } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ApiError, api, download } from "@/lib/api";
 import { expandRowsByStand } from "@/lib/stands";
 import { formatDate } from "@/lib/utils";
+import { downloadXlsx } from "@/lib/xlsx-download";
 import { useSession } from "@/components/providers";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, FilterBar, LoadingState, Modal, ModalActions, PageHeader, StatCard, StatGrid, inputClass, textareaClass } from "@/components/ui";
@@ -54,6 +56,7 @@ export default function MaterialSpecificationPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [downloading, setDownloading] = useState("");
+  const [exporting, setExporting] = useState(false);
   const [target, setTarget] = useState<MaterialRow | null>(null);
   const [note, setNote] = useState("");
   const [files, setFiles] = useState<File[]>([]);
@@ -65,10 +68,15 @@ export default function MaterialSpecificationPage() {
     enabled: Boolean(userId),
   });
 
+  const submittedRows = useMemo(
+    () => (query.data?.data ?? []).filter((row) => row.status === "SUBMITTED" || row.status === "REUPLOAD"),
+    [query.data?.data],
+  );
+
   const standRows = useMemo(
     () =>
       expandRowsByStand(
-        query.data?.data ?? [],
+        submittedRows,
         (row) => ({
           standNumber: row.vendor.standNumber,
           sponsorCompanyName: row.vendor.sponsorCompanyName,
@@ -76,7 +84,7 @@ export default function MaterialSpecificationPage() {
         }),
         (row, stand, index) => `${row.vendorId}:${stand.standNumber}:${index}`,
       ),
-    [query.data?.data],
+    [submittedRows],
   );
 
   const filtered = useMemo(() => {
@@ -92,10 +100,9 @@ export default function MaterialSpecificationPage() {
   }, [standRows, q, status]);
 
   const rows = usePagedRows(filtered, `${q}:${status}`);
-  const contractors = query.data?.data ?? [];
-  const submitted = contractors.filter((row) => row.status === "SUBMITTED").length;
-  const waiting = contractors.filter((row) => row.status !== "SUBMITTED").length;
-  const unreadCount = query.data?.unreadCount ?? contractors.filter((row) => row.unread).length;
+  const submitted = submittedRows.filter((row) => row.status === "SUBMITTED").length;
+  const reupload = submittedRows.filter((row) => row.status === "REUPLOAD").length;
+  const unreadCount = query.data?.unreadCount ?? submittedRows.filter((row) => row.unread).length;
 
   async function refresh() {
     await Promise.all([
@@ -121,6 +128,53 @@ export default function MaterialSpecificationPage() {
       setError(caught instanceof ApiError ? caught.message : "Could not open this file.");
     } finally {
       setDownloading("");
+    }
+  }
+
+  async function exportVisible() {
+    setError("");
+    setExporting(true);
+    try {
+      const origin = window.location.origin;
+      const exportRows = filtered.map((row) => ({
+        company: row.vendor.companyName || "",
+        contact: row.vendor.contactName || "",
+        email: row.vendor.email || "",
+        phone: row.vendor.phone || "",
+        stand: row.standNumber || "",
+        sponsor: row.sponsorCompanyName || "",
+        status: statusLabel(row.status),
+        file: row.filename || "",
+        uploaded: row.uploadedAt ? formatDate(row.uploadedAt) : "",
+        link: row.id
+          ? {
+              text: "Download",
+              hyperlink: `${origin}/api/v1/material-specifications/${row.id}/file?disposition=attachment`,
+            }
+          : "",
+      }));
+      const stamp = new Date().toISOString().slice(0, 10);
+      await downloadXlsx(
+        exportRows,
+        [
+          { key: "company", title: "Contractor company name" },
+          { key: "contact", title: "Contractor name" },
+          { key: "email", title: "Email" },
+          { key: "phone", title: "Mobile number" },
+          { key: "stand", title: "Stand number" },
+          { key: "sponsor", title: "Sponsor name" },
+          { key: "status", title: "Status" },
+          { key: "file", title: "File" },
+          { key: "uploaded", title: "Uploaded" },
+          { key: "link", title: "Download" },
+        ],
+        `material-specifications-${stamp}.xlsx`,
+        "Material Specifications",
+      );
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not export the material specifications.");
+    } finally {
+      setExporting(false);
     }
   }
 
@@ -154,12 +208,17 @@ export default function MaterialSpecificationPage() {
     <div>
       <PageHeader
         title="Material Specification"
-        description="Material specification sheets uploaded by contractors. Ask for a new upload with a note and reference files when the sheet needs to be corrected."
+        description="Contractors who uploaded a material specification sheet. Ask for a new upload with a note and reference files when the sheet needs to be corrected."
+        actions={
+          <Button onClick={() => void exportVisible()} disabled={exporting || filtered.length === 0} title="Download the submitted material specifications currently shown">
+            <Download size={14} aria-hidden />
+            {exporting ? "Preparing…" : "Export"}
+          </Button>
+        }
       />
       <StatGrid>
-        <StatCard label="Contractors" value={contractors.length} />
         <StatCard label="Submitted" value={submitted} />
-        <StatCard label="Still needed" value={waiting} />
+        <StatCard label="Please upload again" value={reupload} />
         <StatCard label="Unread" value={unreadCount} hint="For your account" />
       </StatGrid>
       <FilterBar className="mt-3">
@@ -172,7 +231,6 @@ export default function MaterialSpecificationPage() {
         />
         <select className={`${inputClass} sm:max-w-[200px]`} aria-label="Status" value={status} onChange={(event) => setStatus(event.target.value)}>
           <option value="">All statuses</option>
-          <option value="AWAITING">Not submitted</option>
           <option value="SUBMITTED">Submitted</option>
           <option value="REUPLOAD">Please upload again</option>
         </select>
@@ -261,7 +319,7 @@ export default function MaterialSpecificationPage() {
         </table>
       </div>
       <Pager page={rows.page} pageCount={rows.pageCount} total={rows.total} rangeStart={rows.rangeStart} rangeEnd={rows.rangeEnd} onPage={rows.setPage} />
-      {!query.isLoading && rows.total === 0 ? <p className="text-sm text-muted sm:mt-3">No contractors match this search.</p> : null}
+      {!query.isLoading && rows.total === 0 ? <p className="text-sm text-muted sm:mt-3">No submitted material specifications match this search.</p> : null}
 
       <Modal open={Boolean(target)} title="Request material specification again" onClose={() => setTarget(null)} width="w-[min(616px,calc(100%-1.5rem))]">
         <form

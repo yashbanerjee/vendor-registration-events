@@ -87,42 +87,55 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     queryFn: () => api<{ data: { unreadCount: number } }>("/reviews/unread-count"),
     enabled: canReview && Boolean(userId),
     refetchInterval: 60_000,
+    retry: 4,
   });
   const approved = useQuery({
     queryKey: ["reviews", "approved", userId],
     queryFn: () => api<{ data: unknown[] }>("/reviews/approved"),
     enabled: canReview && Boolean(userId),
     refetchInterval: 60_000,
+    retry: 4,
+  });
+  const notSubmitted = useQuery({
+    queryKey: ["reviews", "incomplete", userId],
+    queryFn: () => api<{ data: unknown[] }>("/reviews/incomplete"),
+    enabled: canReview && Boolean(userId),
+    refetchInterval: 60_000,
+    retry: 4,
   });
   const renderUnread = useQuery({
     queryKey: ["renders-3d", "unread-count", userId],
     queryFn: () => api<{ data: { unreadCount: number } }>("/documents/renders-3d/unread-count"),
     enabled: canReview && Boolean(userId),
     refetchInterval: 60_000,
+    retry: 4,
   });
   const powerUnread = useQuery({
     queryKey: ["pdf-form-returns", "unread-count", userId],
     queryFn: () => api<{ data: { unreadCount: number } }>("/pdf-form-returns/unread-count"),
     enabled: canReview && Boolean(userId),
     refetchInterval: 60_000,
+    retry: 4,
   });
   const materialUnread = useQuery({
     queryKey: ["material-specifications", "unread-count", userId],
     queryFn: () => api<{ data: { unreadCount: number } }>("/material-specifications/unread-count"),
     enabled: canReview && Boolean(userId),
     refetchInterval: 60_000,
+    retry: 4,
   });
   const items = useMemo(
     () =>
       BASE_ITEMS.map((item) => {
         if (item.href === "/admin/reviews") return { ...item, badge: unread.data?.data.unreadCount ?? 0 };
         if (item.href === "/admin/approved") return { ...item, badge: approved.data?.data.length ?? 0 };
+        if (item.href === "/admin/not-submitted") return { ...item, badge: notSubmitted.data?.data.length ?? 0 };
         if (item.href === "/admin/render-design") return { ...item, badge: renderUnread.data?.data.unreadCount ?? 0 };
         if (item.href === "/admin/power-orders") return { ...item, badge: powerUnread.data?.data.unreadCount ?? 0 };
         if (item.href === "/admin/material-specification") return { ...item, badge: materialUnread.data?.data.unreadCount ?? 0 };
         return item;
       }),
-    [unread.data?.data.unreadCount, approved.data?.data.length, renderUnread.data?.data.unreadCount, powerUnread.data?.data.unreadCount, materialUnread.data?.data.unreadCount],
+    [unread.data?.data.unreadCount, approved.data?.data.length, notSubmitted.data?.data.length, renderUnread.data?.data.unreadCount, powerUnread.data?.data.unreadCount, materialUnread.data?.data.unreadCount],
   );
 
   return (
