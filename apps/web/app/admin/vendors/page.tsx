@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, download } from "@/lib/api";
+import { loadAllVendors } from "@/lib/vendors";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, FilterBar, LoadingState, Modal, ModalActions, Notice, PageHeader, Spinner, StatusBadge, inputClass } from "@/components/ui";
 import { dedupeRowsByStandFirstRegistered } from "@/lib/stands";
@@ -366,10 +367,10 @@ export default function VendorsPage() {
   const query = useQuery({
     queryKey: ["vendors", q, sourceFilter, showArchived],
     queryFn: () => {
-      const params = new URLSearchParams({ limit: "100", q });
-      if (sourceFilter) params.set("source", sourceFilter);
-      if (showArchived) params.set("status", "ARCHIVED");
-      return api<{ data: Vendor[] }>(`/vendors?${params}`);
+      const query: Record<string, string> = { q };
+      if (sourceFilter) query.source = sourceFilter;
+      if (showArchived) query.status = "ARCHIVED";
+      return loadAllVendors<Vendor>(query);
     },
   });
   const pickerOpen = open || Boolean(changing) || Boolean(importResult) || linkOpen;

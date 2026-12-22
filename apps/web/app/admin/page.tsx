@@ -121,7 +121,7 @@ function DashboardView() {
         <StatCard label="Approved" value={counts?.verifiedContractors ?? "—"} />
         <StatCard label="Waiting for review" value={counts?.waitingForReview ?? "—"} />
         <StatCard label="Request for resubmit" value={counts?.rerequested ?? "—"} />
-        <StatCard label="Not started" value={counts?.formNotStarted ?? "—"} />
+        <StatCard label="Not submitted" value={counts?.formNotStarted ?? "—"} />
       </StatGrid>
       <div className="mt-5 grid gap-5">
         <section className="min-w-0">

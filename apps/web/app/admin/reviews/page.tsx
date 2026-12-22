@@ -8,6 +8,7 @@ import { ApiError, api, download } from "@/lib/api";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, FilterBar, LoadingState, Modal, PageHeader, StatusBadge, inputClass } from "@/components/ui";
 import { expandRowsByStand } from "@/lib/stands";
+import { loadAllVendors } from "@/lib/vendors";
 import { formatBrandName, formatDate, latestActivityAt, wasUpdatedAfter } from "@/lib/utils";
 import { useCan } from "@/lib/permissions";
 import { useSession } from "@/components/providers";
@@ -214,7 +215,7 @@ export default function ReviewsPage() {
         ? queue.isError || incomplete.isError
         : incomplete.isError;
 
-  const vendors = useQuery({ queryKey: ["vendors", "assign"], queryFn: () => api<{ data: Option[] }>("/vendors?limit=100"), enabled: open });
+  const vendors = useQuery({ queryKey: ["vendors", "assign"], queryFn: () => loadAllVendors<Option>(), enabled: open });
   const exhibitions = useQuery({ queryKey: ["exhibitions"], queryFn: () => api<{ data: Option[] }>("/exhibitions"), enabled: open });
   const forms = useQuery({ queryKey: ["forms"], queryFn: () => api<{ data: Option[] }>("/forms"), enabled: open });
   const assign = useMutation({

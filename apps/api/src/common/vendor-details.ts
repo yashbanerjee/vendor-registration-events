@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { formSchemaDefinition, normalizeStandKey, type FormSchemaDefinition } from "@vmp/shared";
 import type { Tx } from "../prisma/prisma.service";
+import { ACTIVE_CONTRACTOR } from "./active-vendor";
 
 /**
  * Stand number and sponsor / exhibitor company are saved on the vendor (asked at registration, or from
@@ -93,7 +94,7 @@ export async function findStandConflicts(
     where: {
       organizationId,
       ...(excludeVendorId ? { vendorId: { not: excludeVendorId } } : {}),
-      vendor: { archivedAt: null, hidden: false },
+      vendor: ACTIVE_CONTRACTOR,
     },
     select: {
       standNumber: true,
@@ -119,8 +120,7 @@ export async function findStandConflicts(
   const legacy = await tx.vendor.findMany({
     where: {
       organizationId,
-      archivedAt: null,
-      hidden: false,
+      ...ACTIVE_CONTRACTOR,
       ...(excludeVendorId ? { id: { not: excludeVendorId } } : {}),
       stands: { none: {} },
       standNumber: { not: "" },

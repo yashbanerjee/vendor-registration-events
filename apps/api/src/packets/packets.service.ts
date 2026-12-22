@@ -9,6 +9,7 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { AuthContext } from "../common/auth";
+import { ACTIVE_CONTRACTOR } from "../common/active-vendor";
 import { env } from "../config/env";
 import { AuditService } from "../audit/audit.service";
 import { mimeForFilename, scanBuffer } from "../documents/scan";
@@ -95,7 +96,7 @@ export class PacketsService {
         orderBy: { createdAt: "asc" },
       });
       const vendors = await tx.vendor.findMany({
-        where: { id: { in: input.vendorIds }, organizationId: user.organizationId, archivedAt: null },
+        where: { id: { in: input.vendorIds }, organizationId: user.organizationId, ...ACTIVE_CONTRACTOR },
         select: { id: true, email: true, users: { select: { id: true }, take: 1 } },
       });
       if (vendors.length !== input.vendorIds.length) throw new NotFoundException("A selected vendor was not found.");
@@ -153,7 +154,7 @@ export class PacketsService {
         },
       });
       const links = await tx.vendorExhibition.findMany({
-        where: { organizationId: user.organizationId, exhibitionId, vendor: { archivedAt: null } },
+        where: { organizationId: user.organizationId, exhibitionId, vendor: ACTIVE_CONTRACTOR },
         select: { vendor: { select: { id: true, companyName: true, email: true, reference: true } } },
         orderBy: { vendor: { companyName: "asc" } },
       });
@@ -620,7 +621,7 @@ export class PacketsService {
           exhibition: { select: { id: true, name: true } },
           returns: {
             where: {
-              vendor: { archivedAt: null, hidden: false },
+              vendor: ACTIVE_CONTRACTOR,
             },
             include: {
               vendor: {
@@ -680,7 +681,7 @@ export class PacketsService {
               deletedAt: null,
               status: { in: ["AVAILABLE", "REPLACED"] },
               fieldId: { in: gridFieldIds },
-              vendor: { archivedAt: null, hidden: false },
+              vendor: ACTIVE_CONTRACTOR,
             },
             select: {
               id: true,
@@ -1166,7 +1167,7 @@ export class PacketsService {
         deletedAt: null,
         status: { in: ["AVAILABLE", "REPLACED"] },
         fieldId: { in: [...fieldIds] },
-        vendor: { archivedAt: null, hidden: false },
+              vendor: ACTIVE_CONTRACTOR,
       },
       select: {
         vendorId: true,
@@ -1288,7 +1289,7 @@ export class PacketsService {
     message: { template: EmailTemplateKey; vars: Record<string, string | number | undefined | null> },
   ) {
     const links = await tx.vendorExhibition.findMany({
-      where: { organizationId, exhibitionId, vendor: { archivedAt: null } },
+      where: { organizationId, exhibitionId, vendor: ACTIVE_CONTRACTOR },
       select: { vendor: { select: { id: true, email: true, users: { select: { id: true }, take: 1 } } } },
     });
     for (const link of links) {

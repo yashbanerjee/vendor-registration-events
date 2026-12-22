@@ -5,6 +5,7 @@ import { Algorithm, hash as argonHash } from "@node-rs/argon2";
 import { assertTransition, fieldAnswers, formatBrandName, formSchemaDefinition, PERMISSIONS, type FormField, type FormSchemaDefinition } from "@vmp/shared";
 import { z } from "zod";
 import type { AuthContext } from "../common/auth";
+import { ACTIVE_CONTRACTOR } from "../common/active-vendor";
 import { randomReference, randomToken } from "../common/crypto";
 import { decodeCursor, encodeCursor } from "../common/http";
 import { env } from "../config/env";
@@ -271,7 +272,7 @@ export class CatalogService {
         ...vendor,
         email: originalEmail.get(vendor.id) || vendor.email,
       }));
-    });
+    }, { timeout: 25_000, maxWait: 10_000 });
     return page(rows, limit);
   }
 
@@ -687,7 +688,7 @@ export class CatalogService {
       tx.vendorCategory.findMany({
         where: { organizationId: user.organizationId },
         orderBy: { name: "asc" },
-        include: { _count: { select: { vendors: { where: { vendor: { hidden: false } } } } } },
+        include: { _count: { select: { vendors: { where: { vendor: ACTIVE_CONTRACTOR } } } } },
       }),
     );
     return { data: rows };
@@ -793,8 +794,8 @@ export class CatalogService {
         include: {
           _count: {
             select: {
-              vendors: { where: { vendor: { hidden: false } } },
-              assignments: { where: { vendor: { hidden: false } } },
+              vendors: { where: { vendor: ACTIVE_CONTRACTOR } },
+              assignments: { where: { vendor: ACTIVE_CONTRACTOR } },
             },
           },
         },
@@ -810,11 +811,11 @@ export class CatalogService {
       if (!exhibition) return null;
       const [links, assignments] = await Promise.all([
         tx.vendorExhibition.findMany({
-          where: { organizationId: user.organizationId, exhibitionId: id, vendor: { archivedAt: null, hidden: false } },
+          where: { organizationId: user.organizationId, exhibitionId: id, vendor: ACTIVE_CONTRACTOR },
           select: { vendor: { select: vendorPreview } },
         }),
         tx.formAssignment.findMany({
-          where: { organizationId: user.organizationId, exhibitionId: id, vendor: { archivedAt: null, hidden: false }, status: { not: "REVOKED" } },
+          where: { organizationId: user.organizationId, exhibitionId: id, vendor: ACTIVE_CONTRACTOR, status: { not: "REVOKED" } },
           orderBy: { updatedAt: "desc" },
           select: {
             id: true,

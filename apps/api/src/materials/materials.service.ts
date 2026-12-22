@@ -2,6 +2,7 @@ import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundExce
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { AuthContext } from "../common/auth";
+import { ACTIVE_CONTRACTOR } from "../common/active-vendor";
 import { AuditService } from "../audit/audit.service";
 import { env } from "../config/env";
 import { mimeForFilename, scanBuffer } from "../documents/scan";
@@ -35,9 +36,7 @@ export class MaterialsService {
       const vendors = await tx.vendor.findMany({
         where: {
           organizationId: user.organizationId,
-          archivedAt: null,
-          hidden: false,
-          status: { not: "ARCHIVED" },
+          ...ACTIVE_CONTRACTOR,
           materialSpecification: {
             storageKey: { not: "" },
             status: { in: ["SUBMITTED", "REUPLOAD"] },

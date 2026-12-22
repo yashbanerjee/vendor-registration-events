@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { formSchemaDefinition } from "@vmp/shared";
 import { z } from "zod";
 import type { AuthContext } from "../common/auth";
+import { ACTIVE_CONTRACTOR } from "../common/active-vendor";
 import { decodeCursor, encodeCursor } from "../common/http";
 import { env } from "../config/env";
 import { AuditService } from "../audit/audit.service";
@@ -217,7 +218,7 @@ export class DocumentsService {
           organizationId: user.organizationId,
           deletedAt: null,
           ...(vendorId ? { vendorId } : {}),
-          ...(user.vendorId ? {} : { vendor: { hidden: false } }),
+          ...(user.vendorId ? {} : { vendor: ACTIVE_CONTRACTOR }),
           ...(query.exhibitionId ? { exhibitionId: query.exhibitionId } : {}),
           ...(query.status ? { status: query.status as "AVAILABLE" } : {}),
           ...(query.q
@@ -288,7 +289,7 @@ export class DocumentsService {
           // Only current uploads — Download / View must not surface replaced files.
           status: "AVAILABLE",
           fieldId: { in: fieldIds },
-          vendor: { archivedAt: null, hidden: false },
+          vendor: ACTIVE_CONTRACTOR,
         },
         include: {
           vendor: {
@@ -608,7 +609,7 @@ export class DocumentsService {
         deletedAt: null,
         status: "AVAILABLE",
         fieldId: { in: fieldIds },
-        vendor: { archivedAt: null, hidden: false },
+        vendor: ACTIVE_CONTRACTOR,
       },
       include: {
         vendor: {
@@ -681,7 +682,7 @@ export class DocumentsService {
       where: {
         organizationId,
         status: { not: "REVOKED" },
-        vendor: { archivedAt: null, hidden: false },
+        vendor: ACTIVE_CONTRACTOR,
       },
       select: {
         id: true,

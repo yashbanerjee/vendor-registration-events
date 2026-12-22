@@ -19,6 +19,7 @@ import {
 } from "@vmp/shared";
 import { z } from "zod";
 import type { AuthContext } from "../common/auth";
+import { ACTIVE_CONTRACTOR } from "../common/active-vendor";
 import { randomToken, sha256 } from "../common/crypto";
 import { decodeCursor, encodeCursor } from "../common/http";
 import {
@@ -212,7 +213,7 @@ export class WorkflowService {
           organizationId: user.organizationId,
           ...(user.vendorId
             ? { vendorId: user.vendorId, vendor: { archivedAt: null } }
-            : { vendor: { archivedAt: null, hidden: false } }),
+            : { vendor: ACTIVE_CONTRACTOR }),
           ...(query.status ? { status: query.status as AssignmentStatus } : user.vendorId ? { status: { not: "REVOKED" } } : {}),
           ...(filters.length ? { AND: filters } : {}),
         },
@@ -1182,7 +1183,7 @@ export class WorkflowService {
     const electricalKeys = new Set(["electrical_power_order_form", "electrical_order_form"]);
     const [assignments, vendors] = await this.tenant.transaction(user.organizationId, async (tx) => {
       const assignmentRows = await tx.formAssignment.findMany({
-        where: { organizationId: user.organizationId, vendor: { archivedAt: null, hidden: false } },
+        where: { organizationId: user.organizationId, status: { not: "REVOKED" }, vendor: ACTIVE_CONTRACTOR },
         select: {
           id: true,
           status: true,
@@ -1213,7 +1214,7 @@ export class WorkflowService {
         take: 2000,
       });
       const vendorRows = await tx.vendor.findMany({
-        where: { organizationId: user.organizationId, archivedAt: null, hidden: false, assignments: { none: {} } },
+        where: { organizationId: user.organizationId, ...ACTIVE_CONTRACTOR, assignments: { none: {} } },
         select: {
           id: true,
           reference: true,
@@ -1232,7 +1233,7 @@ export class WorkflowService {
         take: 2000,
       });
       return [assignmentRows, vendorRows] as const;
-    });
+    }, { timeout: 30_000, maxWait: 10_000 });
     const rows = assignments.map((assignment) => {
       const latest = assignment.submission?.revisions[0]?.data;
       const values = latest && typeof latest === "object" && !Array.isArray(latest) ? (latest as Record<string, unknown>) : {};
@@ -1334,7 +1335,7 @@ export class WorkflowService {
           organizationId: user.organizationId,
           // Keep re-requested forms visible — status shows "Needs changes" until they resubmit.
           status: { in: ["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW", "CORRECTION_REQUESTED"] },
-          vendor: { archivedAt: null, hidden: false },
+          vendor: ACTIVE_CONTRACTOR,
         },
         include: assignmentInclude,
         orderBy: [{ updatedAt: "desc" }, { submittedAt: "desc" }],
@@ -1356,7 +1357,7 @@ export class WorkflowService {
         ...this.present(row, false, latestFiles),
         unread: unreadById.get(row.id) ?? true,
       }));
-    });
+    }, { timeout: 25_000, maxWait: 10_000 });
     const unreadCount = rows.filter((row) => row.unread).length;
     return { data: rows, unreadCount };
   }
@@ -1367,7 +1368,7 @@ export class WorkflowService {
         where: {
           organizationId: user.organizationId,
           status: { in: ["SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW", "CORRECTION_REQUESTED"] },
-          vendor: { archivedAt: null, hidden: false },
+          vendor: ACTIVE_CONTRACTOR,
         },
         select: { id: true, updatedAt: true },
         take: 500,
@@ -1385,7 +1386,7 @@ export class WorkflowService {
         where: {
           organizationId: user.organizationId,
           status: "APPROVED",
-          vendor: { archivedAt: null, hidden: false },
+          vendor: ACTIVE_CONTRACTOR,
         },
         include: assignmentInclude,
         orderBy: [{ approvedAt: "desc" }, { updatedAt: "desc" }],
@@ -1401,8 +1402,8 @@ export class WorkflowService {
       tx.formAssignment.findMany({
         where: {
           organizationId: user.organizationId,
-          status: { in: ["INVITED", "IN_PROGRESS"] },
-          vendor: { archivedAt: null, hidden: false, status: { in: ["ACTIVE", "INVITED"] } },
+          status: { in: ["INVITED", "IN_PROGRESS", "REJECTED", "EXPIRED"] },
+          vendor: ACTIVE_CONTRACTOR,
           exhibition: { status: { not: "ARCHIVED" } },
         },
         include: {
@@ -1430,7 +1431,7 @@ export class WorkflowService {
           },
         },
         orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
-        take: 300,
+        take: 2000,
       }),
     { timeout: 25_000, maxWait: 10_000 });
 
@@ -1481,7 +1482,7 @@ export class WorkflowService {
 
   private async mailRows(tx: Tx, organizationId: string, vendorIds: string[], expectInvitation: boolean) {
     const vendors = await tx.vendor.findMany({
-      where: { id: { in: vendorIds }, organizationId, archivedAt: null },
+      where: { id: { in: vendorIds }, organizationId, ...ACTIVE_CONTRACTOR },
       select: { id: true, companyName: true, email: true },
     });
     const invitations = await tx.invitation.findMany({

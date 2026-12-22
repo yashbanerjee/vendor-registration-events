@@ -76,7 +76,7 @@ export class ShareService {
     const input = createSchema.parse(body ?? {});
     return this.tenant.transaction(user.organizationId, async (tx) => {
       const assignment = await tx.formAssignment.findFirst({
-        where: { id, organizationId: user.organizationId, status: { not: "REVOKED" }, vendor: { hidden: false } },
+        where: { id, organizationId: user.organizationId, status: { not: "REVOKED" }, vendor: { archivedAt: null, hidden: false, status: { not: "ARCHIVED" } } },
         select: {
           id: true,
           vendorId: true,
