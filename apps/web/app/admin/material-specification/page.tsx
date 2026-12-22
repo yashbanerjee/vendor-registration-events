@@ -70,7 +70,14 @@ export default function MaterialSpecificationPage() {
   });
 
   const submittedRows = useMemo(
-    () => (query.data?.data ?? []).filter((row) => row.status === "SUBMITTED" || row.status === "REUPLOAD"),
+    () =>
+      (query.data?.data ?? [])
+        .filter((row) => row.status === "SUBMITTED" || row.status === "REUPLOAD")
+        .sort((left, right) => {
+          const leftAt = new Date(left.uploadedAt || 0).getTime();
+          const rightAt = new Date(right.uploadedAt || 0).getTime();
+          return rightAt - leftAt;
+        }),
     [query.data?.data],
   );
 

@@ -43,7 +43,7 @@ export class MaterialsService {
             status: { in: ["SUBMITTED", "REUPLOAD"] },
           },
         },
-        orderBy: [{ companyName: "asc" }, { createdAt: "asc" }],
+        orderBy: [{ materialSpecification: { uploadedAt: "desc" } }, { materialSpecification: { submittedAt: "desc" } }, { companyName: "asc" }],
         select: {
           id: true,
           companyName: true,
