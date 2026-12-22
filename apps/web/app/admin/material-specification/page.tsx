@@ -119,22 +119,24 @@ export default function MaterialSpecificationPage() {
     ]);
   }
 
-  async function openFile(row: MaterialRow, inline: boolean) {
+  async function openFile(row: MaterialRow & { standNumber?: string; sponsorCompanyName?: string }, inline: boolean) {
     if (!row.id || !row.filename) return;
     setError("");
     setDownloading(row.id);
     try {
+      const stand = row.standNumber || row.vendor.stands?.[0]?.standNumber || row.vendor.standNumber;
+      const sponsor = row.sponsorCompanyName || row.vendor.stands?.[0]?.sponsorCompanyName || row.vendor.sponsorCompanyName;
+      const standQuery = stand ? `&stand=${encodeURIComponent(stand)}` : "";
       if (inline) {
         await api(`/material-specifications/${row.id}/read`, { method: "POST" });
-        window.open(`/api/v1/material-specifications/${row.id}/file`, "_blank", "noopener,noreferrer");
+        window.open(`/api/v1/material-specifications/${row.id}/file${stand ? `?stand=${encodeURIComponent(stand)}` : ""}`, "_blank", "noopener,noreferrer");
         await refresh();
       } else {
-        const first = row.vendor.stands?.[0];
         await download(
-          `/material-specifications/${row.id}/file?disposition=attachment`,
+          `/material-specifications/${row.id}/file?disposition=attachment${standQuery}`,
           materialSpecificationDownloadFilename({
-            sponsor: first?.sponsorCompanyName || row.vendor.sponsorCompanyName,
-            stand: first?.standNumber || row.vendor.standNumber,
+            sponsor,
+            stand,
             company: row.vendor.companyName,
             filename: row.filename,
           }),
@@ -166,7 +168,7 @@ export default function MaterialSpecificationPage() {
         link: row.id
           ? {
               text: "Download",
-              hyperlink: `${origin}/api/v1/material-specifications/${row.id}/file?disposition=attachment`,
+              hyperlink: `${origin}/api/v1/material-specifications/${row.id}/file?disposition=attachment${row.standNumber ? `&stand=${encodeURIComponent(row.standNumber)}` : ""}`,
             }
           : "",
       }));

@@ -46,8 +46,8 @@ export class MaterialsController {
 
   @Get("material-specifications/:id/file")
   @RequirePermissions(PERMISSIONS.submissionsReview)
-  sheet(@Req() request: AuthedRequest, @Param("id") id: string, @Query("disposition") disposition: string, @Res({ passthrough: true }) response: Response) {
-    return this.send(response, disposition, () => this.materials.downloadSheet(request.user!, id));
+  sheet(@Req() request: AuthedRequest, @Param("id") id: string, @Query("disposition") disposition: string, @Query("stand") stand: string, @Res({ passthrough: true }) response: Response) {
+    return this.send(response, disposition, () => this.materials.downloadSheet(request.user!, id, stand));
   }
 
   @Get("material-specification-attachments/:id/file")

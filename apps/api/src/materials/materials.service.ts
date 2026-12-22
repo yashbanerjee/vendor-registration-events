@@ -1,7 +1,7 @@
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { materialSpecificationDownloadFilename } from "@vmp/shared";
+import { materialSpecificationDownloadFilename, normalizeStandKey } from "@vmp/shared";
 import type { AuthContext } from "../common/auth";
 import { ACTIVE_CONTRACTOR } from "../common/active-vendor";
 import { AuditService } from "../audit/audit.service";
@@ -238,7 +238,7 @@ export class MaterialsService {
     return { data: { ok: true } };
   }
 
-  async downloadSheet(user: AuthContext, id: string) {
+  async downloadSheet(user: AuthContext, id: string, standNumber?: string) {
     const row = await this.tenant.transaction(user.organizationId, async (tx) => {
       const found = await tx.materialSpecification.findFirst({
         where: {
@@ -261,7 +261,7 @@ export class MaterialsService {
       return found;
     });
     if (!user.vendorId) await this.markOpened(user, row.id);
-    return this.readStored(user.organizationId, row.storageKey, this.sheetDownloadName(row.vendor, row.filename), row.mimeType);
+    return this.readStored(user.organizationId, row.storageKey, this.sheetDownloadName(row.vendor, row.filename, standNumber), row.mimeType);
   }
 
   async downloadMine(user: AuthContext) {
@@ -460,11 +460,16 @@ export class MaterialsService {
       stands: { standNumber: string; sponsorCompanyName: string }[];
     },
     filename: string,
+    standNumber?: string,
   ) {
-    const first = vendor.stands[0];
+    const wanted = normalizeStandKey(standNumber || "");
+    const matched = wanted
+      ? vendor.stands.find((stand) => normalizeStandKey(stand.standNumber) === wanted)
+      : undefined;
+    const chosen = matched ?? vendor.stands[0];
     return materialSpecificationDownloadFilename({
-      sponsor: first?.sponsorCompanyName || vendor.sponsorCompanyName,
-      stand: first?.standNumber || vendor.standNumber,
+      sponsor: chosen?.sponsorCompanyName || vendor.sponsorCompanyName,
+      stand: chosen?.standNumber || vendor.standNumber,
       company: vendor.companyName,
       filename,
     });
