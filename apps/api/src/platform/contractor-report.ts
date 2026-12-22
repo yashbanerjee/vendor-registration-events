@@ -1,5 +1,5 @@
 import ExcelJS from "exceljs";
-import { normalizeStandKey } from "@vmp/shared";
+import { formSchemaDefinition, normalizeStandKey } from "@vmp/shared";
 
 const COLORS = {
   navy: "0F2C59",
@@ -14,16 +14,8 @@ const COLORS = {
   submitted: "1D4E89",
   approvedBg: "E5F6EC",
   approved: "166534",
-  amber: "92400E",
-  amberBg: "FEF3C7",
   blue: "1E40AF",
   blueBg: "DBEAFE",
-  purple: "6B21A8",
-  purpleBg: "F3E8FF",
-  green: "166534",
-  greenBg: "DCFCE7",
-  red: "991B1B",
-  redBg: "FEE2E2",
 };
 
 export const CONTRACTOR_STATUS_LABEL: Record<string, string> = {
@@ -46,14 +38,6 @@ export const DESIGN_RECEIVED = new Set([
 
 const CONTRACTOR_HEADERS = ["Contractor company name", "Contractor name", "Email", "Mobile number"] as const;
 
-const STATUS_FILL: Record<string, { fg: string; bg: string }> = {
-  CORRECTION_REQUESTED: { fg: COLORS.amber, bg: COLORS.amberBg },
-  SUBMITTED_PENDING_REVIEW: { fg: COLORS.blue, bg: COLORS.blueBg },
-  RESUBMITTED_PENDING_REVIEW: { fg: COLORS.purple, bg: COLORS.purpleBg },
-  APPROVED: { fg: COLORS.green, bg: COLORS.greenBg },
-  REJECTED: { fg: COLORS.red, bg: COLORS.redBg },
-};
-
 export type ContractorReportVendor = {
   id?: string;
   companyName: string;
@@ -73,19 +57,6 @@ export type ContractorReportVendor = {
   } | null;
 };
 
-export type ContractorReportAssignment = {
-  status: string;
-  vendor: {
-    companyName: string;
-    contactName: string;
-    email: string;
-    phone: string;
-    standNumber: string;
-    sponsorCompanyName: string;
-  };
-  vendorStand: { standNumber: string; sponsorCompanyName: string } | null;
-};
-
 export type ApprovedDesignDocument = {
   vendor: {
     standNumber: string;
@@ -93,6 +64,19 @@ export type ApprovedDesignDocument = {
   };
   assignment: { vendorStand: { standNumber: string } | null } | null;
 };
+
+/** Field ids for the 3D render upload on every saved form version. */
+export function render3dFieldIds(schemas: unknown[]) {
+  const ids = new Set<string>();
+  for (const schema of schemas) {
+    const parsed = formSchemaDefinition.safeParse(schema);
+    if (!parsed.success) continue;
+    for (const field of parsed.data.fields) {
+      if (field.key === "renders_3d") ids.add(field.id);
+    }
+  }
+  return [...ids];
+}
 
 /** Stands whose 3D / design file an admin has approved. */
 export function approvedDesignStandKeys(documents: ApprovedDesignDocument[]) {
@@ -160,14 +144,6 @@ function paintRow(row: ExcelJS.Row, columns: number, zebra: boolean) {
   }
 }
 
-function paintStatus(cell: ExcelJS.Cell, status: string) {
-  const paint = STATUS_FILL[status];
-  if (!paint) return;
-  cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: paint.bg } };
-  cell.font = { name: "Calibri", size: 10, bold: true, color: { argb: paint.fg } };
-  cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
-}
-
 function addTitle(sheet: ExcelJS.Worksheet, title: string, subtitle: string, columns: number) {
   sheet.mergeCells(1, 1, 1, columns);
   sheet.getCell(1, 1).value = title;
@@ -182,17 +158,18 @@ function addTitle(sheet: ExcelJS.Worksheet, title: string, subtitle: string, col
   sheet.getRow(3).height = 4;
 }
 
-/** Same workbook the client contractor report uses: overview, registered stands, and form submissions. */
+/** Same workbook the client contractor report uses: overview and contractors. */
 export async function buildContractorReport(input: {
   orgName: string;
   vendors: ContractorReportVendor[];
-  assignments: ContractorReportAssignment[];
+  submittedStandKeys?: string[];
   approvedStandKeys?: string[];
   generatedAt?: Date;
   downloadOrigin?: string;
 }) {
   const generatedAt = input.generatedAt ?? new Date();
-  const { vendors, assignments } = input;
+  const { vendors } = input;
+  const submittedStands = new Set((input.submittedStandKeys ?? []).map((stand) => normalizeStandKey(stand)).filter(Boolean));
   const approvedStands = new Set((input.approvedStandKeys ?? []).map((stand) => normalizeStandKey(stand)).filter(Boolean));
 
   type RegisteredRow = {
@@ -239,17 +216,7 @@ export async function buildContractorReport(input: {
     return (left.stand.standNumber || "").localeCompare(right.stand.standNumber || "", undefined, { sensitivity: "base" });
   });
 
-  const submittedAssignments = assignments.filter((row) => DESIGN_RECEIVED.has(row.status));
-  const designSubmitted = submittedAssignments.length;
-  const formApprovedCount = submittedAssignments.filter((row) => row.status === "APPROVED").length;
-  const statusByStand = new Map<string, string>();
-  for (const item of assignments) {
-    const stand = item.vendorStand?.standNumber || item.vendor.standNumber || "";
-    const key = normalizeStandKey(stand);
-    if (!key) continue;
-    const current = statusByStand.get(key);
-    if (!current || DESIGN_RECEIVED.has(item.status)) statusByStand.set(key, item.status);
-  }
+  const designSubmitted = registeredRows.filter((row) => submittedStands.has(normalizeStandKey(row.stand.standNumber || ""))).length;
   const approvedCount = registeredRows.filter((row) => approvedStands.has(normalizeStandKey(row.stand.standNumber || ""))).length;
 
   const workbook = new ExcelJS.Workbook();
@@ -297,9 +264,8 @@ export async function buildContractorReport(input: {
   overview.getCell("B11").value = "Sheets in this workbook";
   overview.getCell("B11").font = { name: "Calibri", size: 12, bold: true, color: { argb: COLORS.navy } };
   const notes = [
-    "1. Registered Contractors — one row per unique stand",
-    "2. Form Submissions — contractor details, design received, and status",
-    "Design received YES = design submitted · Verified YES = design approved · Status colours: amber = needs changes · blue = waiting · purple = resubmitted · green = approved",
+    "1. Contractors — one row per unique stand",
+    "Design received YES = 3D render design submitted · Verified YES = design approved",
   ];
   notes.forEach((note, index) => {
     overview.getCell(12 + index, 2).value = note;
@@ -307,7 +273,7 @@ export async function buildContractorReport(input: {
   });
 
   const registeredHeaders = [...CONTRACTOR_HEADERS, "Stand number", "Sponsor name", "Design received", "Registered on", "Verified"];
-  const registered = workbook.addWorksheet("Registered Contractors", {
+  const registered = workbook.addWorksheet("Contractors", {
     views: [{ state: "frozen", ySplit: 4, showGridLines: false }],
     properties: { tabColor: { argb: COLORS.teal } },
   });
@@ -322,14 +288,13 @@ export async function buildContractorReport(input: {
     { width: 22 },
     { width: 14 },
   ];
-  addTitle(registered, "Registered Contractors", `${registeredRows.length} contractors  ·  ${fmtDate(generatedAt)}`, registeredHeaders.length);
+  addTitle(registered, "Contractors", `${registeredRows.length} contractors  ·  ${fmtDate(generatedAt)}`, registeredHeaders.length);
   registered.getRow(4).values = registeredHeaders;
   paintHeader(registered, 4, registeredHeaders.length);
   registered.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: registeredHeaders.length } };
   registeredRows.forEach(({ vendor, stand }, index) => {
     const standKey = normalizeStandKey(stand.standNumber || "");
-    const status = statusByStand.get(standKey) || "INVITED";
-    const received = DESIGN_RECEIVED.has(status);
+    const received = submittedStands.has(standKey);
     const verified = approvedStands.has(standKey);
     const row = registered.getRow(5 + index);
     row.values = [
@@ -347,64 +312,6 @@ export async function buildContractorReport(input: {
     paintRow(row, registeredHeaders.length, index % 2 === 1);
     paintYes(row.getCell(7), received);
     paintYes(row.getCell(9), verified);
-  });
-
-  const submissionHeaders = [...CONTRACTOR_HEADERS, "Stand number", "Sponsor name", "Design received", "Status"];
-  const submissions = workbook.addWorksheet("Form Submissions", {
-    views: [{ state: "frozen", ySplit: 4, showGridLines: false }],
-    properties: { tabColor: { argb: "2F75B5" } },
-  });
-  submissions.columns = [
-    { width: 42 },
-    { width: 24 },
-    { width: 34 },
-    { width: 20 },
-    { width: 16 },
-    { width: 38 },
-    { width: 16 },
-    { width: 32 },
-  ];
-  addTitle(
-    submissions,
-    "Form Submissions",
-    `${designSubmitted} designs received  ·  ${formApprovedCount} approved  ·  ${fmtDate(generatedAt)}`,
-    submissionHeaders.length,
-  );
-  submissions.getRow(4).values = submissionHeaders;
-  paintHeader(submissions, 4, submissionHeaders.length);
-  submissions.getRow(4).eachCell((cell) => {
-    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "2F75B5" } };
-    cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
-  });
-  submissions.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: submissionHeaders.length } };
-
-  const ordered = [...submittedAssignments].sort((left, right) => {
-    const leftApproved = left.status === "APPROVED" ? 0 : 1;
-    const rightApproved = right.status === "APPROVED" ? 0 : 1;
-    if (leftApproved !== rightApproved) return leftApproved - rightApproved;
-    const leftStand = left.vendorStand?.standNumber || left.vendor.standNumber || "";
-    const rightStand = right.vendorStand?.standNumber || right.vendor.standNumber || "";
-    return leftStand.localeCompare(rightStand, undefined, { numeric: true, sensitivity: "base" });
-  });
-
-  ordered.forEach((item, index) => {
-    const stand = item.vendorStand?.standNumber || item.vendor.standNumber || "";
-    const sponsor = item.vendorStand?.sponsorCompanyName || item.vendor.sponsorCompanyName || "";
-    const row = submissions.getRow(5 + index);
-    row.values = [
-      item.vendor.companyName,
-      item.vendor.contactName || "",
-      item.vendor.email || "",
-      item.vendor.phone || "",
-      stand,
-      sponsor,
-      "YES",
-      contractorStatusLabel(item.status),
-    ];
-    row.height = 22;
-    paintRow(row, submissionHeaders.length, index % 2 === 1);
-    paintYes(row.getCell(7), true);
-    paintStatus(row.getCell(8), item.status);
   });
 
   const buffer = Buffer.from(await workbook.xlsx.writeBuffer());

@@ -8,7 +8,7 @@ import nodemailer from "nodemailer";
 import { z } from "zod";
 import { StorageService } from "../storage/storage.service";
 import { cellText, columnTitles, fileRefs, safeSegment, sheetTitle, uniqueName } from "./review-export";
-import { approvedDesignStandKeys, buildContractorReport, contractorStatusLabel, DESIGN_RECEIVED } from "./contractor-report";
+import { approvedDesignStandKeys, buildContractorReport, contractorStatusLabel, DESIGN_RECEIVED, render3dFieldIds } from "./contractor-report";
 import { rowsToXlsx } from "./xlsx-export";
 import type { AuthContext } from "../common/auth";
 import { decryptString, safeEqualText } from "../common/crypto";
@@ -378,16 +378,31 @@ export class PlatformService {
             },
           },
         });
-        const assignments = await tx.formAssignment.findMany({
-          where: { organizationId: user.organizationId, vendor: ACTIVE_CONTRACTOR },
-          select: {
-            status: true,
-            vendor: {
-              select: { companyName: true, contactName: true, email: true, phone: true, standNumber: true, sponsorCompanyName: true },
-            },
-            vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
-          },
+        const formVersions = await tx.formVersion.findMany({
+          where: { organizationId: user.organizationId },
+          select: { schema: true },
         });
+        const renderFieldIds = render3dFieldIds(formVersions.map((row) => row.schema));
+        const submittedDesigns = renderFieldIds.length
+          ? await tx.document.findMany({
+              where: {
+                organizationId: user.organizationId,
+                deletedAt: null,
+                status: "AVAILABLE",
+                fieldId: { in: renderFieldIds },
+                vendor: ACTIVE_CONTRACTOR,
+              },
+              select: {
+                vendor: {
+                  select: {
+                    standNumber: true,
+                    stands: { select: { standNumber: true } },
+                  },
+                },
+                assignment: { select: { vendorStand: { select: { standNumber: true } } } },
+              },
+            })
+          : [];
         const approvedDesigns = await tx.document.findMany({
           where: {
             organizationId: user.organizationId,
@@ -411,7 +426,7 @@ export class PlatformService {
         const report = await buildContractorReport({
           orgName: org?.name || "Contractor portal",
           vendors,
-          assignments,
+          submittedStandKeys: approvedDesignStandKeys(submittedDesigns),
           approvedStandKeys: approvedDesignStandKeys(approvedDesigns),
           downloadOrigin,
         });

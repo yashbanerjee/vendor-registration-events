@@ -8,7 +8,7 @@
 import os from "node:os";
 import path from "node:path";
 import { PrismaClient } from "@prisma/client";
-import { approvedDesignStandKeys, buildContractorReport } from "../src/platform/contractor-report";
+import { approvedDesignStandKeys, buildContractorReport, render3dFieldIds } from "../src/platform/contractor-report";
 
 const databaseUrl = `${(process.env.DATABASE_URL ?? "").split("?")[0]}?connect_timeout=90&pool_timeout=90&connection_limit=1`;
 const prisma = new PrismaClient({ datasources: { db: { url: databaseUrl } } });
@@ -45,19 +45,31 @@ async function main() {
         },
       });
 
-      const assignments = await tx.formAssignment.findMany({
-        where: {
-          organizationId: org.id,
-          vendor: { archivedAt: null, hidden: false, status: { not: "ARCHIVED" } },
-        },
-        select: {
-          status: true,
-          vendor: {
-            select: { companyName: true, contactName: true, email: true, phone: true, standNumber: true, sponsorCompanyName: true },
-          },
-          vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
-        },
+      const formVersions = await tx.formVersion.findMany({
+        where: { organizationId: org.id },
+        select: { schema: true },
       });
+      const renderFieldIds = render3dFieldIds(formVersions.map((row) => row.schema));
+      const submittedDesigns = renderFieldIds.length
+        ? await tx.document.findMany({
+            where: {
+              organizationId: org.id,
+              deletedAt: null,
+              status: "AVAILABLE",
+              fieldId: { in: renderFieldIds },
+              vendor: { archivedAt: null, hidden: false, status: { not: "ARCHIVED" } },
+            },
+            select: {
+              vendor: {
+                select: {
+                  standNumber: true,
+                  stands: { select: { standNumber: true } },
+                },
+              },
+              assignment: { select: { vendorStand: { select: { standNumber: true } } } },
+            },
+          })
+        : [];
 
       const approvedDesigns = await tx.document.findMany({
         where: {
@@ -78,7 +90,7 @@ async function main() {
         },
       });
 
-      return { org, vendors, assignments, approvedDesigns };
+      return { org, vendors, submittedDesigns, approvedDesigns };
     },
     { timeout: 120_000 },
   );
@@ -86,7 +98,7 @@ async function main() {
   const report = await buildContractorReport({
     orgName: data.org.name,
     vendors: data.vendors,
-    assignments: data.assignments,
+    submittedStandKeys: approvedDesignStandKeys(data.submittedDesigns),
     approvedStandKeys: approvedDesignStandKeys(data.approvedDesigns),
     generatedAt,
     downloadOrigin: "https://iktva.raa-controldeck.com",
