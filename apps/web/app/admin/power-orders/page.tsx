@@ -130,7 +130,24 @@ function standUploadsForReturn(row: ReturnRow): StandUpload[] {
   }
 
   const uploads: StandUpload[] = [];
-  const covered = new Set<string>();
+
+  function uploadTime(value?: string | null) {
+    const time = value ? Date.parse(value) : 0;
+    return Number.isFinite(time) ? time : 0;
+  }
+
+  function remember(next: StandUpload) {
+    const key = normalizeStandKey(next.standNumber) || normalizeStandKey(next.sponsorCompanyName);
+    if (!key) return;
+    const index = uploads.findIndex(
+      (item) => (normalizeStandKey(item.standNumber) || normalizeStandKey(item.sponsorCompanyName)) === key,
+    );
+    if (index >= 0) {
+      if (uploadTime(next.uploadedAt) > uploadTime(uploads[index]?.uploadedAt)) uploads[index] = next;
+      return;
+    }
+    uploads.push(next);
+  }
 
   for (const file of row.files ?? []) {
     if (!file.filename?.trim()) continue;
@@ -144,10 +161,7 @@ function standUploadsForReturn(row: ReturnRow): StandUpload[] {
       }) ||
       null;
     if (!matched) continue;
-    const key = normalizeStandKey(matched.standNumber) || normalizeStandKey(matched.sponsorCompanyName);
-    if (!key || covered.has(key)) continue;
-    covered.add(key);
-    uploads.push({
+    remember({
       standNumber: matched.standNumber,
       sponsorCompanyName: matched.sponsorCompanyName,
       filename: file.filename,
@@ -161,26 +175,19 @@ function standUploadsForReturn(row: ReturnRow): StandUpload[] {
   if (row.filename?.trim()) {
     const matched = matchStandFromFilename(row.filename, options);
     if (matched) {
-      const key = normalizeStandKey(matched.standNumber) || normalizeStandKey(matched.sponsorCompanyName);
-      if (key && !covered.has(key)) {
-        covered.add(key);
-        uploads.push({
-          standNumber: matched.standNumber,
-          sponsorCompanyName: matched.sponsorCompanyName,
-          filename: row.filename,
-          status: row.status,
-          uploadedAt: row.uploadedAt,
-          updatedAt: row.updatedAt,
-          fileId: null,
-        });
-      }
+      remember({
+        standNumber: matched.standNumber,
+        sponsorCompanyName: matched.sponsorCompanyName,
+        filename: row.filename,
+        status: row.status,
+        uploadedAt: row.uploadedAt,
+        updatedAt: row.updatedAt,
+        fileId: null,
+      });
     } else if (!uploads.length) {
       // Legacy: unnamed return PDF — show on every stand for this contractor.
       for (const stand of options) {
-        const key = normalizeStandKey(stand.standNumber) || normalizeStandKey(stand.sponsorCompanyName);
-        if (!key || covered.has(key)) continue;
-        covered.add(key);
-        uploads.push({
+        remember({
           ...stand,
           filename: row.filename,
           status: row.status,
@@ -189,6 +196,15 @@ function standUploadsForReturn(row: ReturnRow): StandUpload[] {
           fileId: null,
         });
       }
+    } else if (options.length === 1 && uploads[0] && uploadTime(row.uploadedAt) > uploadTime(uploads[0].uploadedAt)) {
+      uploads[0] = {
+        ...options[0]!,
+        filename: row.filename,
+        status: row.status,
+        uploadedAt: row.uploadedAt,
+        updatedAt: row.updatedAt,
+        fileId: null,
+      };
     }
   }
 

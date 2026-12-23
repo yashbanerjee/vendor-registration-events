@@ -648,6 +648,7 @@ export class PacketsService {
                   name: true,
                   filename: true,
                   status: true,
+                  requestedAt: true,
                   uploadedAt: true,
                   updatedAt: true,
                   createdAt: true,
@@ -758,7 +759,12 @@ export class PacketsService {
               seen.add(key);
               return true;
             });
-            const activityAt = (row.uploadedAt || row.updatedAt || row.createdAt).getTime();
+            const activityAt = Math.max(
+              row.uploadedAt?.getTime() ?? 0,
+              row.updatedAt?.getTime() ?? 0,
+              row.createdAt?.getTime() ?? 0,
+              ...(row.files ?? []).flatMap((file) => [file.uploadedAt?.getTime() ?? 0, file.updatedAt?.getTime() ?? 0]),
+            );
             const seenAt = readAt.get(row.id);
             const unread = Boolean(row.filename) && !user.vendorId && (seenAt === undefined || seenAt < activityAt);
             if (unread) {
@@ -781,7 +787,7 @@ export class PacketsService {
                 id: file.id,
                 name: file.name || "",
                 filename: file.filename || "",
-                status: viewStatus(file.status, file.uploadedAt, null, Boolean(file.filename)),
+                status: viewStatus(file.status, file.uploadedAt, file.requestedAt, Boolean(file.filename)),
                 uploadedAt: file.uploadedAt,
                 updatedAt: file.updatedAt,
               })),
@@ -864,7 +870,7 @@ export class PacketsService {
           powerUnreadCount,
         },
       };
-    }, { timeout: 25_000, maxWait: 10_000 });
+    }, { timeout: 45_000, maxWait: 10_000 });
   }
 
   private async electricalGridFieldIds(tx: Tx, organizationId: string) {
@@ -893,7 +899,8 @@ export class PacketsService {
         select: { id: true, uploadedAt: true, updatedAt: true },
       });
       if (!row) throw new NotFoundException();
-      await this.markPacketReturnRead(tx, user, row.id, row.uploadedAt || row.updatedAt);
+      const openedAt = new Date(Math.max(row.uploadedAt?.getTime() ?? 0, row.updatedAt.getTime()));
+      await this.markPacketReturnRead(tx, user, row.id, openedAt);
     });
     return { data: { ok: true } };
   }
@@ -1018,8 +1025,24 @@ export class PacketsService {
         exhibitionId,
         status: { not: "REVOKED" },
       },
-      include: { formVersion: true },
+      select: { id: true, vendorStandId: true, formVersionId: true, formVersion: true },
     });
+
+    const vendor = await tx.vendor.findFirst({
+      where: { id: vendorId, organizationId: user.organizationId },
+      select: {
+        standNumber: true,
+        sponsorCompanyName: true,
+        stands: { select: { id: true, standNumber: true, sponsorCompanyName: true } },
+      },
+    });
+    const standOptions = vendor?.stands.length
+      ? vendor.stands
+      : [{ id: "", standNumber: vendor?.standNumber || "", sponsorCompanyName: vendor?.sponsorCompanyName || "" }];
+    const matchedStand = matchStandFromFilename(file.filename, standOptions);
+    const assignmentStandIds = new Set(assignments.map((assignment) => assignment.vendorStandId).filter(Boolean));
+    const multiStand = standOptions.filter((stand) => stand.standNumber.trim() || stand.sponsorCompanyName.trim()).length > 1
+      || assignmentStandIds.size > 1;
 
     for (const assignment of assignments) {
       const parsed = formSchemaDefinition.safeParse(assignment.formVersion.schema);
@@ -1028,6 +1051,10 @@ export class PacketsService {
         (item) => ELECTRIC_ORDER_FIELD_KEYS.has(item.key) && ["file", "files", "reupload", "image"].includes(item.type),
       );
       if (!field) continue;
+      // A packet PDF belongs to one stand. Copying it onto every stand form hides later per-stand updates.
+      if (multiStand) {
+        if (!matchedStand?.id || assignment.vendorStandId !== matchedStand.id) continue;
+      }
 
       await tx.document.updateMany({
         where: {
@@ -1128,10 +1155,8 @@ export class PacketsService {
   }
 
   /**
-   * If a contractor uploaded Electrical Power Order on the main form field but has no
-   * Power Orders PDF packet file yet, copy that upload onto their exhibition form return
-   * so it appears in the Power Orders admin list (one row per vendor return — never drop
-   * another contractor who shares the same stand number).
+   * Copy Electrical Power Order uploads from the contractor form onto Power Orders.
+   * A later replacement on the stand form must replace the file already shown for that stand.
    */
   private async syncMainFormPowerUploads(tx: Tx, organizationId: string) {
     const powerForm = await tx.exhibitionForm.findFirst({
@@ -1165,7 +1190,7 @@ export class PacketsService {
       where: {
         organizationId,
         deletedAt: null,
-        status: { in: ["AVAILABLE", "REPLACED"] },
+        status: "AVAILABLE",
         fieldId: { in: [...fieldIds] },
               vendor: ACTIVE_CONTRACTOR,
       },
@@ -1179,13 +1204,16 @@ export class PacketsService {
         },
       },
       orderBy: { updatedAt: "desc" },
-      take: 500,
     });
 
     const latestByVendor = new Map<string, (typeof documents)[number]>();
     for (const document of documents) {
-      if (!document.versions[0]?.storageKey) continue;
-      if (!latestByVendor.has(document.vendorId)) latestByVendor.set(document.vendorId, document);
+      const version = document.versions[0];
+      if (!version?.storageKey) continue;
+      const current = latestByVendor.get(document.vendorId);
+      const currentAt = current?.versions[0]?.createdAt?.getTime() ?? current?.updatedAt.getTime() ?? 0;
+      const nextAt = version.createdAt?.getTime() ?? document.updatedAt.getTime();
+      if (!current || nextAt >= currentAt) latestByVendor.set(document.vendorId, document);
     }
     if (!latestByVendor.size) return;
 
@@ -1244,8 +1272,8 @@ export class PacketsService {
 
   /**
    * A contractor with several stands can upload a power PDF on each stand form.
-   * The packet return keeps one primary PDF, so later stand uploads must be added
-   * as per-stand files or the Power Orders list hides those stands.
+   * The packet return keeps one primary PDF, so each stand file is listed separately.
+   * When that stand form is replaced, the listed Power Orders file is replaced too.
    */
   private async syncStandFormPowerFiles(tx: Tx, organizationId: string, powerFormId: string, fieldIds: string[]) {
     if (!fieldIds.length) return;
@@ -1254,12 +1282,12 @@ export class PacketsService {
       where: {
         organizationId,
         status: { not: "REVOKED" },
-        vendorStandId: { not: null },
         vendor: ACTIVE_CONTRACTOR,
       },
       select: {
         vendorId: true,
         vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
+        vendor: { select: { standNumber: true, sponsorCompanyName: true } },
         documents: {
           where: {
             deletedAt: null,
@@ -1269,6 +1297,7 @@ export class PacketsService {
           orderBy: { updatedAt: "desc" },
           take: 1,
           select: {
+            category: true,
             updatedAt: true,
             versions: {
               orderBy: { versionNumber: "desc" },
@@ -1281,33 +1310,48 @@ export class PacketsService {
     });
 
     const uploads = assignments.flatMap((assignment) => {
-      const stand = assignment.vendorStand;
-      const file = assignment.documents[0]?.versions[0];
+      const stand = assignment.vendorStand?.standNumber
+        ? assignment.vendorStand
+        : assignment.vendor.standNumber
+          ? { standNumber: assignment.vendor.standNumber, sponsorCompanyName: assignment.vendor.sponsorCompanyName || "" }
+          : null;
+      const document = assignment.documents[0];
+      const file = document?.versions[0];
       if (!stand?.standNumber || !file?.storageKey || !file.filename) return [];
-      return [{ vendorId: assignment.vendorId, stand, file, updatedAt: assignment.documents[0]?.updatedAt ?? file.createdAt }];
+      return [{
+        vendorId: assignment.vendorId,
+        stand,
+        file,
+        category: document.category,
+        updatedAt: file.createdAt || document.updatedAt,
+      }];
     });
     if (!uploads.length) return;
 
     const vendorIds = [...new Set(uploads.map((row) => row.vendorId))];
+    const returnSelect = {
+      id: true,
+      vendorId: true,
+      filename: true,
+      storageKey: true,
+      uploadedAt: true,
+      vendor: {
+        select: {
+          standNumber: true,
+          stands: { select: { standNumber: true, sponsorCompanyName: true } },
+        },
+      },
+      files: { select: { id: true, name: true, filename: true, storageKey: true, uploadedAt: true } },
+    } as const;
     const returns = await tx.exhibitionFormReturn.findMany({
       where: { organizationId, exhibitionFormId: powerFormId, vendorId: { in: vendorIds } },
-      select: {
-        id: true,
-        vendorId: true,
-        filename: true,
-        storageKey: true,
-        vendor: {
-          select: {
-            stands: { select: { standNumber: true, sponsorCompanyName: true } },
-          },
-        },
-        files: { select: { name: true, filename: true, storageKey: true } },
-      },
+      select: returnSelect,
     });
     const byVendor = new Map(returns.map((row) => [row.vendorId, row]));
 
     for (const upload of uploads) {
       let current = byVendor.get(upload.vendorId);
+      const uploadedAt = upload.file.createdAt || upload.updatedAt;
       if (!current) {
         const created = await tx.exhibitionFormReturn.create({
           data: {
@@ -1319,53 +1363,93 @@ export class PacketsService {
             mimeType: upload.file.mimeType || "application/pdf",
             sizeBytes: upload.file.sizeBytes,
             checksum: upload.file.checksum,
-            uploadedAt: upload.file.createdAt || upload.updatedAt,
-            submittedAt: upload.file.createdAt || upload.updatedAt,
+            uploadedAt,
+            submittedAt: uploadedAt,
             status: "SUBMITTED",
           },
-          select: {
-            id: true,
-            vendorId: true,
-            filename: true,
-            storageKey: true,
-            vendor: { select: { stands: { select: { standNumber: true, sponsorCompanyName: true } } } },
-            files: { select: { name: true, filename: true, storageKey: true } },
-          },
+          select: returnSelect,
         });
         byVendor.set(upload.vendorId, created);
         current = created;
       }
 
-      const stands = current.vendor.stands;
-      const covered = new Set<string>();
+      const stands = current.vendor.stands.length
+        ? current.vendor.stands
+        : [{ standNumber: current.vendor.standNumber || upload.stand.standNumber, sponsorCompanyName: upload.stand.sponsorCompanyName }];
+      const standKey = normalizeStandKey(upload.stand.standNumber);
+      if (!standKey) continue;
+
+      const standFile = current.files
+        .filter((file) => {
+          const matched = matchStandFromFilename(file.filename, stands) || matchStandFromFilename(file.name, stands);
+          return matched && normalizeStandKey(matched.standNumber) === standKey;
+        })
+        .sort((left, right) => (right.uploadedAt?.getTime() ?? 0) - (left.uploadedAt?.getTime() ?? 0))[0];
       const returnMatch = current.filename ? matchStandFromFilename(current.filename, stands) : null;
-      if (returnMatch) covered.add(normalizeStandKey(returnMatch.standNumber));
-      for (const file of current.files) {
-        const matched = matchStandFromFilename(file.filename, stands) || matchStandFromFilename(file.name, stands);
-        if (matched) covered.add(normalizeStandKey(matched.standNumber));
+      const returnCoversStand = Boolean(
+        current.storageKey &&
+          current.filename &&
+          ((returnMatch && normalizeStandKey(returnMatch.standNumber) === standKey) ||
+            (!returnMatch && stands.length <= 1 && !standFile)),
+      );
+      const primaryCopy = upload.category === "power-order-packet" && current.storageKey === upload.file.storageKey;
+      const fileData = {
+        storageKey: upload.file.storageKey,
+        filename: upload.file.filename,
+        mimeType: upload.file.mimeType || "application/pdf",
+        sizeBytes: upload.file.sizeBytes,
+        checksum: upload.file.checksum,
+        uploadedAt,
+      };
+
+      if (standFile) {
+        if (standFile.storageKey === upload.file.storageKey) continue;
+        // A packet copy of the primary PDF must not replace a different stand file.
+        if (primaryCopy) continue;
+        if ((standFile.uploadedAt?.getTime() ?? 0) >= uploadedAt.getTime()) continue;
+        await tx.exhibitionFormFile.update({ where: { id: standFile.id }, data: fileData });
+        standFile.storageKey = upload.file.storageKey;
+        standFile.filename = upload.file.filename;
+        standFile.uploadedAt = uploadedAt;
+        await tx.exhibitionFormReturn.update({ where: { id: current.id }, data: { updatedAt: new Date() } });
+        continue;
       }
 
-      const standKey = normalizeStandKey(upload.stand.standNumber);
-      if (!standKey || covered.has(standKey)) continue;
+      if (returnCoversStand) {
+        if (current.storageKey === upload.file.storageKey) continue;
+        if (primaryCopy) continue;
+        if ((current.uploadedAt?.getTime() ?? 0) >= uploadedAt.getTime()) continue;
+        await tx.exhibitionFormReturn.update({ where: { id: current.id }, data: fileData });
+        current.storageKey = upload.file.storageKey;
+        current.filename = upload.file.filename;
+        current.uploadedAt = uploadedAt;
+        const renamed = matchStandFromFilename(upload.file.filename, stands);
+        if (stands.length > 1 && (!renamed || normalizeStandKey(renamed.standNumber) !== standKey)) {
+          const name = `${upload.stand.standNumber} — ${upload.stand.sponsorCompanyName}`.slice(0, 160);
+          const created = await tx.exhibitionFormFile.create({
+            data: { organizationId, returnId: current.id, name, status: "SUBMITTED", ...fileData },
+            select: { id: true, name: true, filename: true, storageKey: true, uploadedAt: true },
+          });
+          current.files.push(created);
+        }
+        continue;
+      }
+
       if (current.storageKey === upload.file.storageKey) continue;
       if (current.files.some((file) => file.storageKey === upload.file.storageKey)) continue;
 
       const name = `${upload.stand.standNumber} — ${upload.stand.sponsorCompanyName}`.slice(0, 160);
-      await tx.exhibitionFormFile.create({
+      const created = await tx.exhibitionFormFile.create({
         data: {
           organizationId,
           returnId: current.id,
           name,
           status: "SUBMITTED",
-          storageKey: upload.file.storageKey,
-          filename: upload.file.filename,
-          mimeType: upload.file.mimeType || "application/pdf",
-          sizeBytes: upload.file.sizeBytes,
-          checksum: upload.file.checksum,
-          uploadedAt: upload.file.createdAt || upload.updatedAt,
+          ...fileData,
         },
+        select: { id: true, name: true, filename: true, storageKey: true, uploadedAt: true },
       });
-      current.files.push({ name, filename: upload.file.filename, storageKey: upload.file.storageKey });
+      current.files.push(created);
     }
   }
 

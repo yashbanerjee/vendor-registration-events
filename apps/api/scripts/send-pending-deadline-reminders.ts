@@ -1,7 +1,7 @@
 /**
- * Deadline reminders, split by the contractor's pending items:
+ * Urgent final-deadline reminders, split by the contractor's pending items:
  *  1. Electrical Power Requirement form only
- *  2. 3D render design only
+ *  2. 3D Designs only
  *  3. Both
  *
  * Test copies only:
@@ -11,8 +11,8 @@
  *   npx tsx --env-file=.env scripts/send-pending-deadline-reminders.ts --send
  */
 import { PrismaClient } from "@prisma/client";
-import { normalizeStandKey } from "@vmp/shared";
-import { composeEmailTemplate, type EmailTemplateKey } from "../src/jobs/email-catalog";
+import { matchStandFromFilename, normalizeStandKey } from "@vmp/shared";
+import type { EmailTemplateKey } from "../src/jobs/email-catalog";
 import { graphMailFromSettings, sendGraphMail } from "../src/jobs/graph-mail";
 import { EMAIL_LOGO_PATH, publicAssetUrl, renderEmail } from "../src/jobs/email-templates";
 import { render3dFieldIds } from "../src/platform/contractor-report";
@@ -28,12 +28,14 @@ const PUBLIC_ORIGIN = "https://iktva.raa-controldeck.com";
 const ACTIVE = { archivedAt: null, hidden: false, status: { not: "ARCHIVED" as const } };
 
 type Group = "power" | "render" | "both";
+type Stand = { id: string; standNumber: string; sponsorCompanyName: string };
 
 type Target = {
   id: string;
   companyName: string;
   email: string;
   stands: string;
+  pendingPowerStands: string;
   pendingRenderStands: string;
   group: Group;
 };
@@ -50,25 +52,69 @@ function cookieValue(headers: Headers, name: string) {
 async function loadBlankPdf(formId: string, filename: string) {
   const password = process.env.SEED_ADMIN_PASSWORD ?? "";
   if (!password) return null;
-  const login = await fetch("http://127.0.0.1:3001/api/v1/auth/login", {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-requested-with": "vendor-portal" },
-    body: JSON.stringify({ email: "admin@projects7.com", password }),
-  });
-  if (!login.ok) return null;
-  const sid = cookieValue(login.headers, "sid");
-  const csrf = cookieValue(login.headers, "csrf");
-  const file = await fetch(`http://127.0.0.1:3001/api/v1/pdf-forms/${formId}/file?disposition=attachment`, {
-    headers: {
-      "x-requested-with": "vendor-portal",
-      "x-csrf-token": csrf,
-      cookie: `sid=${sid}; csrf=${csrf}`,
-    },
-  });
-  if (!file.ok) return null;
-  const buffer = Buffer.from(await file.arrayBuffer());
-  if (!buffer.length) return null;
-  return { buffer, filename: filename || "Electrical_Power_Supply_Order_Form.pdf" };
+  for (const origin of ["http://127.0.0.1:3001", PUBLIC_ORIGIN]) {
+    try {
+      const login = await fetch(`${origin}/api/v1/auth/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-requested-with": "vendor-portal" },
+        body: JSON.stringify({ email: "admin@projects7.com", password }),
+      });
+      if (!login.ok) continue;
+      const sid = cookieValue(login.headers, "sid");
+      const csrf = cookieValue(login.headers, "csrf");
+      const file = await fetch(`${origin}/api/v1/pdf-forms/${formId}/file?disposition=attachment`, {
+        headers: {
+          "x-requested-with": "vendor-portal",
+          "x-csrf-token": csrf,
+          cookie: `sid=${sid}; csrf=${csrf}`,
+        },
+      });
+      if (!file.ok) continue;
+      const buffer = Buffer.from(await file.arrayBuffer());
+      if (!buffer.length) continue;
+      return { buffer, filename: filename || "Electrical_Power_Supply_Order_Form.pdf" };
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+function powerCovered(
+  stands: Stand[],
+  packet: { filename: string; status: string; files: { name: string; filename: string; status: string }[] } | null,
+) {
+  const covered = new Map<string, string>();
+  if (!packet) return covered;
+  const options = stands.map((stand) => ({ standNumber: stand.standNumber, sponsorCompanyName: stand.sponsorCompanyName }));
+  for (const file of packet.files) {
+    if (!file.filename.trim()) continue;
+    const matched =
+      matchStandFromFilename(file.filename, options) ||
+      matchStandFromFilename(file.name || "", options) ||
+      options.find((stand) => {
+        const sponsorKey = normalizeStandKey(stand.sponsorCompanyName);
+        return Boolean(sponsorKey) && normalizeStandKey(file.name || "").includes(sponsorKey);
+      }) ||
+      null;
+    if (!matched) continue;
+    const key = normalizeStandKey(matched.standNumber);
+    if (!key || covered.has(key)) continue;
+    covered.set(key, file.status || packet.status);
+  }
+  if (packet.filename.trim()) {
+    const matched = matchStandFromFilename(packet.filename, options);
+    if (matched) {
+      const key = normalizeStandKey(matched.standNumber);
+      if (key && !covered.has(key)) covered.set(key, packet.status);
+    } else if (!covered.size) {
+      for (const stand of stands) {
+        const key = normalizeStandKey(stand.standNumber);
+        if (key && !covered.has(key)) covered.set(key, packet.status);
+      }
+    }
+  }
+  return covered;
 }
 
 function templateKey(group: Group): EmailTemplateKey {
@@ -77,12 +123,59 @@ function templateKey(group: Group): EmailTemplateKey {
   return "power-render-deadline";
 }
 
-function standLine(target: Target) {
-  if (target.group === "render") return target.pendingRenderStands || target.stands;
-  if (target.group === "both" && target.pendingRenderStands && target.pendingRenderStands !== target.stands) {
-    return `${target.stands}\n3D render design still needed for: ${target.pendingRenderStands}`;
+function itemName(group: Group) {
+  if (group === "power") return "Electrical Power Requirement form";
+  if (group === "render") return "3D Designs";
+  return "3D Designs and Electrical Power Requirement form";
+}
+
+function mailCopy(target: Target) {
+  const name = itemName(target.group);
+  const outstanding =
+    target.group === "both"
+      ? "your 3D Designs and Electrical Power Requirement form submissions remain outstanding"
+      : `your ${name} submission remains outstanding`;
+  const lines = [
+    `URGENT: FINAL DEADLINE – ${name}`,
+    "",
+    "Dear Contractors,",
+    "",
+    `Our records indicate that ${outstanding}.`,
+    "",
+    "Please be advised that today, 23 December 2026, at 10:00 PM, is the strict and final deadline for submission.",
+    "",
+    "Failure of submission within the specified deadline may result in approvals not being provided in time.",
+    "",
+    "Please treat this matter with the utmost urgency. Failure to comply with the deadline may affect your permission to build certificate for your stand's readiness during the exhibition.",
+    "",
+  ];
+  if (target.group === "render") {
+    lines.push(`Stand number: ${target.pendingRenderStands || target.stands}`);
+    lines.push("");
+    lines.push("Please sign in to the contractor portal and upload the 3D Designs for the stand listed above.");
+  } else if (target.group === "power") {
+    lines.push(`Stand number: ${target.pendingPowerStands || target.stands}`);
+    lines.push("");
+    lines.push("The blank Electrical Power Supply Order Form is attached. Download it, fill it in for your stand, upload the completed PDF, and press Send.");
+    lines.push("");
+    lines.push("If you have more than one stand, upload one filled form for each stand and put the stand number in the file name.");
+  } else {
+    lines.push(`Stand number: ${target.stands}`);
+    if (target.pendingRenderStands) lines.push(`3D Designs still needed for: ${target.pendingRenderStands}`);
+    if (target.pendingPowerStands) lines.push(`Electrical Power Requirement form still needed for: ${target.pendingPowerStands}`);
+    lines.push("");
+    lines.push("Please upload the 3D Designs for the stand listed above. The blank Electrical Power Supply Order Form is attached. Download it, fill it in for your stand, upload the completed PDF, and press Send.");
+    lines.push("");
+    lines.push("If you have more than one stand, upload one filled power form for each stand and put the stand number in the file name.");
   }
-  return target.stands;
+  lines.push("");
+  lines.push("Thank you");
+  return {
+    subject: `URGENT: FINAL DEADLINE – ${name}`,
+    title: `URGENT: FINAL DEADLINE – ${name}`,
+    actionLabel: target.group === "render" ? "Upload 3D Designs" : target.group === "power" ? "Upload filled PDF now" : "Open contractor portal",
+    body: lines.join("\n"),
+  };
 }
 
 async function main() {
@@ -126,8 +219,15 @@ async function main() {
           companyName: true,
           email: true,
           standNumber: true,
-          stands: { orderBy: { sortOrder: "asc" }, select: { id: true, standNumber: true } },
-          pdfReturns: { where: { exhibitionFormId: form.id }, select: { status: true } },
+          stands: { orderBy: { sortOrder: "asc" }, select: { id: true, standNumber: true, sponsorCompanyName: true } },
+          pdfReturns: {
+            where: { exhibitionFormId: form.id },
+            select: {
+              status: true,
+              filename: true,
+              files: { select: { name: true, filename: true, status: true } },
+            },
+          },
           assignments: {
             where: { status: { not: "REVOKED" } },
             select: { id: true, vendorStandId: true, vendorStand: { select: { standNumber: true } } },
@@ -151,25 +251,35 @@ async function main() {
 
       const targets: Target[] = [];
       for (const vendor of vendors) {
-        const stands = vendor.stands.length
-          ? vendor.stands.map((stand) => stand.standNumber)
-          : vendor.standNumber.split(/[;,]/).map((part) => part.trim()).filter(Boolean);
-        const missingRender = stands.filter((standNumber) => {
-          const stand = vendor.stands.find((row) => normalizeStandKey(row.standNumber) === normalizeStandKey(standNumber));
+        const stands: Stand[] = vendor.stands.length
+          ? vendor.stands
+          : vendor.standNumber.split(/[;,]/).map((part) => part.trim()).filter(Boolean).map((standNumber, index) => ({
+              id: `legacy-${index}`,
+              standNumber,
+              sponsorCompanyName: "",
+            }));
+        const covered = powerCovered(vendor.stands, vendor.pdfReturns[0] ?? null);
+        const missingRender: string[] = [];
+        const missingPower: string[] = [];
+        for (const stand of stands) {
           const assignment =
-            vendor.assignments.find((row) => row.vendorStandId && stand && row.vendorStandId === stand.id) ||
-            vendor.assignments.find((row) => normalizeStandKey(row.vendorStand?.standNumber || "") === normalizeStandKey(standNumber));
-          if (assignment) return !renderAssignments.has(assignment.id);
-          return !renderVendors.has(vendor.id);
-        });
-        const powerPending = (vendor.pdfReturns[0]?.status ?? "AWAITING") !== "SUBMITTED";
+            vendor.assignments.find((row) => row.vendorStandId && row.vendorStandId === stand.id) ||
+            vendor.assignments.find((row) => normalizeStandKey(row.vendorStand?.standNumber || "") === normalizeStandKey(stand.standNumber));
+          const hasRender = assignment ? renderAssignments.has(assignment.id) : renderVendors.has(vendor.id);
+          if (!hasRender) missingRender.push(stand.standNumber);
+          const key = normalizeStandKey(stand.standNumber);
+          if ((key ? covered.get(key) : undefined) !== "SUBMITTED") missingPower.push(stand.standNumber);
+        }
+        const powerPending = missingPower.length > 0;
         const renderPending = missingRender.length > 0;
         if (!powerPending && !renderPending) continue;
+        if (!vendor.email.trim()) continue;
         targets.push({
           id: vendor.id,
           companyName: vendor.companyName,
           email: vendor.email.trim(),
-          stands: stands.join(", "),
+          stands: stands.map((stand) => stand.standNumber).join(", "),
+          pendingPowerStands: missingPower.join(", "),
           pendingRenderStands: missingRender.join(", "),
           group: powerPending && renderPending ? "both" : powerPending ? "power" : "render",
         });
@@ -178,7 +288,6 @@ async function main() {
         org,
         admin,
         settings: effectiveSettings(parseStored(org.settings)),
-        templates: parseStored(org.settings).emailTemplates,
         form,
         targets,
       };
@@ -211,6 +320,7 @@ async function main() {
           companyName: row.companyName,
           email: row.email,
           stands: row.stands,
+          pendingPowerStands: row.pendingPowerStands,
           pendingRenderStands: row.pendingRenderStands,
         })),
       },
@@ -219,11 +329,13 @@ async function main() {
     ),
   );
 
+  if (!pdf) console.log("Blank power PDF was not attached.");
+
   const results: { group: Group; to: string; ok: boolean; error?: string }[] = [];
 
   async function sendOne(target: Target, to: string, testNote: string) {
     const key = templateKey(target.group);
-    const copy = composeEmailTemplate(key, { standNumber: standLine(target), link: target.group === "power" ? powerUrl : portalUrl }, prepared.templates);
+    const copy = mailCopy(target);
     const actionUrl = target.group === "power" ? powerUrl : portalUrl;
     const rendered = renderEmail({
       template: key,
@@ -255,7 +367,7 @@ async function main() {
           template: key,
           subject: SEND ? copy.subject : `[TEST] ${copy.subject}`,
           status: "SENT",
-          idempotencyKey: `pending-deadline:${SEND ? "live" : "test"}:${target.group}:${SEND ? target.id : "sample"}:${Date.now()}`,
+          idempotencyKey: `urgent-deadline:${SEND ? "live" : "test"}:${target.group}:${SEND ? target.id : "sample"}:${Date.now()}`,
           providerMessageId: info.providerMessageId,
           attemptCount: 1,
         },
@@ -266,11 +378,16 @@ async function main() {
             organizationId: prepared.org.id,
             actorId: prepared.admin.id,
             actorRole: "admin",
-            action: "exhibition_form.pending_deadline_reminder_sent",
+            action: "exhibition_form.urgent_deadline_reminder_sent",
             resourceType: "vendor",
             resourceId: target.id,
             vendorId: target.id,
-            newValue: { group: target.group, stands: target.stands, pendingRenderStands: target.pendingRenderStands },
+            newValue: {
+              group: target.group,
+              stands: target.stands,
+              pendingPowerStands: target.pendingPowerStands,
+              pendingRenderStands: target.pendingRenderStands,
+            },
           },
         });
       }
@@ -285,7 +402,7 @@ async function main() {
         continue;
       }
       const count = prepared.targets.filter((row) => row.group === group).length;
-      const note = `\n\n---\nTEST COPY ONLY. This is the ${group === "power" ? "Electrical Power Requirement form" : group === "render" ? "3D render design" : "Electrical Power Requirement form and 3D render design"} reminder. It is ready for ${count} contractor${count === 1 ? "" : "s"}. Each contractor will receive their own stand number. No contractor has been emailed yet.`;
+      const note = `\n\n---\nTEST COPY ONLY. This is the ${itemName(group)} reminder. It is ready for ${count} contractor${count === 1 ? "" : "s"}. Each contractor will receive their own stand number. No contractor has been emailed yet.`;
       try {
         await sendOne(sample, TEST_TO, note);
         results.push({ group, to: TEST_TO, ok: true });
