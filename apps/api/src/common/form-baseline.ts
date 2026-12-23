@@ -40,8 +40,8 @@ export function pickSubmitBaseline<T extends { createdAt: Date; revisionNumber: 
 }
 
 /**
- * Contractor lock baseline. After an organizer saves document changes, that save
- * becomes the baseline so a removed file stays open for the contractor to upload again.
+ * Contractor lock baseline. After an organizer saves file or text-field changes, that save
+ * becomes the baseline so a removed answer stays open for the contractor to fill again.
  */
 export function chooseLockRevision<T extends BaselineRevision>(
   revisions: T[],

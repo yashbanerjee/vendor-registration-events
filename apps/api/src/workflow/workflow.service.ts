@@ -48,6 +48,12 @@ import {
   type StandSponsor,
 } from "../common/vendor-details";
 import { env } from "../config/env";
+import {
+  formAnswerUpdateMail,
+  hasRemovableTextAnswer,
+  isRemovableTextField,
+  textAnswerForMail,
+} from "./form-answer-mail";
 import { AuditService } from "../audit/audit.service";
 import { catalogKeyFor, composeEmailTemplate, type EmailTemplateKey } from "../jobs/email-catalog";
 import { OutboxProcessor, OutboxService } from "../jobs/jobs.service";
@@ -1215,7 +1221,7 @@ export class WorkflowService {
     return this.get(user, id);
   }
 
-  /** Organizer removes or replaces form files, then the contractor and reviewers are emailed. */
+  /** Organizer removes files or text answers, or uploads replacement files, then the contractor and reviewers are emailed. */
   async saveFormDocuments(user: AuthContext, id: string, body: unknown) {
     if (user.vendorId) throw new ForbiddenException("Only an organizer can change files on a submitted form.");
     if (!user.permissions.includes("submissions.review")) {
@@ -1224,14 +1230,15 @@ export class WorkflowService {
     const input = z.object({
       lockVersion: z.number().int().nonnegative(),
       removedDocumentIds: z.array(z.string().uuid()).max(100).default([]),
+      removedFieldIds: z.array(z.string().uuid()).max(100).default([]),
       uploads: z.array(z.object({
         fieldId: z.string().uuid(),
         documentId: z.string().uuid(),
         filename: z.string().min(1).max(180),
       })).max(100).default([]),
     }).parse(body);
-    if (!input.removedDocumentIds.length && !input.uploads.length) {
-      throw new ConflictException("Remove or upload a file before saving.");
+    if (!input.removedDocumentIds.length && !input.removedFieldIds.length && !input.uploads.length) {
+      throw new ConflictException("Remove an answer or upload a file before saving.");
     }
     await this.tenant.transaction(user.organizationId, async (tx) => {
       const assignment = await this.load(tx, user, id);
@@ -1246,6 +1253,21 @@ export class WorkflowService {
       const removed = new Set(input.removedDocumentIds);
       const removedLabels: string[] = [];
       const uploadedLabels: string[] = [];
+      const removedAnswers: { label: string; text: string }[] = [];
+      const standForDetails = this.assignmentStands(assignment)[0] ?? null;
+      const fieldsById = new Map(schema.fields.map((field) => [field.id, field]));
+      for (const fieldId of [...new Set(input.removedFieldIds)]) {
+        const field = fieldsById.get(fieldId);
+        if (!field || !isRemovableTextField(field, standForDetails)) {
+          throw new ConflictException("That text field cannot be removed.");
+        }
+        const previous = values[field.id];
+        if (!hasRemovableTextAnswer(previous)) {
+          throw new ConflictException(`${field.label} has no text to remove.`);
+        }
+        removedAnswers.push({ label: field.label, text: textAnswerForMail(field, previous) });
+        delete values[field.id];
+      }
 
       if (removed.size) {
         const documents = await tx.document.findMany({
@@ -1324,12 +1346,16 @@ export class WorkflowService {
       const standLabel = stand?.standNumber
         ? `stand ${stand.standNumber}${stand.sponsorCompanyName ? ` (${stand.sponsorCompanyName})` : ""}`
         : "";
-      const removedText = [...new Set(removedLabels)].join(", ");
-      const uploadedText = [...new Set(uploadedLabels)].join(", ");
-      const changeText = [
-        removedText ? `removed: ${removedText}` : "",
-        uploadedText ? `uploaded: ${uploadedText}` : "",
-      ].filter(Boolean).join("; ");
+      const mail = formAnswerUpdateMail({
+        companyName: assignment.vendor.companyName,
+        formName: assignment.formVersion.template.name,
+        exhibitionName: assignment.exhibition.name,
+        standLabel,
+        standNumber: stand?.standNumber,
+        removedFiles: removedLabels,
+        uploadedFiles: uploadedLabels,
+        removedAnswers,
+      });
       if (!assignment.vendor.hidden) {
         await this.notifyReviewers(tx, user.organizationId, {
           idempotencyKey: `form-documents:${revision.id}`,
@@ -1341,12 +1367,10 @@ export class WorkflowService {
             companyName: assignment.vendor.companyName,
             formName: assignment.formVersion.template.name,
             exhibitionName: assignment.exhibition.name,
-            subjectLine: `Form files updated for ${assignment.vendor.companyName}${stand?.standNumber ? ` · ${stand.standNumber}` : ""}`,
-            bodyText: `${assignment.vendor.companyName} form files were updated on ${assignment.formVersion.template.name} for ${assignment.exhibition.name}${standLabel ? ` · ${standLabel}` : ""} (${changeText}).`,
-            vendorSubjectLine: `Please check your form files – ${assignment.exhibition.name}${stand?.standNumber ? ` · ${stand.standNumber}` : ""}`,
-            vendorBodyText: removedText
-              ? `Dear ${assignment.vendor.companyName},\n\nThe organizer updated files on ${assignment.formVersion.template.name}${standLabel ? ` (${standLabel})` : ""}.\n\nThese files were removed and need to be uploaded again: ${removedText}.${uploadedText ? `\n\nThese files were uploaded for you: ${uploadedText}.` : ""}\n\nOpen your contractor portal, upload the missing files, and submit the form again.`
-              : `Dear ${assignment.vendor.companyName},\n\nThe organizer uploaded files on ${assignment.formVersion.template.name}${standLabel ? ` (${standLabel})` : ""}: ${uploadedText}.\n\nYou can review them in your contractor portal.`,
+            subjectLine: mail.subjectLine,
+            bodyText: mail.bodyText,
+            vendorSubjectLine: mail.vendorSubjectLine,
+            vendorBodyText: mail.vendorBodyText,
           },
         });
       }
@@ -1358,7 +1382,7 @@ export class WorkflowService {
         resourceType: "submission_revision",
         resourceId: revision.id,
         vendorId: assignment.vendorId,
-        newValue: { assignmentId: id, removed: removedLabels, uploaded: uploadedLabels },
+        newValue: { assignmentId: id, removed: removedLabels, uploaded: uploadedLabels, removedAnswers },
       });
     }, { timeout: 25_000, maxWait: 10_000 });
     await this.kickMailQueue(10);
@@ -2185,7 +2209,7 @@ export class WorkflowService {
     return {};
   }
 
-  /** Answers the contractor is locked against. An organizer document save after submit becomes the new baseline. */
+  /** Answers the contractor is locked against. An organizer save after submit becomes the new baseline. */
   private async baselineValues(
     tx: Tx,
     assignment: { submittedAt: Date | null; submission: { id: string } | null },

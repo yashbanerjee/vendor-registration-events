@@ -35,6 +35,30 @@ type Review = {
 type AttachedFile = { id: string; filename: string; sizeBytes: number };
 const MAX_FILES_PER_COMMENT = 5;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const TEXT_FIELD_TYPES = new Set([
+  "text",
+  "textarea",
+  "email",
+  "tel",
+  "number",
+  "currency",
+  "date",
+  "time",
+  "datetime",
+  "select",
+  "multiselect",
+  "radio",
+  "url",
+  "address",
+  "country",
+]);
+
+function canRemoveTextField(field: FormField, stand: Review["data"]["stand"]) {
+  if (!TEXT_FIELD_TYPES.has(field.type)) return false;
+  if (field.key === "stand_number" && stand?.standNumber.trim()) return false;
+  if (field.key === "sponsor_exhibitor_company_name" && stand?.sponsorCompanyName.trim()) return false;
+  return true;
+}
 
 function sizeLabel(bytes: number) {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -70,6 +94,7 @@ export default function ReviewDetailPage() {
   const [confirmCorrection, setConfirmCorrection] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [removedIds, setRemovedIds] = useState<string[]>([]);
+  const [removedFieldIds, setRemovedFieldIds] = useState<string[]>([]);
   const [pendingUploads, setPendingUploads] = useState<Record<string, File[]>>({});
   const [savingDocuments, setSavingDocuments] = useState(false);
   const review = query.data?.data;
@@ -171,7 +196,7 @@ export default function ReviewDetailPage() {
   const reviewable = canReview && (review.status === "SUBMITTED_PENDING_REVIEW" || review.status === "RESUBMITTED_PENDING_REVIEW");
   const canEditDocuments = canReview && review.status !== "REVOKED" && review.status !== "WITHDRAWN";
   const pendingUploadCount = Object.values(pendingUploads).reduce((sum, files) => sum + files.length, 0);
-  const documentChanges = removedIds.length + pendingUploadCount;
+  const documentChanges = removedIds.length + removedFieldIds.length + pendingUploadCount;
 
   async function saveDocuments() {
     if (!review || documentChanges === 0) return;
@@ -196,15 +221,16 @@ export default function ReviewDetailPage() {
       }
       const result = await api<Review>(`/assignments/${review.id}/form-documents`, {
         method: "POST",
-        body: JSON.stringify({ lockVersion: review.lockVersion, removedDocumentIds: removedIds, uploads }),
+        body: JSON.stringify({ lockVersion: review.lockVersion, removedDocumentIds: removedIds, removedFieldIds, uploads }),
       });
       setRemovedIds([]);
+      setRemovedFieldIds([]);
       setPendingUploads({});
       setMessage(`Saved. An email was sent to ${review.vendor.email} and to you.`);
       client.setQueryData(["assignment", params.id], result);
       await client.invalidateQueries({ queryKey: ["assignment", params.id] });
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : caught instanceof Error ? caught.message : "The files could not be saved.");
+      setError(caught instanceof ApiError ? caught.message : caught instanceof Error ? caught.message : "The form changes could not be saved.");
     } finally {
       setSavingDocuments(false);
     }
@@ -233,17 +259,21 @@ export default function ReviewDetailPage() {
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
         <div className="grid min-w-0 gap-4">
           {reviewable ? <p className="text-sm text-muted">Each answer is shown below. Mark a field that needs a change and write a comment on that field. The vendor gets one email with every marked field and its comment.</p> : null}
-          {canEditDocuments ? <p className="text-sm text-muted">Remove a file or upload a replacement, then Save. The contractor and the review team are emailed. A removed file must be uploaded again by the contractor.</p> : null}
+          {canEditDocuments ? <p className="text-sm text-muted">Remove a text field or a file, or upload a replacement, then Save. The contractor and the review team are emailed. The email includes any text that was removed. A removed answer or file must be filled again by the contractor.</p> : null}
           <AnswerList
             schema={review.form.schema}
             values={review.values}
+            stand={review.stand}
             previous={review.correction?.fields ?? []}
             reviewable={reviewable}
             canEditDocuments={canEditDocuments}
             removedIds={removedIds}
+            removedFieldIds={removedFieldIds}
             pendingUploads={pendingUploads}
             onRemoveFile={(documentId) => setRemovedIds((current) => current.includes(documentId) ? current : [...current, documentId])}
             onUndoRemove={(documentId) => setRemovedIds((current) => current.filter((id) => id !== documentId))}
+            onRemoveField={(fieldId) => setRemovedFieldIds((current) => current.includes(fieldId) ? current : [...current, fieldId])}
+            onUndoRemoveField={(fieldId) => setRemovedFieldIds((current) => current.filter((id) => id !== fieldId))}
             onPickFiles={(fieldId, files, multiple) => setPendingUploads((current) => ({ ...current, [fieldId]: multiple ? [...(current[fieldId] ?? []), ...files] : files.slice(0, 1) }))}
             onDropPending={(fieldId, index) => setPendingUploads((current) => ({ ...current, [fieldId]: (current[fieldId] ?? []).filter((_, itemIndex) => itemIndex !== index) }))}
             marked={marked}
@@ -264,7 +294,7 @@ export default function ReviewDetailPage() {
           <h2 className="text-base font-semibold">Decision</h2>
           {canEditDocuments ? (
             <>
-              <p className="text-xs text-muted">{documentChanges === 0 ? "No file changes yet." : `${documentChanges} file change${documentChanges === 1 ? "" : "s"} ready to save.`}</p>
+              <p className="text-xs text-muted">{documentChanges === 0 ? "No changes yet." : `${documentChanges} change${documentChanges === 1 ? "" : "s"} ready to save.`}</p>
               <Button variant="primary" onClick={() => void saveDocuments()} disabled={savingDocuments || documentChanges === 0}>
                 {savingDocuments ? "Saving…" : "Save"}
               </Button>
@@ -328,10 +358,12 @@ export default function ReviewDetailPage() {
 function AnswerList({
   schema,
   values,
+  stand,
   previous,
   reviewable,
   canEditDocuments,
   removedIds,
+  removedFieldIds,
   pendingUploads,
   marked,
   comments,
@@ -344,15 +376,19 @@ function AnswerList({
   onComment,
   onRemoveFile,
   onUndoRemove,
+  onRemoveField,
+  onUndoRemoveField,
   onPickFiles,
   onDropPending,
 }: {
   schema: FormSchemaDefinition;
   values: Record<string, unknown>;
+  stand: Review["data"]["stand"];
   previous: { fieldId: string; note: string; files?: AttachedFile[] }[];
   reviewable: boolean;
   canEditDocuments: boolean;
   removedIds: string[];
+  removedFieldIds: string[];
   pendingUploads: Record<string, File[]>;
   marked: Record<string, boolean>;
   comments: Record<string, string>;
@@ -365,6 +401,8 @@ function AnswerList({
   onComment: (fieldId: string, value: string) => void;
   onRemoveFile: (documentId: string) => void;
   onUndoRemove: (documentId: string) => void;
+  onRemoveField: (fieldId: string) => void;
+  onUndoRemoveField: (fieldId: string) => void;
   onPickFiles: (fieldId: string, files: File[], multiple: boolean) => void;
   onDropPending: (fieldId: string, index: number) => void;
 }) {
@@ -394,10 +432,14 @@ function AnswerList({
                       field={field}
                       value={values[field.id]}
                       canEditDocuments={canEditDocuments}
+                      canRemoveText={canRemoveTextField(field, stand)}
                       removedIds={removedIds}
+                      fieldRemoved={removedFieldIds.includes(field.id)}
                       pendingFiles={pendingUploads[field.id] ?? []}
                       onRemoveFile={onRemoveFile}
                       onUndoRemove={onUndoRemove}
+                      onRemoveField={() => onRemoveField(field.id)}
+                      onUndoRemoveField={() => onUndoRemoveField(field.id)}
                       onPickFiles={(files) => onPickFiles(field.id, files, field.type === "files")}
                       onDropPending={(index) => onDropPending(field.id, index)}
                     />
@@ -491,28 +533,53 @@ function Answer({
   field,
   value,
   canEditDocuments,
+  canRemoveText,
   removedIds,
+  fieldRemoved,
   pendingFiles,
   onRemoveFile,
   onUndoRemove,
+  onRemoveField,
+  onUndoRemoveField,
   onPickFiles,
   onDropPending,
 }: {
   field: FormField;
   value: unknown;
   canEditDocuments: boolean;
+  canRemoveText: boolean;
   removedIds: string[];
+  fieldRemoved: boolean;
   pendingFiles: File[];
   onRemoveFile: (documentId: string) => void;
   onUndoRemove: (documentId: string) => void;
+  onRemoveField: () => void;
+  onUndoRemoveField: () => void;
   onPickFiles: (files: File[]) => void;
   onDropPending: (index: number) => void;
 }) {
   const fileField = field.type === "file" || field.type === "image" || field.type === "files" || field.type === "reupload";
   const text = displayAnswer(field, value);
   if (!fileField) {
+    if (fieldRemoved && text) {
+      return (
+        <div className="grid gap-1 text-sm">
+          <p className="whitespace-pre-wrap break-words text-muted line-through">{text}</p>
+          <button type="button" className="justify-self-start underline" onClick={onUndoRemoveField}>Undo remove</button>
+        </div>
+      );
+    }
     if (!text) return <p className="text-sm text-muted">Not answered</p>;
-    return <p className="whitespace-pre-wrap break-words text-sm">{text}</p>;
+    return (
+      <div className="grid gap-1">
+        <p className="whitespace-pre-wrap break-words text-sm">{text}</p>
+        {canEditDocuments && canRemoveText ? (
+          <button type="button" className="justify-self-start text-sm font-medium text-[var(--badge-danger-fg,#ff8a8a)] underline" onClick={onRemoveField}>
+            Remove
+          </button>
+        ) : null}
+      </div>
+    );
   }
   const files = fileEntries(value);
   const visible = files.filter((file) => !file.documentId || !removedIds.includes(file.documentId));
