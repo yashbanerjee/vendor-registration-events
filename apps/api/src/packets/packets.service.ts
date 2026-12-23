@@ -2,6 +2,7 @@ import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundExce
 import {
   filenameMentionsStand,
   formSchemaDefinition,
+  looksLikePowerOrderFilename,
   matchStandFromFilename,
   normalizeStandKey,
   powerOrderDownloadFilename,
@@ -39,6 +40,16 @@ const HIDDEN_PACKET_FORM = {
 function packetHiddenFromVendors(name: string) {
   const label = name.trim();
   return label.startsWith("[ARCHIVED]") || /^smoke pdf\b/i.test(label);
+}
+
+/** A contractor with one stand should see that stand number, even if an extra file was labeled with another stand. */
+function packetFileLabel(name: string, standNumbers: string[]) {
+  const stands = standNumbers.map((stand) => stand.trim()).filter(Boolean);
+  if (stands.length !== 1) return name;
+  const stand = stands[0]!;
+  const nameKey = normalizeStandKey(name);
+  if (/^[A-Z0-9]+(?:-[A-Z0-9]+)+$/.test(nameKey) && nameKey !== normalizeStandKey(stand)) return stand;
+  return name;
 }
 
 @Injectable()
@@ -198,8 +209,18 @@ export class PacketsService {
   async mine(user: AuthContext) {
     if (!user.vendorId) throw new ForbiddenException("Only a vendor can open these forms.");
     const vendorId = user.vendorId;
-    const forms = await this.tenant.transaction(user.organizationId, (tx) =>
-      tx.exhibitionForm.findMany({
+    const { forms, standNumbers } = await this.tenant.transaction(user.organizationId, async (tx) => {
+      const vendor = await tx.vendor.findFirst({
+        where: { id: vendorId, organizationId: user.organizationId },
+        select: {
+          standNumber: true,
+          stands: { orderBy: { sortOrder: "asc" }, select: { standNumber: true } },
+        },
+      });
+      const standNumbers = vendor?.stands.length
+        ? vendor.stands.map((stand) => stand.standNumber)
+        : [vendor?.standNumber || ""];
+      const forms = await tx.exhibitionForm.findMany({
         where: {
           organizationId: user.organizationId,
           exhibition: { vendors: { some: { vendorId } } },
@@ -211,8 +232,9 @@ export class PacketsService {
           exhibition: { select: { id: true, name: true, venue: true } },
           returns: { where: { vendorId }, include: { files: { orderBy: { createdAt: "asc" } } } },
         },
-      }),
-    );
+      });
+      return { forms, standNumbers };
+    });
     return {
       data: forms.map((form) => {
         const row = form.returns[0];
@@ -228,7 +250,7 @@ export class PacketsService {
           adminNote: row?.adminNote ?? "",
           files: (row?.files ?? []).map((file) => ({
             id: file.id,
-            name: file.name,
+            name: packetFileLabel(file.name, standNumbers),
             filename: file.filename,
             status: viewStatus(file.status, file.uploadedAt, file.requestedAt, Boolean(file.filename)),
             adminNote: file.adminNote,
@@ -548,7 +570,15 @@ export class PacketsService {
         where: { exhibitionFormId: form.id, vendorId, organizationId: user.organizationId },
         include: {
           files: true,
-          vendor: { select: { companyName: true, email: true, standNumber: true, sponsorCompanyName: true } },
+          vendor: {
+            select: {
+              companyName: true,
+              email: true,
+              standNumber: true,
+              sponsorCompanyName: true,
+              stands: { select: { standNumber: true } },
+            },
+          },
           form: { include: { exhibition: { select: { name: true } } } },
         },
       });
@@ -558,7 +588,12 @@ export class PacketsService {
         throw new ConflictException("Upload a new copy of the form before submitting.");
       }
       const waiting = current.files.find((file) => file.status === "REUPLOAD" && !replacedAfter(file.uploadedAt, file.requestedAt));
-      if (waiting) throw new ConflictException(`Upload a new copy of ${waiting.name} before submitting.`);
+      if (waiting) {
+        const standNumbers = current.vendor.stands.length
+          ? current.vendor.stands.map((stand) => stand.standNumber)
+          : [current.vendor.standNumber || ""];
+        throw new ConflictException(`Upload a new copy of ${packetFileLabel(waiting.name, standNumbers)} before submitting.`);
+      }
       await tx.exhibitionFormReturn.update({
         where: { id: current.id },
         data: { status: "SUBMITTED", submittedAt: new Date(), adminNote: "", requestedAt: null },
@@ -1382,7 +1417,16 @@ export class PacketsService {
       const standFile = current.files
         .filter((file) => {
           const matched = matchStandFromFilename(file.filename, stands) || matchStandFromFilename(file.name, stands);
-          return matched && normalizeStandKey(matched.standNumber) === standKey;
+          if (!matched || normalizeStandKey(matched.standNumber) !== standKey) return false;
+          // A booth drawing or certificate named for the stand is not the power order.
+          if (
+            looksLikePowerOrderFilename(upload.file.filename) &&
+            !looksLikePowerOrderFilename(file.filename) &&
+            !looksLikePowerOrderFilename(file.name)
+          ) {
+            return false;
+          }
+          return true;
         })
         .sort((left, right) => (right.uploadedAt?.getTime() ?? 0) - (left.uploadedAt?.getTime() ?? 0))[0];
       const returnMatch = current.filename ? matchStandFromFilename(current.filename, stands) : null;

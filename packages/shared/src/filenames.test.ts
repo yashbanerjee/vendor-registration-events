@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { contractorZipDownloadFilename, matchStandFromFilename, materialSpecificationDownloadFilename, powerOrderDownloadFilename } from "./filenames";
+import { contractorZipDownloadFilename, looksLikePowerOrderFilename, matchStandFromFilename, materialSpecificationDownloadFilename, powerOrderDownloadFilename } from "./filenames";
 
 test("power order download names follow sponsor_stand_contractor_file.pdf", () => {
   assert.equal(
@@ -24,6 +24,16 @@ test("power order download names skip empty parts and strip unsafe characters", 
     }),
     "A 12_Acme LLC_order.pdf",
   );
+});
+
+test("looksLikePowerOrderFilename accepts power orders and rejects grids and certificates", () => {
+  assert.equal(looksLikePowerOrderFilename("Electrical_Power_Order_Form _1_ _1_ _1_.pdf"), true);
+  assert.equal(looksLikePowerOrderFilename("SeAH Power Order.pdf"), true);
+  assert.equal(looksLikePowerOrderFilename("_ H5 - S04 _ - Power supply order form - Salesforc.pdf"), true);
+  assert.equal(looksLikePowerOrderFilename("Electrical_Grid_Plan_iktva_2027_H5.S01_Rev01.pdf"), false);
+  assert.equal(looksLikePowerOrderFilename("LUBEREF_20H-S002_8x5m_Electrical.pdf"), false);
+  assert.equal(looksLikePowerOrderFilename("3E_2026 Luberef _8M x 5M booth for Iktva2027_rev02 _1_.pdf"), false);
+  assert.equal(looksLikePowerOrderFilename("Commercial Registration Certificate.pdf"), false);
 });
 
 test("matchStandFromFilename picks the stand mentioned in the file name", () => {

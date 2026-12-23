@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { compactStandKey, matchStandFromFilename, normalizeStandKey, powerOrderDownloadFilename } from "@vmp/shared";
+import { compactStandKey, looksLikePowerOrderFilename, matchStandFromFilename, normalizeStandKey, powerOrderDownloadFilename } from "@vmp/shared";
 import { api, download } from "@/lib/api";
 import { formatDate, latestActivityAt, wasUpdatedAfter } from "@/lib/utils";
 import { useSession } from "@/components/providers";
@@ -149,8 +149,16 @@ function standUploadsForReturn(row: ReturnRow): StandUpload[] {
     uploads.push(next);
   }
 
-  for (const file of row.files ?? []) {
-    if (!file.filename?.trim()) continue;
+  const extras = (row.files ?? []).filter((file) => file.filename?.trim());
+  const powerExtras = extras.filter(
+    (file) => looksLikePowerOrderFilename(file.filename) || looksLikePowerOrderFilename(file.name || ""),
+  );
+  // Booth drawings, grid plans, and certificates can be newer than the power order.
+  // Use those extras only when this contractor has no power-order PDF to show.
+  const listedExtras =
+    powerExtras.length || looksLikePowerOrderFilename(row.filename || "") ? powerExtras : extras;
+
+  for (const file of listedExtras) {
     // Prefer the live contractor stand list so renamed stands still map correctly.
     const matched =
       matchStandFromFilename(file.filename, options) ||

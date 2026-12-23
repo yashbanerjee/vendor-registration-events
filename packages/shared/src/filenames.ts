@@ -26,6 +26,19 @@ export function compactStandKey(value: string) {
   return normalizeStandKey(value).replace(/-/g, "");
 }
 
+/** True when a filename is a filled electrical power order, rather than a grid, booth drawing, or certificate. */
+export function looksLikePowerOrderFilename(filename: string) {
+  const text = filename
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/\.pdf$/i, "")
+    .replace(/[_./\\-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text) return false;
+  return /\bpower\b/.test(text) && /\b(order|supply|form)\b/.test(text);
+}
+
 /** True when a filename / label clearly refers to this stand number. */
 export function filenameMentionsStand(filename: string, standNumber: string) {
   const stand = normalizeStandKey(standNumber);
