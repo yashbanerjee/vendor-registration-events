@@ -1238,6 +1238,135 @@ export class PacketsService {
         });
       }
     }
+
+    await this.syncStandFormPowerFiles(tx, organizationId, powerForm.id, [...fieldIds]);
+  }
+
+  /**
+   * A contractor with several stands can upload a power PDF on each stand form.
+   * The packet return keeps one primary PDF, so later stand uploads must be added
+   * as per-stand files or the Power Orders list hides those stands.
+   */
+  private async syncStandFormPowerFiles(tx: Tx, organizationId: string, powerFormId: string, fieldIds: string[]) {
+    if (!fieldIds.length) return;
+
+    const assignments = await tx.formAssignment.findMany({
+      where: {
+        organizationId,
+        status: { not: "REVOKED" },
+        vendorStandId: { not: null },
+        vendor: ACTIVE_CONTRACTOR,
+      },
+      select: {
+        vendorId: true,
+        vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
+        documents: {
+          where: {
+            deletedAt: null,
+            status: "AVAILABLE",
+            fieldId: { in: fieldIds },
+          },
+          orderBy: { updatedAt: "desc" },
+          take: 1,
+          select: {
+            updatedAt: true,
+            versions: {
+              orderBy: { versionNumber: "desc" },
+              take: 1,
+              select: { filename: true, storageKey: true, mimeType: true, sizeBytes: true, checksum: true, createdAt: true },
+            },
+          },
+        },
+      },
+    });
+
+    const uploads = assignments.flatMap((assignment) => {
+      const stand = assignment.vendorStand;
+      const file = assignment.documents[0]?.versions[0];
+      if (!stand?.standNumber || !file?.storageKey || !file.filename) return [];
+      return [{ vendorId: assignment.vendorId, stand, file, updatedAt: assignment.documents[0]?.updatedAt ?? file.createdAt }];
+    });
+    if (!uploads.length) return;
+
+    const vendorIds = [...new Set(uploads.map((row) => row.vendorId))];
+    const returns = await tx.exhibitionFormReturn.findMany({
+      where: { organizationId, exhibitionFormId: powerFormId, vendorId: { in: vendorIds } },
+      select: {
+        id: true,
+        vendorId: true,
+        filename: true,
+        storageKey: true,
+        vendor: {
+          select: {
+            stands: { select: { standNumber: true, sponsorCompanyName: true } },
+          },
+        },
+        files: { select: { name: true, filename: true, storageKey: true } },
+      },
+    });
+    const byVendor = new Map(returns.map((row) => [row.vendorId, row]));
+
+    for (const upload of uploads) {
+      let current = byVendor.get(upload.vendorId);
+      if (!current) {
+        const created = await tx.exhibitionFormReturn.create({
+          data: {
+            organizationId,
+            exhibitionFormId: powerFormId,
+            vendorId: upload.vendorId,
+            storageKey: upload.file.storageKey,
+            filename: upload.file.filename,
+            mimeType: upload.file.mimeType || "application/pdf",
+            sizeBytes: upload.file.sizeBytes,
+            checksum: upload.file.checksum,
+            uploadedAt: upload.file.createdAt || upload.updatedAt,
+            submittedAt: upload.file.createdAt || upload.updatedAt,
+            status: "SUBMITTED",
+          },
+          select: {
+            id: true,
+            vendorId: true,
+            filename: true,
+            storageKey: true,
+            vendor: { select: { stands: { select: { standNumber: true, sponsorCompanyName: true } } } },
+            files: { select: { name: true, filename: true, storageKey: true } },
+          },
+        });
+        byVendor.set(upload.vendorId, created);
+        current = created;
+      }
+
+      const stands = current.vendor.stands;
+      const covered = new Set<string>();
+      const returnMatch = current.filename ? matchStandFromFilename(current.filename, stands) : null;
+      if (returnMatch) covered.add(normalizeStandKey(returnMatch.standNumber));
+      for (const file of current.files) {
+        const matched = matchStandFromFilename(file.filename, stands) || matchStandFromFilename(file.name, stands);
+        if (matched) covered.add(normalizeStandKey(matched.standNumber));
+      }
+
+      const standKey = normalizeStandKey(upload.stand.standNumber);
+      if (!standKey || covered.has(standKey)) continue;
+      if (current.storageKey === upload.file.storageKey) continue;
+      if (current.files.some((file) => file.storageKey === upload.file.storageKey)) continue;
+
+      const name = `${upload.stand.standNumber} — ${upload.stand.sponsorCompanyName}`.slice(0, 160);
+      await tx.exhibitionFormFile.create({
+        data: {
+          organizationId,
+          returnId: current.id,
+          name,
+          status: "SUBMITTED",
+          storageKey: upload.file.storageKey,
+          filename: upload.file.filename,
+          mimeType: upload.file.mimeType || "application/pdf",
+          sizeBytes: upload.file.sizeBytes,
+          checksum: upload.file.checksum,
+          uploadedAt: upload.file.createdAt || upload.updatedAt,
+        },
+      });
+      current.files.push({ name, filename: upload.file.filename, storageKey: upload.file.storageKey });
+    }
   }
 
   private async store(user: AuthContext, file: Upload | undefined, options: { pdfOnly: boolean; keyPrefix: string }) {
