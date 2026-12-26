@@ -40,6 +40,7 @@ export default function RenderDesignPage() {
   const userId = session?.id;
   const [q, setQ] = useState("");
   const [fieldKey, setFieldKey] = useState(RENDER_FIELD);
+  const [designFilter, setDesignFilter] = useState("");
   const [downloading, setDownloading] = useState("");
   const [approving, setApproving] = useState("");
   const [exporting, setExporting] = useState(false);
@@ -85,9 +86,11 @@ export default function RenderDesignPage() {
   );
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    if (!needle) return standRows;
-    return standRows.filter((row) =>
-      [
+    return standRows.filter((row) => {
+      if (showingRenders && designFilter === "approved" && !row.designApproved) return false;
+      if (showingRenders && designFilter === "waiting" && row.designApproved) return false;
+      if (!needle) return true;
+      return [
         row.vendor.companyName,
         row.vendor.contactName,
         row.vendor.email,
@@ -97,15 +100,15 @@ export default function RenderDesignPage() {
         row.filename,
         row.value,
         row.status,
-        row.designApproved ? "approved" : "",
+        row.designApproved ? "approved" : "waiting",
       ]
         .filter(Boolean)
         .join(" ")
         .toLowerCase()
-        .includes(needle),
-    );
-  }, [standRows, q]);
-  const rows = usePagedRows(filtered, `${fieldKey}:${q}`);
+        .includes(needle);
+    });
+  }, [standRows, q, showingRenders, designFilter]);
+  const rows = usePagedRows(filtered, `${fieldKey}:${q}:${showingRenders ? designFilter : ""}`);
   const unreadCount = showingRenders
     ? (query.data && "unreadCount" in query.data ? query.data.unreadCount : undefined) ?? query.data?.data.filter((row) => row.unread).length ?? 0
     : 0;
@@ -224,7 +227,7 @@ export default function RenderDesignPage() {
             : `${selectedField?.label || "Selected field"} answers and uploads. Choose 3D Renders to return to the design files.`
         }
         actions={
-          <Button onClick={() => void exportVisible()} disabled={exporting || filtered.length === 0} title="Download the rows currently shown after the field and search filters">
+          <Button onClick={() => void exportVisible()} disabled={exporting || filtered.length === 0} title="Download the rows currently shown after the field, design, and search filters">
             <Download size={14} aria-hidden />
             {exporting ? "Preparing…" : "Export"}
           </Button>
@@ -246,6 +249,18 @@ export default function RenderDesignPage() {
             </option>
           ))}
         </select>
+        {showingRenders ? (
+          <select
+            className={`${inputClass} sm:max-w-[180px]`}
+            aria-label="Design approval"
+            value={designFilter}
+            onChange={(event) => setDesignFilter(event.target.value)}
+          >
+            <option value="">All designs</option>
+            <option value="approved">Approved</option>
+            <option value="waiting">Waiting</option>
+          </select>
+        ) : null}
         <input
           className={`${inputClass} col-span-2 sm:max-w-sm`}
           placeholder="Search contractor, stand, sponsor, or file"
@@ -360,7 +375,13 @@ export default function RenderDesignPage() {
       />
       {!query.isLoading && rows.total === 0 ? (
         <p className="text-sm text-muted sm:mt-3">
-          {showingRenders ? "No 3D / design render files have been uploaded yet." : "No contractors have data in this form field yet."}
+          {showingRenders
+            ? q.trim() || designFilter
+              ? "No 3D render designs match this filter."
+              : "No 3D / design render files have been uploaded yet."
+            : q.trim()
+              ? "No contractors match this search."
+              : "No contractors have data in this form field yet."}
         </p>
       ) : null}
     </div>
