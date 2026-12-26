@@ -60,6 +60,19 @@ export async function latestDocumentsByAssignmentField(
   return latest;
 }
 
+/**
+ * A current upload is served as itself, including every file on a multi-file field.
+ * A stale single-file link is rewritten only when that field has exactly one current upload.
+ */
+export function servedDocumentId(
+  requested: { id: string; status: string },
+  availableNewestFirst: string[],
+): string {
+  if (requested.status === "AVAILABLE") return requested.id;
+  if (availableNewestFirst.length === 1) return availableNewestFirst[0] || requested.id;
+  return requested.id;
+}
+
 export async function resolveLatestDocumentId(
   tx: Tx,
   organizationId: string,
@@ -72,10 +85,9 @@ export async function resolveLatestDocumentId(
   },
 ): Promise<string> {
   if (!document.assignmentId || !document.fieldId) return document.id;
+  if (document.status === "AVAILABLE") return document.id;
 
-  // Always prefer the newest AVAILABLE upload for this form field (even if an older
-  // AVAILABLE id is still linked from a stale answer or download button).
-  const latest = await tx.document.findFirst({
+  const available = await tx.document.findMany({
     where: {
       organizationId,
       assignmentId: document.assignmentId,
@@ -86,8 +98,9 @@ export async function resolveLatestDocumentId(
     },
     orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
     select: { id: true },
+    take: 2,
   });
-  return latest?.id || document.id;
+  return servedDocumentId(document, available.map((row) => row.id));
 }
 
 function isFileFieldType(type: string) {

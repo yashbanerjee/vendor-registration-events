@@ -668,7 +668,7 @@ export class DocumentsService {
         throw new ConflictException("This file is not available for download.");
       }
 
-      // Always serve the newest AVAILABLE upload for this form field when the link is stale.
+      // Keep each current upload on a multi-file field. Rewrite only a stale single-file link.
       const latestId = await resolveLatestDocumentId(tx, user.organizationId, {
         id: found.id,
         status: found.status,
