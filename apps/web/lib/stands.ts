@@ -101,3 +101,24 @@ export function dedupeRowsByStandFirstRegistered<T extends { standNumber?: strin
   }
   return unique;
 }
+
+/** Count each stand once, even when several approved design files belong to it. */
+export function uniqueStandCount(
+  rows: {
+    standNumber?: string | null;
+    stand?: { standNumber?: string | null } | null;
+    stands?: { standNumber?: string | null }[] | null;
+  }[],
+) {
+  const keys = new Set<string>();
+  for (const row of rows) {
+    const numbers = row.stands?.length
+      ? row.stands.map((stand) => stand.standNumber)
+      : [row.stand?.standNumber || row.standNumber];
+    for (const standNumber of numbers) {
+      const key = normalizeStandKey(standNumber || "");
+      if (key) keys.add(key);
+    }
+  }
+  return keys.size;
+}

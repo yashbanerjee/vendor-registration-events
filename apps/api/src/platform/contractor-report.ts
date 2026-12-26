@@ -164,8 +164,6 @@ export async function buildContractorReport(input: {
   vendors: ContractorReportVendor[];
   submittedStandKeys?: string[];
   approvedStandKeys?: string[];
-  /** Approved design files, matching the Approved designs panel. */
-  approvedDesignCount?: number;
   generatedAt?: Date;
   downloadOrigin?: string;
 }) {
@@ -220,7 +218,7 @@ export async function buildContractorReport(input: {
 
   const designSubmitted = registeredRows.filter((row) => submittedStands.has(normalizeStandKey(row.stand.standNumber || ""))).length;
   const approvedStandCount = registeredRows.filter((row) => approvedStands.has(normalizeStandKey(row.stand.standNumber || ""))).length;
-  const approvedCount = input.approvedDesignCount ?? approvedStandCount;
+  const approvedCount = approvedStandCount;
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "iktva Contractor Portal";
@@ -268,7 +266,7 @@ export async function buildContractorReport(input: {
   overview.getCell("B11").font = { name: "Calibri", size: 12, bold: true, color: { argb: COLORS.navy } };
   const notes = [
     "1. Contractors — one row per unique stand",
-    "Design received YES = 3D render design submitted · Verified YES = stand has an approved design · Approved counts each approved design file",
+    "Design received YES = 3D render design submitted · Verified YES = stand has an approved design · Approved counts each stand once",
   ];
   notes.forEach((note, index) => {
     overview.getCell(12 + index, 2).value = note;

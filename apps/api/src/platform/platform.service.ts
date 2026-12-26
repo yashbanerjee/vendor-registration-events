@@ -414,25 +414,6 @@ export class PlatformService {
             })
           : [];
         const approvedDesigns = await verifiedDesignDocuments(tx, user.organizationId, renderFieldIds);
-        const currentDesignAssignments = new Set(
-          (
-            await tx.document.findMany({
-              where: {
-                organizationId: user.organizationId,
-                deletedAt: null,
-                status: "AVAILABLE",
-                fieldId: { in: renderFieldIds },
-                vendor: ACTIVE_CONTRACTOR,
-              },
-              select: { assignmentId: true },
-            })
-          )
-            .map((row) => row.assignmentId)
-            .filter((id): id is string => Boolean(id)),
-        );
-        const approvedDesignCount = approvedDesigns.filter(
-          (row) => row.status === "AVAILABLE" || !row.assignmentId || !currentDesignAssignments.has(row.assignmentId),
-        ).length;
         const origin = env().WEB_ORIGIN.replace(/\/$/, "");
         const downloadOrigin = /localhost|127\.0\.0\.1/i.test(origin) ? "https://iktva.raa-controldeck.com" : origin;
         const report = await buildContractorReport({
@@ -440,7 +421,6 @@ export class PlatformService {
           vendors,
           submittedStandKeys: approvedDesignStandKeys(submittedDesigns),
           approvedStandKeys: approvedDesignStandKeys(approvedDesigns),
-          approvedDesignCount,
           downloadOrigin,
         });
         return report.buffer;

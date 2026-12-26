@@ -73,27 +73,8 @@ async function main() {
         : [];
 
       const approvedDesigns = await verifiedDesignDocuments(tx, org.id, renderFieldIds);
-      const currentDesignAssignments = new Set(
-        (
-          await tx.document.findMany({
-            where: {
-              organizationId: org.id,
-              deletedAt: null,
-              status: "AVAILABLE",
-              fieldId: { in: renderFieldIds },
-              vendor: { archivedAt: null, hidden: false, status: { not: "ARCHIVED" } },
-            },
-            select: { assignmentId: true },
-          })
-        )
-          .map((row) => row.assignmentId)
-          .filter((id): id is string => Boolean(id)),
-      );
-      const approvedDesignCount = approvedDesigns.filter(
-        (row) => row.status === "AVAILABLE" || !row.assignmentId || !currentDesignAssignments.has(row.assignmentId),
-      ).length;
 
-      return { org, vendors, submittedDesigns, approvedDesigns, approvedDesignCount };
+      return { org, vendors, submittedDesigns, approvedDesigns };
     },
     { timeout: 120_000 },
   );
@@ -103,7 +84,6 @@ async function main() {
     vendors: data.vendors,
     submittedStandKeys: approvedDesignStandKeys(data.submittedDesigns),
     approvedStandKeys: approvedDesignStandKeys(data.approvedDesigns),
-    approvedDesignCount: data.approvedDesignCount,
     generatedAt,
     downloadOrigin: "https://iktva.raa-controldeck.com",
   });

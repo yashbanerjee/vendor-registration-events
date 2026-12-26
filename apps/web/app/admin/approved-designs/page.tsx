@@ -5,7 +5,7 @@ import { Download } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ApiError, api, download } from "@/lib/api";
-import { expandRowsByStand } from "@/lib/stands";
+import { expandRowsByStand, uniqueStandCount } from "@/lib/stands";
 import { formatDate } from "@/lib/utils";
 import { downloadXlsx } from "@/lib/xlsx-download";
 import { useSession } from "@/components/providers";
@@ -83,6 +83,7 @@ export default function ApprovedDesignsPage() {
     );
   }, [standRows, q]);
   const rows = usePagedRows(filtered, q);
+  const approvedStandCount = uniqueStandCount(query.data?.data ?? []);
 
   async function downloadFile(row: ApprovedDesign) {
     setError("");
@@ -163,7 +164,7 @@ export default function ApprovedDesignsPage() {
     <div>
       <PageHeader
         title="Approved designs"
-        description="Design files an admin has approved. This list is separate from approved contractor forms."
+        description={query.data ? `${approvedStandCount} stand${approvedStandCount === 1 ? "" : "s"} with an approved design. Each stand is counted once.` : "Stands with an approved design. Each stand is counted once."}
         actions={
           <Button onClick={() => void exportVisible()} disabled={exporting || filtered.length === 0} title="Download the rows currently shown after the search filter">
             <Download size={14} aria-hidden />
