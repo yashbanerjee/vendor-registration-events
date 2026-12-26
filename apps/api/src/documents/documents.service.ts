@@ -12,6 +12,7 @@ import { effectiveSettings, parseStored } from "../platform/org-settings";
 import { TenantService, type Tx } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
 import { formLockBaseline } from "../common/form-baseline";
+import { assignmentsWithRemovedVerifiedDesign, verifiedDesignDocuments } from "./verified-designs";
 import { resolveLatestDocumentId } from "../common/latest-files";
 import { cellText } from "../platform/review-export";
 import { fileMatchesAccept, isPreviewableMime, mimeForFilename, prepareUploadFilename, scanBuffer } from "./scan";
@@ -169,21 +170,64 @@ export class DocumentsService {
           await tx.document.update({ where: { id: documentId }, data: { exhibitionId: assignment.exhibitionId } });
         }
       }
-      // A new design file needs a fresh design review. Form approval is unchanged.
+      // A new design file needs a fresh design review, unless the approved file was removed.
+      // Form approval is unchanged.
       if (fields.assignmentId && fields.fieldId) {
         const fieldIds = await this.renderFieldIds(tx, user.organizationId);
         if (fieldIds.includes(fields.fieldId)) {
-          await tx.document.updateMany({
+          const removedApproval = await tx.document.findFirst({
             where: {
               organizationId: user.organizationId,
               vendorId,
               assignmentId: fields.assignmentId,
               fieldId: fields.fieldId,
-              status: "AVAILABLE",
               deletedAt: null,
+              status: "ARCHIVED",
+              designApprovedAt: { not: null },
             },
-            data: { designApprovedAt: null, designApprovedById: null },
+            orderBy: { designApprovedAt: "desc" },
+            select: { designApprovedAt: true, designApprovedById: true },
           });
+          const otherApproved = await tx.document.count({
+            where: {
+              organizationId: user.organizationId,
+              vendorId,
+              assignmentId: fields.assignmentId,
+              fieldId: fields.fieldId,
+              deletedAt: null,
+              status: "AVAILABLE",
+              designApprovedAt: { not: null },
+              id: { not: documentId },
+            },
+          });
+          if (removedApproval?.designApprovedAt && otherApproved === 0) {
+            await tx.document.updateMany({
+              where: {
+                organizationId: user.organizationId,
+                vendorId,
+                assignmentId: fields.assignmentId,
+                fieldId: fields.fieldId,
+                status: "AVAILABLE",
+                deletedAt: null,
+              },
+              data: {
+                designApprovedAt: removedApproval.designApprovedAt,
+                designApprovedById: removedApproval.designApprovedById,
+              },
+            });
+          } else {
+            await tx.document.updateMany({
+              where: {
+                organizationId: user.organizationId,
+                vendorId,
+                assignmentId: fields.assignmentId,
+                fieldId: fields.fieldId,
+                status: "AVAILABLE",
+                deletedAt: null,
+              },
+              data: { designApprovedAt: null, designApprovedById: null },
+            });
+          }
         }
       }
       // Record the file in the saved draft right away, so it is never lost even if the browser
@@ -389,10 +433,11 @@ export class DocumentsService {
         : [];
       const readAt = new Map(reads.map((row) => [row.documentId, row.readAt.getTime()] as const));
 
+      const removedVerified = await assignmentsWithRemovedVerifiedDesign(tx, user.organizationId, fieldIds);
       const approvedByAssignment = new Map<string, boolean>();
       for (const row of documents) {
         const key = row.assignmentId && row.fieldId ? `${row.assignmentId}:${row.fieldId}` : `${row.vendorId}:${row.fieldId || row.id}`;
-        const approved = Boolean(row.designApprovedAt);
+        const approved = Boolean(row.designApprovedAt) || Boolean(row.assignmentId && removedVerified.has(row.assignmentId));
         approvedByAssignment.set(key, (approvedByAssignment.get(key) ?? true) && approved);
       }
 
@@ -435,14 +480,51 @@ export class DocumentsService {
     return this.tenant.transaction(user.organizationId, async (tx) => {
       const fieldIds = await this.renderFieldIds(tx, user.organizationId);
       if (!fieldIds.length) return { data: [] };
+      const verified = await verifiedDesignDocuments(tx, user.organizationId, fieldIds);
+      const currentAssignmentIds = new Set(
+        (
+          await tx.document.findMany({
+            where: {
+              organizationId: user.organizationId,
+              deletedAt: null,
+              status: "AVAILABLE",
+              fieldId: { in: fieldIds },
+              vendor: ACTIVE_CONTRACTOR,
+            },
+            select: { assignmentId: true },
+          })
+        )
+          .map((row) => row.assignmentId)
+          .filter((id): id is string => Boolean(id)),
+      );
+      const removedVerified = new Set(
+        verified.filter((row) => row.status === "ARCHIVED" && row.assignmentId).map((row) => row.assignmentId as string),
+      );
+      const replacementIds = removedVerified.size
+        ? (
+            await tx.document.findMany({
+              where: {
+                organizationId: user.organizationId,
+                deletedAt: null,
+                status: "AVAILABLE",
+                fieldId: { in: fieldIds },
+                assignmentId: { in: [...removedVerified] },
+                vendor: ACTIVE_CONTRACTOR,
+              },
+              select: { id: true },
+            })
+          ).map((row) => row.id)
+        : [];
+      const listedIds = [
+        ...verified
+          .filter((row) => row.status === "AVAILABLE" || !row.assignmentId || !currentAssignmentIds.has(row.assignmentId))
+          .map((row) => row.id),
+        ...replacementIds,
+      ];
       const documents = await tx.document.findMany({
         where: {
           organizationId: user.organizationId,
-          deletedAt: null,
-          status: "AVAILABLE",
-          fieldId: { in: fieldIds },
-          designApprovedAt: { not: null },
-          vendor: ACTIVE_CONTRACTOR,
+          id: { in: listedIds.length ? listedIds : ["00000000-0000-0000-0000-000000000000"] },
         },
         include: {
           vendor: {
@@ -479,6 +561,7 @@ export class DocumentsService {
             id: row.id,
             status: row.assignment?.status || row.status,
             filename: row.versions[0]?.filename || "design-file",
+            fileRemoved: row.status === "ARCHIVED",
             createdAt: row.createdAt,
             updatedAt: row.updatedAt,
             designApproved: true,
@@ -909,7 +992,7 @@ export class DocumentsService {
           id,
           organizationId: user.organizationId,
           deletedAt: null,
-          status: "AVAILABLE",
+          status: { in: ["AVAILABLE", "ARCHIVED"] },
           fieldId: { in: fieldIds },
           vendor: ACTIVE_CONTRACTOR,
         },
@@ -922,7 +1005,7 @@ export class DocumentsService {
           organizationId: user.organizationId,
           vendorId: document.vendorId,
           deletedAt: null,
-          status: "AVAILABLE",
+          status: { in: approved ? ["AVAILABLE"] : ["AVAILABLE", "ARCHIVED"] },
           fieldId: document.fieldId,
           ...(document.assignmentId ? { assignmentId: document.assignmentId } : { id: document.id }),
         },

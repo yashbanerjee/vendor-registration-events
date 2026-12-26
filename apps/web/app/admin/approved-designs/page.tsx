@@ -17,6 +17,7 @@ type ApprovedDesign = {
   id: string;
   status: string;
   filename: string;
+  fileRemoved?: boolean;
   createdAt: string;
   updatedAt: string;
   designApprovedAt: string | null;
@@ -234,7 +235,7 @@ export default function ApprovedDesignsPage() {
                 </td>
                 <td data-label="File">
                   <span className="block max-w-[16rem] truncate" title={row.filename || undefined}>
-                    {row.filename || "—"}
+                    {row.fileRemoved ? `Removed · ${row.filename || "design file"}` : row.filename || "—"}
                   </span>
                 </td>
                 <td data-label="Approved" className="whitespace-nowrap">

@@ -9,6 +9,7 @@ import { z } from "zod";
 import { StorageService } from "../storage/storage.service";
 import { cellText, columnTitles, fileRefs, safeSegment, sheetTitle, uniqueName } from "./review-export";
 import { approvedDesignStandKeys, buildContractorReport, contractorStatusLabel, DESIGN_RECEIVED, render3dFieldIds } from "./contractor-report";
+import { verifiedDesignDocuments } from "../documents/verified-designs";
 import { buildContractorDocumentsReport } from "./contractor-documents-report";
 import { rowsToXlsx } from "./xlsx-export";
 import type { AuthContext } from "../common/auth";
@@ -412,27 +413,26 @@ export class PlatformService {
               },
             })
           : [];
-        const approvedDesigns = renderFieldIds.length
-          ? await tx.document.findMany({
+        const approvedDesigns = await verifiedDesignDocuments(tx, user.organizationId, renderFieldIds);
+        const currentDesignAssignments = new Set(
+          (
+            await tx.document.findMany({
               where: {
                 organizationId: user.organizationId,
                 deletedAt: null,
                 status: "AVAILABLE",
                 fieldId: { in: renderFieldIds },
-                designApprovedAt: { not: null },
                 vendor: ACTIVE_CONTRACTOR,
               },
-              select: {
-                vendor: {
-                  select: {
-                    standNumber: true,
-                    stands: { select: { standNumber: true } },
-                  },
-                },
-                assignment: { select: { vendorStand: { select: { standNumber: true } } } },
-              },
+              select: { assignmentId: true },
             })
-          : [];
+          )
+            .map((row) => row.assignmentId)
+            .filter((id): id is string => Boolean(id)),
+        );
+        const approvedDesignCount = approvedDesigns.filter(
+          (row) => row.status === "AVAILABLE" || !row.assignmentId || !currentDesignAssignments.has(row.assignmentId),
+        ).length;
         const origin = env().WEB_ORIGIN.replace(/\/$/, "");
         const downloadOrigin = /localhost|127\.0\.0\.1/i.test(origin) ? "https://iktva.raa-controldeck.com" : origin;
         const report = await buildContractorReport({
@@ -440,7 +440,7 @@ export class PlatformService {
           vendors,
           submittedStandKeys: approvedDesignStandKeys(submittedDesigns),
           approvedStandKeys: approvedDesignStandKeys(approvedDesigns),
-          approvedDesignCount: approvedDesigns.length,
+          approvedDesignCount,
           downloadOrigin,
         });
         return report.buffer;

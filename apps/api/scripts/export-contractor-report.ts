@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { PrismaClient } from "@prisma/client";
 import { approvedDesignStandKeys, buildContractorReport, render3dFieldIds } from "../src/platform/contractor-report";
+import { verifiedDesignDocuments } from "../src/documents/verified-designs";
 
 const databaseUrl = `${(process.env.DATABASE_URL ?? "").split("?")[0]}?connect_timeout=90&pool_timeout=90&connection_limit=1`;
 const prisma = new PrismaClient({ datasources: { db: { url: databaseUrl } } });
@@ -71,29 +72,28 @@ async function main() {
           })
         : [];
 
-      const approvedDesigns = renderFieldIds.length
-        ? await tx.document.findMany({
+      const approvedDesigns = await verifiedDesignDocuments(tx, org.id, renderFieldIds);
+      const currentDesignAssignments = new Set(
+        (
+          await tx.document.findMany({
             where: {
               organizationId: org.id,
               deletedAt: null,
               status: "AVAILABLE",
               fieldId: { in: renderFieldIds },
-              designApprovedAt: { not: null },
               vendor: { archivedAt: null, hidden: false, status: { not: "ARCHIVED" } },
             },
-            select: {
-              vendor: {
-                select: {
-                  standNumber: true,
-                  stands: { select: { standNumber: true } },
-                },
-              },
-              assignment: { select: { vendorStand: { select: { standNumber: true } } } },
-            },
+            select: { assignmentId: true },
           })
-        : [];
+        )
+          .map((row) => row.assignmentId)
+          .filter((id): id is string => Boolean(id)),
+      );
+      const approvedDesignCount = approvedDesigns.filter(
+        (row) => row.status === "AVAILABLE" || !row.assignmentId || !currentDesignAssignments.has(row.assignmentId),
+      ).length;
 
-      return { org, vendors, submittedDesigns, approvedDesigns };
+      return { org, vendors, submittedDesigns, approvedDesigns, approvedDesignCount };
     },
     { timeout: 120_000 },
   );
@@ -103,7 +103,7 @@ async function main() {
     vendors: data.vendors,
     submittedStandKeys: approvedDesignStandKeys(data.submittedDesigns),
     approvedStandKeys: approvedDesignStandKeys(data.approvedDesigns),
-    approvedDesignCount: data.approvedDesigns.length,
+    approvedDesignCount: data.approvedDesignCount,
     generatedAt,
     downloadOrigin: "https://iktva.raa-controldeck.com",
   });
