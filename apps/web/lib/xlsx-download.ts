@@ -1,3 +1,4 @@
+import { uniqueStandSponsorRows } from "@vmp/shared";
 import ExcelJS from "exceljs";
 
 const NAVY = "0F2C59";
@@ -52,7 +53,8 @@ export async function downloadXlsx(
   });
   sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: columns.length } };
 
-  for (const [index, row] of rows.entries()) {
+  const exportRows = uniqueStandSponsorRows(rows, columns);
+  for (const [index, row] of exportRows.entries()) {
     const excelRow = sheet.addRow(columns.map((column) => {
       const value = row[column.key];
       if (value == null) return "";

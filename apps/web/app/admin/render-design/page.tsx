@@ -5,7 +5,7 @@ import { Download } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ApiError, api, download } from "@/lib/api";
-import { expandRowsByStand } from "@/lib/stands";
+import { collapseDuplicateStandSponsor, expandRowsByStand, groupStandFileRows, uniqueStandCount } from "@/lib/stands";
 import { formatDate, latestActivityAt, wasUpdatedAfter } from "@/lib/utils";
 import { downloadXlsx } from "@/lib/xlsx-download";
 import { useSession } from "@/components/providers";
@@ -63,27 +63,26 @@ export default function RenderDesignPage() {
   const selectedField = fieldsQuery.data?.data.find((field) => field.key === fieldKey);
   const fileField = showingRenders || selectedField?.file !== false;
   const valueLabel = fileField ? "File" : "Answer";
-  const standRows = useMemo(
-    () =>
-      expandRowsByStand(
-        [...(query.data?.data ?? [])].sort(
-          (left, right) => new Date(right.updatedAt || right.createdAt).getTime() - new Date(left.updatedAt || left.createdAt).getTime(),
-        ),
-        (row) => ({
-          standNumber: row.stand.standNumber,
-          sponsorCompanyName: row.stand.sponsorCompanyName,
-          stands: row.stands,
-        }),
-        (row, stand, index) => `${row.id}:${stand.standNumber}:${index}`,
-      ).map((row) => ({
-        ...row,
-        stand: {
-          standNumber: row.standNumber,
-          sponsorCompanyName: row.sponsorCompanyName,
-        },
-      })),
-    [query.data?.data],
-  );
+  const standRows = useMemo(() => {
+    const expanded = expandRowsByStand(
+      [...(query.data?.data ?? [])].sort(
+        (left, right) => new Date(right.updatedAt || right.createdAt).getTime() - new Date(left.updatedAt || left.createdAt).getTime(),
+      ),
+      (row) => ({
+        standNumber: row.stand.standNumber,
+        sponsorCompanyName: row.stand.sponsorCompanyName,
+        stands: row.stands,
+      }),
+      (row, stand, index) => `${row.id}:${stand.standNumber}:${index}`,
+    ).map((row) => ({
+      ...row,
+      stand: {
+        standNumber: row.standNumber,
+        sponsorCompanyName: row.sponsorCompanyName,
+      },
+    }));
+    return fileField ? groupStandFileRows(expanded) : collapseDuplicateStandSponsor(expanded).map((row) => ({ ...row, files: [row] }));
+  }, [query.data?.data, fileField]);
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return standRows.filter((row) => {
@@ -99,6 +98,7 @@ export default function RenderDesignPage() {
         row.stand.sponsorCompanyName,
         row.filename,
         row.value,
+        ...row.files.flatMap((file) => [file.filename, file.value]),
         row.status,
         row.designApproved ? "approved" : "waiting",
       ]
@@ -109,9 +109,8 @@ export default function RenderDesignPage() {
     });
   }, [standRows, q, showingRenders, designFilter]);
   const rows = usePagedRows(filtered, `${fieldKey}:${q}:${showingRenders ? designFilter : ""}`);
-  const unreadCount = showingRenders
-    ? (query.data && "unreadCount" in query.data ? query.data.unreadCount : undefined) ?? query.data?.data.filter((row) => row.unread).length ?? 0
-    : 0;
+  const standCount = uniqueStandCount(standRows);
+  const unreadCount = showingRenders ? standRows.filter((row) => row.unread).length : 0;
 
   async function refreshUnread() {
     await Promise.all([
@@ -130,12 +129,18 @@ export default function RenderDesignPage() {
     }
   }
 
-  async function setDesignApproval(row: DesignRow, approved: boolean) {
+  async function setDesignApproval(files: DesignRow[], approved: boolean) {
     setError("");
     setNotice("");
-    setApproving(row.id);
+    setApproving(files[0]?.id || "");
     try {
-      await api(`/documents/renders-3d/${row.id}/${approved ? "approve" : "unapprove"}`, { method: "POST" });
+      const seen = new Set<string>();
+      for (const file of files) {
+        const assignmentKey = file.assignmentId || file.id;
+        if (seen.has(assignmentKey)) continue;
+        seen.add(assignmentKey);
+        await api(`/documents/renders-3d/${file.id}/${approved ? "approve" : "unapprove"}`, { method: "POST" });
+      }
       setNotice(approved ? "Design approved. The form status is unchanged." : "Design approval removed.");
       await Promise.all([
         client.invalidateQueries({ queryKey: ["renders-3d"] }),
@@ -177,7 +182,7 @@ export default function RenderDesignPage() {
         status: row.status || "",
         designStatus: showingRenders ? (row.designApproved ? "Approved" : "Waiting for design approval") : "",
         created: formatDate(latestActivityAt(row)),
-        value: row.value || row.filename || "",
+        value: row.files.map((file) => file.value || file.filename || "").filter(Boolean).join("; ") || row.value || row.filename || "",
         link:
           fileField && row.id
             ? {
@@ -222,9 +227,9 @@ export default function RenderDesignPage() {
         description={
           showingRenders
             ? unreadCount
-              ? `${unreadCount} unread for you · Approve a design without approving the rest of the form. Open or download marks checked only for your account.`
-              : "3D / design files uploaded by contractors. Approve a design on its own; form approval stays separate."
-            : `${selectedField?.label || "Selected field"} answers and uploads. Choose 3D Renders to return to the design files.`
+              ? `${standCount} stand${standCount === 1 ? "" : "s"} with a render, counted once · ${unreadCount} unread for you. Approve a design without approving the rest of the form.`
+              : `${standCount} stand${standCount === 1 ? "" : "s"} with a render, counted once. Approve a design on its own; form approval stays separate.`
+            : `${selectedField?.label || "Selected field"} answers and uploads. Each stand is listed once. Choose 3D Renders to return to the design files.`
         }
         actions={
           <Button onClick={() => void exportVisible()} disabled={exporting || filtered.length === 0} title="Download the rows currently shown after the field, design, and search filters">
@@ -327,9 +332,13 @@ export default function RenderDesignPage() {
                   </td>
                 ) : null}
                 <td data-label={valueLabel}>
-                  <span className="block max-w-[16rem] truncate" title={row.value || row.filename || undefined}>
-                    {row.value || row.filename || "—"}
-                  </span>
+                  <div className="grid max-w-[18rem] gap-1">
+                    {row.files.map((file) => (
+                      <span key={file.id} className="block truncate" title={file.value || file.filename || undefined}>
+                        {file.value || file.filename || "—"}
+                      </span>
+                    ))}
+                  </div>
                 </td>
                 <td data-label="Created" className="whitespace-nowrap">
                   <span className="block">{formatDate(latestActivityAt(row))}</span>
@@ -339,23 +348,29 @@ export default function RenderDesignPage() {
                 </td>
                 <td data-label="Action" className="sm:text-right">
                   {fileField ? (
-                    <>
-                      <span className="mr-3 inline-block align-middle">
-                        <FileLink documentId={row.id} filename="View" onOpen={() => void markOpened(row.id)} />
-                      </span>
-                      <Button size="sm" className="mr-3" disabled={downloading === row.id} onClick={() => void downloadFile(row)}>
-                        {downloading === row.id ? "Preparing…" : "Download"}
-                      </Button>
+                    <div className="grid gap-2">
+                      {row.files.map((file) => (
+                        <span key={file.id} className="inline-flex flex-wrap items-center justify-end gap-2">
+                          <FileLink
+                            documentId={file.id}
+                            filename={row.files.length > 1 ? `View ${file.filename || "file"}` : "View"}
+                            onOpen={() => void markOpened(file.id)}
+                          />
+                          <Button size="sm" disabled={downloading === file.id} onClick={() => void downloadFile(file)}>
+                            {downloading === file.id ? "Preparing…" : "Download"}
+                          </Button>
+                        </span>
+                      ))}
                       {showingRenders ? (
                         <Button
                           size="sm"
                           disabled={approving === row.id}
-                          onClick={() => void setDesignApproval(row, !row.designApproved)}
+                          onClick={() => void setDesignApproval(row.files, !row.designApproved)}
                         >
                           {approving === row.id ? "Saving…" : row.designApproved ? "Unapprove" : "Approve"}
                         </Button>
                       ) : null}
-                    </>
+                    </div>
                   ) : (
                     "—"
                   )}

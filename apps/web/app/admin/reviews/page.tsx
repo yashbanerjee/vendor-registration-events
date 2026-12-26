@@ -7,7 +7,7 @@ import { contractorZipDownloadFilename } from "@vmp/shared";
 import { ApiError, api, download } from "@/lib/api";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, Field, FilterBar, LoadingState, Modal, PageHeader, StatusBadge, inputClass } from "@/components/ui";
-import { expandRowsByStand } from "@/lib/stands";
+import { collapseDuplicateStandSponsor, expandRowsByStand } from "@/lib/stands";
 import { loadAllVendors } from "@/lib/vendors";
 import { formatBrandName, formatDate, latestActivityAt, wasUpdatedAfter } from "@/lib/utils";
 import { useCan } from "@/lib/permissions";
@@ -192,11 +192,12 @@ export default function ReviewsPage() {
       })),
     [sourceRows],
   );
+  const uniqueStandRows = useMemo(() => collapseDuplicateStandSponsor(standRows), [standRows]);
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    return standRows.filter((row) => matchesSearch(row, needle));
-  }, [standRows, q]);
+    return uniqueStandRows.filter((row) => matchesSearch(row, needle));
+  }, [uniqueStandRows, q]);
   const reviews = usePagedRows(filtered, `${q}|${statusFilter}`);
   const unreadCount = queue.data?.unreadCount ?? queue.data?.data.filter((row) => row.unread).length ?? 0;
   const showProgress = statusFilter !== "submitted";

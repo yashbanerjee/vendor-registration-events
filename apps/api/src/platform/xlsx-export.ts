@@ -1,3 +1,4 @@
+import { uniqueStandSponsorTitleRows } from "@vmp/shared";
 import ExcelJS from "exceljs";
 import { contractorStatusLabel } from "./contractor-report";
 
@@ -37,7 +38,8 @@ export async function rowsToXlsx(
   });
   sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: Math.max(columns.length, 1) } };
 
-  rows.forEach((row, index) => {
+  const exportRows = uniqueStandSponsorTitleRows(rows, columns);
+  exportRows.forEach((row, index) => {
     const excelRow = sheet.addRow(columns.map((column) => displayValue(column, row[column])));
     excelRow.height = 22;
     excelRow.eachCell((cell, colNumber) => {
@@ -64,7 +66,7 @@ export async function rowsToXlsx(
 
   columns.forEach((column, index) => {
     let longest = column.length;
-    for (const row of rows) longest = Math.max(longest, String(displayValue(column, row[column]) ?? "").length);
+    for (const row of exportRows) longest = Math.max(longest, String(displayValue(column, row[column]) ?? "").length);
     sheet.getColumn(index + 1).width = Math.min(48, Math.max(14, longest + 2));
   });
 

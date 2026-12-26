@@ -5,7 +5,7 @@ import { Download } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ApiError, api, download } from "@/lib/api";
-import { expandRowsByStand, uniqueStandCount } from "@/lib/stands";
+import { expandRowsByStand, groupStandFileRows, uniqueStandCount } from "@/lib/stands";
 import { formatDate } from "@/lib/utils";
 import { downloadXlsx } from "@/lib/xlsx-download";
 import { useSession } from "@/components/providers";
@@ -45,21 +45,23 @@ export default function ApprovedDesignsPage() {
 
   const standRows = useMemo(
     () =>
-      expandRowsByStand(
-        query.data?.data ?? [],
-        (row) => ({
-          standNumber: row.stand.standNumber,
-          sponsorCompanyName: row.stand.sponsorCompanyName,
-          stands: row.stands,
-        }),
-        (row, stand, index) => `${row.id}:${stand.standNumber}:${index}`,
-      ).map((row) => ({
-        ...row,
-        stand: {
-          standNumber: row.standNumber,
-          sponsorCompanyName: row.sponsorCompanyName,
-        },
-      })),
+      groupStandFileRows(
+        expandRowsByStand(
+          query.data?.data ?? [],
+          (row) => ({
+            standNumber: row.stand.standNumber,
+            sponsorCompanyName: row.stand.sponsorCompanyName,
+            stands: row.stands,
+          }),
+          (row, stand, index) => `${row.id}:${stand.standNumber}:${index}`,
+        ).map((row) => ({
+          ...row,
+          stand: {
+            standNumber: row.standNumber,
+            sponsorCompanyName: row.sponsorCompanyName,
+          },
+        })),
+      ),
     [query.data?.data],
   );
   const filtered = useMemo(() => {
@@ -74,6 +76,7 @@ export default function ApprovedDesignsPage() {
         row.stand.standNumber,
         row.stand.sponsorCompanyName,
         row.filename,
+        ...row.files.map((file) => file.filename),
         row.status,
       ]
         .filter(Boolean)
@@ -97,12 +100,19 @@ export default function ApprovedDesignsPage() {
     }
   }
 
-  async function unapprove(row: ApprovedDesign) {
+  async function unapprove(files: ApprovedDesign[]) {
     setError("");
     setNotice("");
-    setApproving(row.id);
+    const key = files[0]?.id || "";
+    setApproving(key);
     try {
-      await api(`/documents/renders-3d/${row.id}/unapprove`, { method: "POST" });
+      const seen = new Set<string>();
+      for (const file of files) {
+        const assignmentKey = file.assignmentId || file.id;
+        if (seen.has(assignmentKey)) continue;
+        seen.add(assignmentKey);
+        await api(`/documents/renders-3d/${file.id}/unapprove`, { method: "POST" });
+      }
       setNotice("Design approval removed.");
       await Promise.all([
         client.invalidateQueries({ queryKey: ["renders-3d"] }),
@@ -129,7 +139,7 @@ export default function ApprovedDesignsPage() {
         phone: row.vendor.phone || "",
         status: row.status || "",
         approved: formatDate(row.designApprovedAt || row.updatedAt),
-        file: row.filename || "",
+        file: row.files.map((file) => file.filename).filter(Boolean).join("; "),
         link: {
           text: "Download",
           hyperlink: `${origin}/api/v1/documents/${row.id}/content?disposition=attachment`,
@@ -164,7 +174,7 @@ export default function ApprovedDesignsPage() {
     <div>
       <PageHeader
         title="Approved designs"
-        description={query.data ? `${approvedStandCount} stand${approvedStandCount === 1 ? "" : "s"} with an approved design. Each stand is counted once.` : "Stands with an approved design. Each stand is counted once."}
+        description={query.data ? `${approvedStandCount} stand${approvedStandCount === 1 ? "" : "s"} with an approved design. Each stand is listed once.` : "Stands with an approved design. Each stand is listed once."}
         actions={
           <Button onClick={() => void exportVisible()} disabled={exporting || filtered.length === 0} title="Download the rows currently shown after the search filter">
             <Download size={14} aria-hidden />
@@ -235,23 +245,31 @@ export default function ApprovedDesignsPage() {
                   <Badge tone="success">Approved</Badge>
                 </td>
                 <td data-label="File">
-                  <span className="block max-w-[16rem] truncate" title={row.filename || undefined}>
-                    {row.fileRemoved ? `Removed · ${row.filename || "design file"}` : row.filename || "—"}
-                  </span>
+                  <div className="grid max-w-[18rem] gap-1">
+                    {row.files.map((file) => (
+                      <span key={file.id} className="block truncate" title={file.filename || undefined}>
+                        {file.fileRemoved ? `Removed · ${file.filename || "design file"}` : file.filename || "—"}
+                      </span>
+                    ))}
+                  </div>
                 </td>
                 <td data-label="Approved" className="whitespace-nowrap">
                   {formatDate(row.designApprovedAt || row.updatedAt)}
                 </td>
                 <td data-label="Action" className="sm:text-right">
-                  <span className="mr-3 inline-block align-middle">
-                    <FileLink documentId={row.id} filename="View" />
-                  </span>
-                  <Button size="sm" className="mr-3" disabled={downloading === row.id} onClick={() => void downloadFile(row)}>
-                    {downloading === row.id ? "Preparing…" : "Download"}
-                  </Button>
-                  <Button size="sm" disabled={approving === row.id} onClick={() => void unapprove(row)}>
-                    {approving === row.id ? "Saving…" : "Unapprove"}
-                  </Button>
+                  <div className="grid gap-2">
+                    {row.files.map((file) => (
+                      <span key={file.id} className="inline-flex flex-wrap items-center justify-end gap-2">
+                        <FileLink documentId={file.id} filename={row.files.length > 1 ? `View ${file.filename || "file"}` : "View"} />
+                        <Button size="sm" disabled={downloading === file.id} onClick={() => void downloadFile(file)}>
+                          {downloading === file.id ? "Preparing…" : "Download"}
+                        </Button>
+                      </span>
+                    ))}
+                    <Button size="sm" disabled={approving === row.id} onClick={() => void unapprove(row.files)}>
+                      {approving === row.id ? "Saving…" : "Unapprove"}
+                    </Button>
+                  </div>
                 </td>
               </tr>
             ))}

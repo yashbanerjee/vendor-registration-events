@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { materialSpecificationDownloadFilename } from "@vmp/shared";
 import { ApiError, api, download } from "@/lib/api";
-import { expandRowsByStand } from "@/lib/stands";
+import { collapseDuplicateStandSponsor, expandRowsByStand } from "@/lib/stands";
 import { formatDate } from "@/lib/utils";
 import { downloadXlsx } from "@/lib/xlsx-download";
 import { useSession } from "@/components/providers";
@@ -83,14 +83,16 @@ export default function MaterialSpecificationPage() {
 
   const standRows = useMemo(
     () =>
-      expandRowsByStand(
-        submittedRows,
-        (row) => ({
-          standNumber: row.vendor.standNumber,
-          sponsorCompanyName: row.vendor.sponsorCompanyName,
-          stands: row.vendor.stands,
-        }),
-        (row, stand, index) => `${row.vendorId}:${stand.standNumber}:${index}`,
+      collapseDuplicateStandSponsor(
+        expandRowsByStand(
+          submittedRows,
+          (row) => ({
+            standNumber: row.vendor.standNumber,
+            sponsorCompanyName: row.vendor.sponsorCompanyName,
+            stands: row.vendor.stands,
+          }),
+          (row, stand, index) => `${row.vendorId}:${stand.standNumber}:${index}`,
+        ),
       ),
     [submittedRows],
   );

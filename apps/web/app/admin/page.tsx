@@ -9,7 +9,7 @@ import { useCan } from "@/lib/permissions";
 import { useSession } from "@/components/providers";
 import { Pager, usePagedRows } from "@/components/pager";
 import { ShareLinkDialog } from "@/components/share-link-dialog";
-import { expandRowsByStand } from "@/lib/stands";
+import { collapseDuplicateStandSponsor, expandRowsByStand } from "@/lib/stands";
 import { formatDate } from "@/lib/utils";
 import { Button, ErrorNote, LoadingState, PageHeader, StatCard, StatGrid } from "@/components/ui";
 
@@ -65,19 +65,23 @@ function DashboardView() {
   const data = query.data?.data;
   const recentRows = useMemo(
     () =>
-      expandRowsByStand(
-        data?.recentSubmissions ?? [],
-        (row) => ({ standNumber: row.standNumber, sponsorCompanyName: row.sponsorCompanyName }),
-        (row, stand, index) => `${row.id}:${stand.standNumber}:${index}`,
+      collapseDuplicateStandSponsor(
+        expandRowsByStand(
+          data?.recentSubmissions ?? [],
+          (row) => ({ standNumber: row.standNumber, sponsorCompanyName: row.sponsorCompanyName }),
+          (row, stand, index) => `${row.id}:${stand.standNumber}:${index}`,
+        ),
       ),
     [data?.recentSubmissions],
   );
   const deadlineRows = useMemo(
     () =>
-      expandRowsByStand(
-        data?.deadlines ?? [],
-        (row) => ({ standNumber: row.standNumber, sponsorCompanyName: row.sponsorCompanyName }),
-        (row, stand, index) => `${row.id}:${stand.standNumber}:${index}`,
+      collapseDuplicateStandSponsor(
+        expandRowsByStand(
+          data?.deadlines ?? [],
+          (row) => ({ standNumber: row.standNumber, sponsorCompanyName: row.sponsorCompanyName }),
+          (row, stand, index) => `${row.id}:${stand.standNumber}:${index}`,
+        ),
       ),
     [data?.deadlines],
   );

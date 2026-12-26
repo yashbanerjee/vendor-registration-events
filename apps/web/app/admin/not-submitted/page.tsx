@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { api } from "@/lib/api";
-import { expandRowsByStand } from "@/lib/stands";
+import { collapseDuplicateStandSponsor, expandRowsByStand } from "@/lib/stands";
 import { formatDate } from "@/lib/utils";
 import { Pager, usePagedRows } from "@/components/pager";
 import { ErrorNote, FilterBar, LoadingState, PageHeader, StatusBadge, inputClass } from "@/components/ui";
@@ -51,10 +51,11 @@ export default function NotSubmittedPage() {
       })),
     [query.data?.data],
   );
+  const uniqueStandRows = useMemo(() => collapseDuplicateStandSponsor(standRows), [standRows]);
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    if (!needle) return standRows;
-    return standRows.filter((row) =>
+    if (!needle) return uniqueStandRows;
+    return uniqueStandRows.filter((row) =>
       [
         row.vendor.companyName,
         row.vendor.contactName,
@@ -69,7 +70,7 @@ export default function NotSubmittedPage() {
         .toLowerCase()
         .includes(needle),
     );
-  }, [standRows, q]);
+  }, [uniqueStandRows, q]);
   const rows = usePagedRows(filtered, q);
 
   return (

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
-import { contractorZipDownloadFilename, exportableFields, formatAnswerForExport, formatBrandName, formSchemaDefinition, normalizeStandKey } from "@vmp/shared";
+import { contractorZipDownloadFilename, exportableFields, formatAnswerForExport, formatBrandName, formSchemaDefinition, normalizeStandKey, uniqueStandSponsorTitleRows } from "@vmp/shared";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import nodemailer from "nodemailer";
@@ -159,14 +159,23 @@ export class PlatformService {
               where: {
                 organizationId,
                 deletedAt: null,
+                status: "AVAILABLE",
                 fieldId: { in: [...renderFieldIds] },
-                assignmentId: { not: null },
                 vendor: vendorScope,
               },
-              select: { assignmentId: true, vendorId: true },
-              distinct: ["assignmentId"],
+              select: {
+                vendorId: true,
+                vendor: {
+                  select: {
+                    standNumber: true,
+                    stands: { select: { standNumber: true } },
+                  },
+                },
+                assignment: { select: { vendorStand: { select: { standNumber: true } } } },
+              },
             });
       const listedRenderDocs = renderDocs.filter((row) => listedVendorIds.has(row.vendorId));
+      const renderStandCount = approvedDesignStandKeys(listedRenderDocs).length;
 
       const actorIds = [...new Set(activity.flatMap((row) => (row.actorId ? [row.actorId] : [])))];
       const actors = actorIds.length
@@ -186,7 +195,7 @@ export class PlatformService {
             rerequested: standCounts.rerequested,
             formNotStarted: standCounts.notSubmitted,
             powerFormsSubmitted,
-            renders3dUploaded: listedRenderDocs.length,
+            renders3dUploaded: renderStandCount,
             // Kept for older clients / cards.
             vendors: contractorsRegistered,
             invited: count("INVITED"),
@@ -1149,7 +1158,7 @@ export class PlatformService {
       const titles = columnTitles(fields);
       // Keep sheet titles generic — never expose form name / version / exhibition in downloads.
       const sheet = workbook.addWorksheet(sheetTitle("Answers", usedSheets));
-      sheet.addRow([
+      const answerColumns = [
         "Contractor company name",
         "Contractor name",
         "Email",
@@ -1159,7 +1168,9 @@ export class PlatformService {
         "Design received",
         "Status",
         ...titles,
-      ]);
+      ];
+      sheet.addRow(answerColumns);
+      const answerSheetRows: Record<string, unknown>[] = [];
       for (const assignment of group) {
         const raw = assignment.submission?.revisions[0]?.data;
         const baseValues = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
@@ -1175,17 +1186,23 @@ export class PlatformService {
           const value = field.id in values ? values[field.id] : ownId && ownId in values ? values[ownId] : values[field.key];
           return cellText(value, cellNames);
         });
-        sheet.addRow([
-          assignment.vendor.companyName,
-          assignment.vendor.contactName || "",
-          assignment.vendor.email,
-          assignment.vendor.phone || "",
-          assignment.vendorStand?.standNumber || assignment.vendor.standNumber || "",
-          assignment.vendorStand?.sponsorCompanyName || assignment.vendor.sponsorCompanyName || "",
-          DESIGN_RECEIVED.has(assignment.status) ? "YES" : "",
-          contractorStatusLabel(assignment.status),
-          ...row,
-        ]);
+        const valuesByColumn: Record<string, unknown> = {
+          "Contractor company name": assignment.vendor.companyName,
+          "Contractor name": assignment.vendor.contactName || "",
+          Email: assignment.vendor.email,
+          "Mobile number": assignment.vendor.phone || "",
+          "Stand number": assignment.vendorStand?.standNumber || assignment.vendor.standNumber || "",
+          "Sponsor name": assignment.vendorStand?.sponsorCompanyName || assignment.vendor.sponsorCompanyName || "",
+          "Design received": DESIGN_RECEIVED.has(assignment.status) ? "YES" : "",
+          Status: contractorStatusLabel(assignment.status),
+        };
+        titles.forEach((title, index) => {
+          valuesByColumn[title] = row[index] ?? "";
+        });
+        answerSheetRows.push(valuesByColumn);
+      }
+      for (const answerRow of uniqueStandSponsorTitleRows(answerSheetRows, answerColumns)) {
+        sheet.addRow(answerColumns.map((column) => answerRow[column] ?? ""));
       }
       const header = sheet.getRow(1);
       header.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } };

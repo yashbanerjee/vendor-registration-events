@@ -1,6 +1,6 @@
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
-import { canCompleteMissingFields, fieldAnswers, formSchemaDefinition, type AssignmentStatus } from "@vmp/shared";
+import { canCompleteMissingFields, fieldAnswers, formSchemaDefinition, normalizeStandKey, type AssignmentStatus } from "@vmp/shared";
 import { z } from "zod";
 import type { AuthContext } from "../common/auth";
 import { ACTIVE_CONTRACTOR } from "../common/active-vendor";
@@ -369,7 +369,7 @@ export class DocumentsService {
     if (user.vendorId) throw new ForbiddenException("Vendors cannot open the design render list.");
     return this.tenant.transaction(user.organizationId, async (tx) => {
       const fieldIds = await this.renderFieldIds(tx, user.organizationId);
-      if (!fieldIds.length) return { data: [], unreadCount: 0 };
+      if (!fieldIds.length) return { data: [], unreadCount: 0, standCount: 0 };
 
       const documents = await tx.document.findMany({
         where: {
@@ -406,27 +406,15 @@ export class DocumentsService {
           versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true, mimeType: true, sizeBytes: true, createdAt: true } },
         },
         orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
-        take: 500,
+        take: 2000,
       });
 
-      // One row per assignment+field (or vendor+field) so each Download is the latest upload.
-      const latestOnly: typeof documents = [];
-      const seenKey = new Set<string>();
-      for (const row of documents) {
-        const key = row.assignmentId && row.fieldId
-          ? `${row.assignmentId}:${row.fieldId}`
-          : `${row.vendorId}:${row.fieldId || row.id}`;
-        if (seenKey.has(key)) continue;
-        seenKey.add(key);
-        latestOnly.push(row);
-      }
-
-      const reads = latestOnly.length
+      const reads = documents.length
         ? await tx.documentRead.findMany({
             where: {
               organizationId: user.organizationId,
               userId: user.id,
-              documentId: { in: latestOnly.map((row) => row.id) },
+              documentId: { in: documents.map((row) => row.id) },
             },
             select: { documentId: true, readAt: true },
           })
@@ -441,7 +429,8 @@ export class DocumentsService {
         approvedByAssignment.set(key, (approvedByAssignment.get(key) ?? true) && approved);
       }
 
-      const data = latestOnly.map((row) => {
+      // Keep every current upload. The admin list shows one row per stand and lists the files on it.
+      const data = documents.map((row) => {
         const seen = readAt.get(row.id);
         const unread = seen === undefined || seen < row.updatedAt.getTime();
         const stands = this.designStands(row);
@@ -470,7 +459,10 @@ export class DocumentsService {
           assignmentId: row.assignmentId,
         };
       });
-      return { data, unreadCount: data.filter((row) => row.unread).length };
+      const standKeys = new Set(
+        data.map((row) => normalizeStandKey(row.stand.standNumber)).filter(Boolean),
+      );
+      return { data, unreadCount: data.filter((row) => row.unread).length, standCount: standKeys.size };
     }, { timeout: 25_000, maxWait: 10_000 });
   }
 
@@ -593,7 +585,7 @@ export class DocumentsService {
   async renders3dUnreadCount(user: AuthContext) {
     if (user.vendorId) return { data: { unreadCount: 0 } };
     const listed = await this.listRenders3d(user);
-    return { data: { unreadCount: listed.unreadCount } };
+    return { data: { unreadCount: listed.unreadCount, standCount: listed.standCount } };
   }
 
   /** Form fields an admin can switch to on the Render design page. */

@@ -102,6 +102,79 @@ export function dedupeRowsByStandFirstRegistered<T extends { standNumber?: strin
   return unique;
 }
 
+/** Same stand number and sponsor, ignoring case and stand punctuation. */
+export function standSponsorKey(standNumber?: string | null, sponsorCompanyName?: string | null) {
+  const stand = normalizeStandKey(standNumber || "");
+  const sponsor = (sponsorCompanyName || "").trim().toLowerCase();
+  if (!stand && !sponsor) return "";
+  return `${stand}|${sponsor}`;
+}
+
+function rowStandSponsor(row: {
+  standNumber?: string | null;
+  sponsorCompanyName?: string | null;
+  stand?: { standNumber?: string | null; sponsorCompanyName?: string | null } | null;
+}) {
+  return standSponsorKey(row.stand?.standNumber ?? row.standNumber, row.stand?.sponsorCompanyName ?? row.sponsorCompanyName);
+}
+
+/** Keep the first row when the same stand number and sponsor appear more than once. */
+export function collapseDuplicateStandSponsor<
+  T extends {
+    standNumber?: string | null;
+    sponsorCompanyName?: string | null;
+    stand?: { standNumber?: string | null; sponsorCompanyName?: string | null } | null;
+  },
+>(rows: T[]): T[] {
+  const seen = new Set<string>();
+  const unique: T[] = [];
+  for (const row of rows) {
+    const key = rowStandSponsor(row);
+    if (!key) {
+      unique.push(row);
+      continue;
+    }
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(row);
+  }
+  return unique;
+}
+
+/** One admin-list row per stand and sponsor. Extra files stay on that row. */
+export function groupStandFileRows<
+  T extends {
+    id: string;
+    rowKey: string;
+    standNumber?: string | null;
+    sponsorCompanyName?: string | null;
+    stand?: { standNumber?: string | null; sponsorCompanyName?: string | null } | null;
+    unread?: boolean;
+    designApproved?: boolean;
+    filename?: string;
+    value?: string;
+  },
+>(rows: T[]): Array<T & { files: T[]; rowKey: string }> {
+  const groups = new Map<string, T & { files: T[]; rowKey: string }>();
+  const order: string[] = [];
+  for (const row of rows) {
+    const key = rowStandSponsor(row) || row.rowKey;
+    const existing = groups.get(key);
+    if (!existing) {
+      groups.set(key, { ...row, files: [row], rowKey: key });
+      order.push(key);
+      continue;
+    }
+    if (!existing.files.some((file) => file.id === row.id)) existing.files.push(row);
+    existing.unread = Boolean(existing.unread || row.unread);
+    if (row.designApproved === false) existing.designApproved = false;
+    const names = existing.files.map((file) => file.value || file.filename || "").filter(Boolean);
+    existing.filename = names.join("; ");
+    if ("value" in existing) existing.value = names.join("; ");
+  }
+  return order.map((key) => groups.get(key)!);
+}
+
 /** Count each stand once, even when several approved design files belong to it. */
 export function uniqueStandCount(
   rows: {

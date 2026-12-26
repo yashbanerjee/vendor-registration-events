@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { compactStandKey, looksLikePowerOrderFilename, matchStandFromFilename, normalizeStandKey, powerOrderDownloadFilename } from "@vmp/shared";
 import { api, download } from "@/lib/api";
+import { collapseDuplicateStandSponsor } from "@/lib/stands";
 import { formatDate, latestActivityAt, wasUpdatedAfter } from "@/lib/utils";
 import { useSession } from "@/components/providers";
 import { Pager, usePagedRows } from "@/components/pager";
@@ -295,7 +296,7 @@ export default function PowerOrdersPage() {
         });
       }
     }
-    return list;
+    return collapseDuplicateStandSponsor(list);
   }, [activeForms]);
   const filtered = rows.filter((row) => {
     const queryText = q.trim().toLowerCase();

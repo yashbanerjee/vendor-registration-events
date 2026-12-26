@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { contractorZipDownloadFilename } from "@vmp/shared";
 import { ApiError, api, download } from "@/lib/api";
-import { expandRowsByStand } from "@/lib/stands";
+import { collapseDuplicateStandSponsor, expandRowsByStand } from "@/lib/stands";
 import { formatDate } from "@/lib/utils";
 import { useCan } from "@/lib/permissions";
 import { Pager, usePagedRows } from "@/components/pager";
@@ -71,10 +71,11 @@ export default function ApprovedPage() {
       })),
     [query.data?.data],
   );
+  const uniqueStandRows = useMemo(() => collapseDuplicateStandSponsor(standRows), [standRows]);
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    if (!needle) return standRows;
-    return standRows.filter((row) =>
+    if (!needle) return uniqueStandRows;
+    return uniqueStandRows.filter((row) =>
       [
         row.vendor.companyName,
         row.vendor.contactName,
@@ -89,7 +90,7 @@ export default function ApprovedPage() {
         .toLowerCase()
         .includes(needle),
     );
-  }, [standRows, q]);
+  }, [uniqueStandRows, q]);
   const rows = usePagedRows(filtered, q);
 
   return (

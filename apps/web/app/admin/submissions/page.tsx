@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { api } from "@/lib/api";
-import { expandRowsByStand } from "@/lib/stands";
+import { collapseDuplicateStandSponsor, expandRowsByStand } from "@/lib/stands";
 import { formatDate } from "@/lib/utils";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Badge, ErrorNote, FilterBar, LoadingState, PageHeader, StatusBadge, inputClass } from "@/components/ui";
@@ -56,14 +56,15 @@ export default function SubmissionsPage() {
       ),
     [query.data?.data],
   );
+  const uniqueRows = useMemo(() => collapseDuplicateStandSponsor(rows), [rows]);
   const fields = useMemo(() => {
     const seen = new Map<string, string>();
-    for (const row of rows) {
+    for (const row of uniqueRows) {
       for (const field of row.fields) seen.set(field.id, field.label);
     }
     return [...seen].sort((left, right) => left[1].localeCompare(right[1]));
-  }, [rows]);
-  const filtered = rows.filter((row) => {
+  }, [uniqueRows]);
+  const filtered = uniqueRows.filter((row) => {
     const haystack = [
       row.vendor.companyName,
       row.vendor.email,
