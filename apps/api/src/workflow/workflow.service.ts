@@ -32,6 +32,7 @@ import {
   staffIdsForRevisions,
 } from "../common/form-baseline";
 import {
+  ADDED_FILE_CATEGORY,
   latestDocumentsByAssignmentField,
   withLatestFileAnswers,
 } from "../common/latest-files";
@@ -819,14 +820,20 @@ export class WorkflowService {
       const draftSchema = formSchemaDefinition.parse(assignment.formVersion.schema);
       const previous = this.currentValues(assignment);
       const vendorDetails = { stands: this.assignmentStands(assignment) };
-      const draftValues = stripUnknownAnswers(
-        draftSchema.fields,
-        mergeProvidedDetails(
-          draftSchema,
-          vendorDetails,
-          previous,
-          input.values,
+      const latestFiles = await latestDocumentsByAssignmentField(tx, user.organizationId, [assignment.id]);
+      const draftValues = withLatestFileAnswers(
+        draftSchema,
+        stripUnknownAnswers(
+          draftSchema.fields,
+          mergeProvidedDetails(
+            draftSchema,
+            vendorDetails,
+            previous,
+            input.values,
+          ),
         ),
+        latestFiles,
+        assignment.id,
       );
       if (completing) {
         const baseline = withLiveStandAnswers(draftSchema, vendorDetails, await this.baselineValues(tx, assignment));
@@ -837,7 +844,12 @@ export class WorkflowService {
           if (live[field.id] === undefined) delete draftValues[field.id];
           else draftValues[field.id] = live[field.id];
         }
-        assertLockedFieldsUnchanged({ fields: draftSchema.fields, previous: baseline, next: draftValues, editableFieldIds: editable });
+        assertLockedFieldsUnchanged({
+          fields: draftSchema.fields,
+          previous: withLatestFileAnswers(draftSchema, baseline, latestFiles, assignment.id),
+          next: draftValues,
+          editableFieldIds: editable,
+        });
       }
       await this.appendRevision(tx, assignment, submission.id, draftValues, user.id);
       const updated = await tx.formAssignment.updateMany({
@@ -874,7 +886,13 @@ export class WorkflowService {
       const previous = this.currentValues(assignment);
       // Only this stand's number / sponsor are filled in — each booth has its own form copy.
       const vendorDetails = { stands: this.assignmentStands(assignment) };
-      const values = stripUnknownAnswers(schema.fields, mergeProvidedDetails(schema, vendorDetails, previous, input.values));
+      const latestFiles = await latestDocumentsByAssignmentField(tx, user.organizationId, [assignment.id]);
+      const values = withLatestFileAnswers(
+        schema,
+        stripUnknownAnswers(schema.fields, mergeProvidedDetails(schema, vendorDetails, previous, input.values)),
+        latestFiles,
+        assignment.id,
+      );
       let storedValues = values;
       if (completing) {
         const baseline = withLiveStandAnswers(schema, vendorDetails, await this.baselineValues(tx, assignment));
@@ -886,7 +904,12 @@ export class WorkflowService {
           if (live[field.id] === undefined) delete values[field.id];
           else values[field.id] = live[field.id];
         }
-        assertLockedFieldsUnchanged({ fields: schema.fields, previous: baseline, next: values, editableFieldIds: editable });
+        assertLockedFieldsUnchanged({
+          fields: schema.fields,
+          previous: withLatestFileAnswers(schema, baseline, latestFiles, assignment.id),
+          next: values,
+          editableFieldIds: editable,
+        });
         const filledMissing = [...editable].some((fieldId) => !unfilledFieldIds(schema, values).includes(fieldId));
         if (!filledMissing) throw new ConflictException("Fill at least one empty field before submitting.");
         validateSubmission({ schema, values });
@@ -907,7 +930,12 @@ export class WorkflowService {
           if (live[field.id] === undefined) delete values[field.id];
           else values[field.id] = live[field.id];
         }
-        assertLockedFieldsUnchanged({ fields: schema.fields, previous: baseline, next: values, editableFieldIds: editable });
+        assertLockedFieldsUnchanged({
+          fields: schema.fields,
+          previous: withLatestFileAnswers(schema, baseline, latestFiles, assignment.id),
+          next: values,
+          editableFieldIds: editable,
+        });
         validateSubmission({ schema, values, editableFieldIds: editable });
         storedValues = values;
         await tx.correctionRequest.update({
@@ -1294,6 +1322,25 @@ export class WorkflowService {
               where: { id: { in: removing.map((file) => file.documentId) }, organizationId: user.organizationId },
               data: { status: "ARCHIVED", archivedAt: new Date() },
             });
+            // Older uploads must not come back once the current set is trimmed.
+            const keptIds = kept.map((file) => file.documentId);
+            await tx.document.updateMany({
+              where: {
+                organizationId: user.organizationId,
+                assignmentId: assignment.id,
+                fieldId: field.id,
+                deletedAt: null,
+                status: "AVAILABLE",
+                id: { notIn: [...keptIds, ...input.uploads.map((upload) => upload.documentId)] },
+              },
+              data: { status: "REPLACED", archivedAt: new Date() },
+            });
+            if (keptIds.length > 1) {
+              await tx.document.updateMany({
+                where: { organizationId: user.organizationId, id: { in: keptIds }, category: "form-upload" },
+                data: { category: ADDED_FILE_CATEGORY },
+              });
+            }
           } else {
             delete values[field.id];
             await tx.document.updateMany({
@@ -1328,7 +1375,7 @@ export class WorkflowService {
         const entry = { documentId: upload.documentId, filename: upload.filename };
         if (field.type === "files") {
           const current = fileEntries(values[field.id]).filter((file) => file.documentId !== upload.documentId);
-          values[field.id] = [...current, entry];
+          values[field.id] = [entry, ...current];
         } else {
           values[field.id] = entry;
         }
@@ -1594,8 +1641,8 @@ export class WorkflowService {
 
   /** Contractors whose submitted form has been approved. */
   async approvedQueue(user: AuthContext) {
-    const rows = await this.tenant.transaction(user.organizationId, (tx) =>
-      tx.formAssignment.findMany({
+    const data = await this.tenant.transaction(user.organizationId, async (tx) => {
+      const rows = await tx.formAssignment.findMany({
         where: {
           organizationId: user.organizationId,
           status: "APPROVED",
@@ -1604,9 +1651,11 @@ export class WorkflowService {
         include: assignmentInclude,
         orderBy: [{ approvedAt: "desc" }, { updatedAt: "desc" }],
         take: 500,
-      }),
-    { timeout: 25_000, maxWait: 10_000 });
-    return { data: rows.map((row) => this.present(row, false)) };
+      });
+      const latestFiles = await latestDocumentsByAssignmentField(tx, user.organizationId, rows.map((row) => row.id));
+      return rows.map((row) => this.present(row, false, latestFiles));
+    }, { timeout: 25_000, maxWait: 10_000 });
+    return { data };
   }
 
   /** Contractors who were invited or started but have not submitted yet. */

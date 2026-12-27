@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { formSchemaDefinition, type FormSchemaDefinition } from "@vmp/shared";
 import type { Tx } from "../prisma/prisma.service";
 
@@ -8,11 +9,86 @@ type LatestDoc = {
   filename: string;
   updatedAt: Date;
   createdAt: Date;
+  /** Every file in the current upload set, newest first. */
+  set: { id: string; filename: string }[];
 };
 
+/** Category of a file that was added to the current upload set of a multi-file field. */
+export const ADDED_FILE_CATEGORY = "form-upload-added";
+
+/** Earlier uploads made this close together on one field count as one upload set. */
+export const UPLOAD_SET_GAP_MS = 30 * 60 * 1000;
+
+type UploadRow = {
+  id: string;
+  assignmentId: string | null;
+  fieldId: string | null;
+  category?: string | null;
+  createdAt: Date;
+  versions: { createdAt?: Date; checksum?: string }[];
+};
+
+function uploadedAt(row: UploadRow) {
+  return (row.versions[0]?.createdAt ?? row.createdAt).getTime();
+}
+
 /**
- * Latest AVAILABLE upload per assignment+field (and assignment-only extras).
- * Used so every download / preview / zip prefers the contractor's newest file.
+ * The current upload set of one field, newest first. Files uploaded together stay together;
+ * anything from an earlier upload is left out.
+ */
+export function currentUploadSet<T extends UploadRow>(rows: T[]): T[] {
+  const ordered = [...rows].sort((a, b) => uploadedAt(b) - uploadedAt(a) || b.id.localeCompare(a.id));
+  const set: T[] = [];
+  for (const row of ordered) {
+    const newer = set.at(-1);
+    if (newer && newer.category !== ADDED_FILE_CATEGORY && uploadedAt(newer) - uploadedAt(row) > UPLOAD_SET_GAP_MS) break;
+    set.push(row);
+  }
+  const seen = new Set<string>();
+  return set.filter((row) => {
+    const checksum = row.versions[0]?.checksum;
+    if (!checksum) return true;
+    if (seen.has(checksum)) return false;
+    seen.add(checksum);
+    return true;
+  });
+}
+
+/** Keeps only the current upload set of every form field. Files outside a form field pass through. */
+export function onlyCurrentUploads<T extends UploadRow>(rows: T[]): T[] {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    if (!row.assignmentId || !row.fieldId) continue;
+    const key = `${row.assignmentId}:${row.fieldId}`;
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+  const keep = new Set<string>();
+  for (const group of groups.values()) for (const row of currentUploadSet(group)) keep.add(row.id);
+  return rows.filter((row) => !row.assignmentId || !row.fieldId || keep.has(row.id));
+}
+
+/** Ids of AVAILABLE uploads that an earlier upload set left behind. */
+export async function supersededDocumentIds(tx: Tx, where: Prisma.DocumentWhereInput): Promise<string[]> {
+  const rows = await tx.document.findMany({
+    where: { AND: [where, { deletedAt: null, status: "AVAILABLE", assignmentId: { not: null }, fieldId: { not: null } }] },
+    select: {
+      id: true,
+      assignmentId: true,
+      fieldId: true,
+      category: true,
+      createdAt: true,
+      versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { createdAt: true, checksum: true } },
+    },
+  });
+  const keep = new Set(onlyCurrentUploads(rows).map((row) => row.id));
+  return rows.filter((row) => !keep.has(row.id)).map((row) => row.id);
+}
+
+/**
+ * Latest AVAILABLE upload set per assignment+field (and assignment-only extras).
+ * Used so every download / preview / zip prefers the contractor's newest files.
  */
 export async function latestDocumentsByAssignmentField(
   tx: Tx,
@@ -33,21 +109,28 @@ export async function latestDocumentsByAssignmentField(
       id: true,
       fieldId: true,
       assignmentId: true,
+      category: true,
       updatedAt: true,
       createdAt: true,
       versions: {
         orderBy: { versionNumber: "desc" },
         take: 1,
-        select: { filename: true },
+        select: { filename: true, createdAt: true, checksum: true },
       },
     },
-    orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
   });
 
+  const groups = new Map<string, typeof rows>();
   for (const row of rows) {
     if (!row.assignmentId) continue;
     const key = row.fieldId ? `${row.assignmentId}:${row.fieldId}` : `${row.assignmentId}:`;
-    if (latest.has(key)) continue;
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+  for (const [key, group] of groups) {
+    const set = currentUploadSet(group);
+    const row = set[0]!;
     latest.set(key, {
       id: row.id,
       fieldId: row.fieldId,
@@ -55,22 +138,19 @@ export async function latestDocumentsByAssignmentField(
       filename: row.versions[0]?.filename || "file",
       updatedAt: row.updatedAt,
       createdAt: row.createdAt,
+      set: set.map((item) => ({ id: item.id, filename: item.versions[0]?.filename || "file" })),
     });
   }
   return latest;
 }
 
 /**
- * A current upload is served as itself, including every file on a multi-file field.
- * A stale single-file link is rewritten only when that field has exactly one current upload.
+ * A file in the current upload set is served as itself.
+ * An older link is rewritten onto the newest file of that field.
  */
-export function servedDocumentId(
-  requested: { id: string; status: string },
-  availableNewestFirst: string[],
-): string {
-  if (requested.status === "AVAILABLE") return requested.id;
-  if (availableNewestFirst.length === 1) return availableNewestFirst[0] || requested.id;
-  return requested.id;
+export function servedDocumentId(requested: { id: string; status: string }, currentNewestFirst: string[]): string {
+  if (currentNewestFirst.includes(requested.id)) return requested.id;
+  return currentNewestFirst[0] || requested.id;
 }
 
 export async function resolveLatestDocumentId(
@@ -85,7 +165,6 @@ export async function resolveLatestDocumentId(
   },
 ): Promise<string> {
   if (!document.assignmentId || !document.fieldId) return document.id;
-  if (document.status === "AVAILABLE") return document.id;
 
   const available = await tx.document.findMany({
     where: {
@@ -96,18 +175,23 @@ export async function resolveLatestDocumentId(
       deletedAt: null,
       status: "AVAILABLE",
     },
-    orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
-    select: { id: true },
-    take: 2,
+    select: {
+      id: true,
+      assignmentId: true,
+      fieldId: true,
+      category: true,
+      createdAt: true,
+      versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { createdAt: true, checksum: true } },
+    },
   });
-  return servedDocumentId(document, available.map((row) => row.id));
+  return servedDocumentId(document, currentUploadSet(available).map((row) => row.id));
 }
 
 function isFileFieldType(type: string) {
   return type === "file" || type === "files" || type === "image" || type === "reupload";
 }
 
-/** Rewrite stored file answers so UI download buttons point at the newest AVAILABLE upload. */
+/** Rewrite stored file answers so UI download buttons point at the newest AVAILABLE uploads. */
 export function withLatestFileAnswers(
   schema: FormSchemaDefinition,
   values: Record<string, unknown>,
@@ -119,20 +203,10 @@ export function withLatestFileAnswers(
     if (!isFileFieldType(field.type)) continue;
     const latest = latestByField.get(`${assignmentId}:${field.id}`);
     if (!latest) continue;
-    const entry = { documentId: latest.id, filename: latest.filename };
-    if (field.type === "files") {
-      const current = next[field.id];
-      const list = Array.isArray(current) ? current : current ? [current] : [];
-      const others = list.filter((item) => {
-        if (!item || typeof item !== "object") return false;
-        const id = (item as { documentId?: string }).documentId;
-        return Boolean(id) && id !== latest.id;
-      });
-      // Keep newest first; drop replaced ids for the same single-slot fields are not used here.
-      next[field.id] = [entry, ...others];
-    } else {
-      next[field.id] = entry;
-    }
+    next[field.id] =
+      field.type === "files"
+        ? latest.set.map((file) => ({ documentId: file.id, filename: file.filename }))
+        : { documentId: latest.id, filename: latest.filename };
   }
   return next;
 }

@@ -6,6 +6,7 @@ import { assertTransition, fieldAnswers, filenameMentionsStand, formatBrandName,
 import { z } from "zod";
 import type { AuthContext } from "../common/auth";
 import { ACTIVE_CONTRACTOR } from "../common/active-vendor";
+import { onlyCurrentUploads } from "../common/latest-files";
 import { randomReference, randomToken } from "../common/crypto";
 import { decodeCursor, encodeCursor } from "../common/http";
 import { env } from "../config/env";
@@ -293,7 +294,11 @@ export class CatalogService {
             },
             orderBy: [{ vendorStand: { sortOrder: "asc" } }, { createdAt: "desc" }],
           },
-          documents: { where: { deletedAt: null }, include: { versions: { orderBy: { versionNumber: "desc" }, take: 1 } }, orderBy: { createdAt: "desc" } },
+          documents: {
+            where: { deletedAt: null, status: "AVAILABLE", OR: [{ assignmentId: null }, { assignment: { status: { not: "REVOKED" } } }] },
+            include: { versions: { orderBy: { versionNumber: "desc" }, take: 1 } },
+            orderBy: { createdAt: "desc" },
+          },
         },
       }),
     );
@@ -324,7 +329,7 @@ export class CatalogService {
           });
           return [history, messages] as const;
         });
-    return { data: { ...vendor, audits, emails } };
+    return { data: { ...vendor, documents: onlyCurrentUploads(vendor.documents), audits, emails } };
   }
 
   async createVendor(user: AuthContext, body: unknown) {

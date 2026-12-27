@@ -46,13 +46,12 @@ function DocumentGroup({ exhibition, documents }: { exhibition: string; document
       <h2 className="section-title">{exhibition}</h2>
       <div className="table-wrap">
         <table className="data">
-          <thead><tr><th>File</th><th>Form</th><th>Versions</th><th>Status</th></tr></thead>
+          <thead><tr><th>File</th><th>Form</th><th>Status</th></tr></thead>
           <tbody>
             {page.rows.map((document) => (
               <tr key={document.id}>
                 <td>{document.versions[0]?.filename ? <FileLink documentId={document.id} filename={document.versions[0].filename} /> : "Untitled file"}</td>
                 <td data-label="Form">{document.assignment?.formVersion.template.name ?? "—"}</td>
-                <td data-label="Versions">{document.versions.length}</td>
                 <td data-label="Status"><StatusBadge status={document.status} /></td>
               </tr>
             ))}

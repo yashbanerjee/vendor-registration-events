@@ -5,6 +5,7 @@ import { AuditService } from "../audit/audit.service";
 import type { AuthContext } from "../common/auth";
 import { decryptString, encryptString, randomToken, sha256 } from "../common/crypto";
 import { assertRateLimit } from "../common/http";
+import { latestDocumentsByAssignmentField, parseSchema, withLatestFileAnswers } from "../common/latest-files";
 import { env } from "../config/env";
 import { isPreviewableMime, mimeForFilename } from "../documents/scan";
 import { fileRefs } from "../platform/review-export";
@@ -16,7 +17,7 @@ const createSchema = z.object({
   label: z.string().trim().max(120).default(""),
 });
 
-const SHAREABLE = ["AVAILABLE", "REPLACED"] as const;
+const SHAREABLE = ["AVAILABLE"] as const;
 
 /** The name of a shared link: "Sponsor_Stand number_Contractor name". */
 export function shareLinkName(vendor: {
@@ -209,7 +210,11 @@ export class ShareService {
     });
     const revision = assignment?.submission?.revisions[0];
     if (!assignment || !revision) throw new GoneException("This form is no longer available. Please ask the sender for a new link.");
-    const values = revision.data && typeof revision.data === "object" && !Array.isArray(revision.data) ? (revision.data as Record<string, unknown>) : {};
+    const raw = revision.data && typeof revision.data === "object" && !Array.isArray(revision.data) ? (revision.data as Record<string, unknown>) : {};
+    const schema = parseSchema(assignment.formVersion.schema);
+    const values = schema
+      ? withLatestFileAnswers(schema, raw, await latestDocumentsByAssignmentField(tx, organizationId, [assignment.id]), assignment.id)
+      : raw;
     return { assignment, revision, values };
   }
 

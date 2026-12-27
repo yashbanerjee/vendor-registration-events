@@ -205,9 +205,10 @@ export default function ReviewDetailPage() {
     try {
       const uploads: { fieldId: string; documentId: string; filename: string }[] = [];
       for (const [fieldId, files] of Object.entries(pendingUploads)) {
-        for (const file of files) {
+        for (const [index, file] of files.entries()) {
           const body = new FormData();
           body.set("file", file);
+          if (index > 0) body.set("append", "true");
           body.set("assignmentId", review.id);
           body.set("fieldId", fieldId);
           body.set("vendorId", review.vendor.id);
@@ -624,7 +625,7 @@ function Answer({
           {pendingFiles.map((file, index) => (
             <li key={`${file.name}-${index}`} className="flex flex-wrap items-center gap-2">
               <span>{file.name}</span>
-              <span className="text-xs text-muted">Not saved yet</span>
+              <span className="text-xs text-muted">{visible.length ? "Not saved yet · replaces the current files" : "Not saved yet"}</span>
               <button type="button" className="underline" onClick={() => onDropPending(index)}>Remove</button>
             </li>
           ))}
@@ -632,7 +633,11 @@ function Answer({
       ) : null}
       {canEditDocuments ? (
         <AttachButton
-          label={field.type === "files" ? "Upload file" : visible.length || pendingFiles.length ? "Replace file" : "Upload file"}
+          label={
+            field.type === "files"
+              ? pendingFiles.length ? "Add more files" : visible.length ? "Replace files" : "Upload files"
+              : visible.length || pendingFiles.length ? "Replace file" : "Upload file"
+          }
           disabled={false}
           multiple={field.type === "files"}
           accept={accept}

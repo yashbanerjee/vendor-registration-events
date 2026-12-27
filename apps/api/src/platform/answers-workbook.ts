@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs";
 import { DISPLAY_ONLY_TYPES, isFieldVisible, normalizeStandKey, type FormField, type FormSchemaDefinition } from "@vmp/shared";
 import { ACTIVE_CONTRACTOR } from "../common/active-vendor";
-import { parseSchema } from "../common/latest-files";
+import { onlyCurrentUploads, parseSchema } from "../common/latest-files";
 import { verifiedDesignDocuments } from "../documents/verified-designs";
 import type { Tx } from "../prisma/prisma.service";
 import { approvedDesignStandKeys, contractorStatusLabel, DESIGN_RECEIVED, render3dFieldIds } from "./contractor-report";
@@ -88,7 +88,10 @@ const DOCUMENT_SELECT = {
   id: true,
   fieldId: true,
   vendorId: true,
-  versions: { orderBy: { versionNumber: "desc" as const }, take: 1, select: { filename: true, createdAt: true } },
+  assignmentId: true,
+  category: true,
+  createdAt: true,
+  versions: { orderBy: { versionNumber: "desc" as const }, take: 1, select: { filename: true, createdAt: true, checksum: true } },
 };
 
 /** Current answers and uploads for the Check answers workbook and file viewer, in the order given. */
@@ -149,7 +152,7 @@ export async function loadReviewAnswers(tx: Tx, organizationId: string, ids: str
     };
     const standNumber = row.vendorStand?.standNumber || row.vendor.standNumber || typed("stand_number");
     const sponsorCompanyName = row.vendorStand?.sponsorCompanyName || row.vendor.sponsorCompanyName || typed("sponsor_exhibitor_company_name");
-    const documents = [...row.documents];
+    const documents = onlyCurrentUploads(row.documents);
     for (const refId of new Set(fileRefs(values).map((ref) => ref.documentId))) {
       const extra = extraById.get(refId);
       if (extra && extra.vendorId === row.vendorId && !documents.some((doc) => doc.id === refId)) documents.push(extra);

@@ -21,6 +21,7 @@ import { ACTIVE_CONTRACTOR } from "../common/active-vendor";
 import { contractorStandCounts, firstRegisteredStandRows, uniqueContractorStands } from "../common/contractor-stands";
 import {
   latestDocumentsByAssignmentField,
+  onlyCurrentUploads,
   parseSchema,
   withLatestFileAnswers,
 } from "../common/latest-files";
@@ -575,11 +576,11 @@ export class PlatformService {
           "Emails",
         );
       }
-      const rows = await tx.document.findMany({
-        where: { organizationId: user.organizationId, deletedAt: null, vendor: ACTIVE_CONTRACTOR },
+      const rows = onlyCurrentUploads(await tx.document.findMany({
+        where: { organizationId: user.organizationId, deletedAt: null, status: "AVAILABLE", vendor: ACTIVE_CONTRACTOR },
         include: { vendor: true, versions: { orderBy: { versionNumber: "desc" }, take: 1 } },
         take: 5000,
-      });
+      }));
       const columns = ["vendor", "filename", "status", "size", "createdAt"];
       return rowsToXlsx(
         rows.map((row) => ({
@@ -879,6 +880,7 @@ export class PlatformService {
         },
         orderBy: { createdAt: "desc" },
         select: {
+          id: true,
           vendorId: true,
           status: true,
           formVersion: { select: { schema: true } },
@@ -888,6 +890,7 @@ export class PlatformService {
       });
       const latest = new Map<string, (typeof assignments)[number]>();
       for (const assignment of assignments) if (!latest.has(assignment.vendorId)) latest.set(assignment.vendorId, assignment);
+      const latestFiles = await latestDocumentsByAssignmentField(tx, user.organizationId, [...latest.values()].map((row) => row.id));
 
       const documentIds = new Set<string>();
       for (const assignment of latest.values()) for (const ref of fileRefs(assignment.submission?.revisions[0]?.data)) documentIds.add(ref.documentId);
@@ -903,8 +906,9 @@ export class PlatformService {
       const rows = vendorRows.flatMap((vendor) => {
         const assignment = latest.get(vendor.id);
         const raw = assignment?.submission?.revisions[0]?.data;
-        const values = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+        const saved = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
         const own = assignment ? formSchemaDefinition.safeParse(assignment.formVersion.schema) : null;
+        const values = assignment && own?.success ? withLatestFileAnswers(own.data, saved, latestFiles, assignment.id) : saved;
         const idByKey = new Map(own?.success ? own.data.fields.map((field) => [field.key, field.id]) : []);
         const valueOf = (field: { id: string; key: string }) => {
           const ownId = idByKey.get(field.key);
@@ -1032,48 +1036,20 @@ export class PlatformService {
             .map((id) => assignments.find((row) => row.id === id))
             .filter((row): row is (typeof assignments)[number] => Boolean(row))
         : assignments;
+      const latestFiles = await latestDocumentsByAssignmentField(
+        tx,
+        user.organizationId,
+        ordered.map((row) => row.id),
+      );
+      // Only the current upload set of each field goes into the zip.
       const documentIds = new Set<string>();
+      for (const latest of latestFiles.values()) for (const file of latest.set) documentIds.add(file.id);
       for (const assignment of ordered) {
         const raw = assignment.submission?.revisions[0]?.data;
-        for (const ref of fileRefs(raw)) documentIds.add(ref.documentId);
-      }
-      // Prefer CURRENT uploads only — replaced/older files stay out of zip downloads.
-      const linkedDocs = ordered.length
-        ? await tx.document.findMany({
-            where: {
-              organizationId: user.organizationId,
-              assignmentId: { in: ordered.map((row) => row.id) },
-              deletedAt: null,
-              status: "AVAILABLE",
-            },
-            select: {
-              id: true,
-              assignmentId: true,
-              fieldId: true,
-              updatedAt: true,
-              versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true, storageKey: true } },
-            },
-            orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
-          })
-        : [];
-      // One file per assignment+field (latest wins), plus any AVAILABLE extras.
-      const latestByField = new Map<string, (typeof linkedDocs)[number]>();
-      for (const document of linkedDocs) {
-        if (!document.assignmentId) continue;
-        const key = `${document.assignmentId}:${document.fieldId || ""}`;
-        if (!latestByField.has(key)) latestByField.set(key, document);
-        documentIds.add(document.id);
-      }
-      // Remap answer refs that still point at replaced ids onto the latest AVAILABLE file.
-      for (const assignment of ordered) {
-        const raw = assignment.submission?.revisions[0]?.data;
-        for (const ref of fileRefs(raw)) {
-          if (documentIds.has(ref.documentId)) continue;
-          const match = linkedDocs.find(
-            (doc) => doc.assignmentId === assignment.id && doc.fieldId && latestByField.get(`${assignment.id}:${doc.fieldId}`)?.id === doc.id,
-          );
-          if (match) documentIds.add(match.id);
-        }
+        const baseValues = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+        const ownSchema = parseSchema(assignment.formVersion.schema);
+        const values = ownSchema ? withLatestFileAnswers(ownSchema, baseValues, latestFiles, assignment.id) : baseValues;
+        for (const ref of fileRefs(values)) documentIds.add(ref.documentId);
       }
       const documents = documentIds.size
         ? await tx.document.findMany({
@@ -1085,11 +1061,6 @@ export class PlatformService {
             },
           })
         : [];
-      const latestFiles = await latestDocumentsByAssignmentField(
-        tx,
-        user.organizationId,
-        ordered.map((row) => row.id),
-      );
       await this.audit.record(tx, {
         organizationId: user.organizationId,
         actorId: user.id,

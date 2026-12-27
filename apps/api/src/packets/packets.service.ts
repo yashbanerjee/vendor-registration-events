@@ -715,7 +715,7 @@ export class PacketsService {
             where: {
               organizationId: user.organizationId,
               deletedAt: null,
-              status: { in: ["AVAILABLE", "REPLACED"] },
+              status: "AVAILABLE",
               fieldId: { in: gridFieldIds },
               vendor: ACTIVE_CONTRACTOR,
             },

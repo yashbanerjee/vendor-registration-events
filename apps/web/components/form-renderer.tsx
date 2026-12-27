@@ -10,7 +10,8 @@ import { vendorErrorMessage } from "@/lib/errors";
 import { UploadStatus, UploadTick, inputClass } from "@/components/ui";
 import { cn } from "@/lib/utils";
 
-type Upload = (field: FormField, file: File) => Promise<{ documentId: string; filename: string }>;
+/** `append` adds the file to the field's current upload set instead of replacing it. */
+type Upload = (field: FormField, file: File, append?: boolean) => Promise<{ documentId: string; filename: string }>;
 
 /**
  * Read-only presentation of a finished form (the shared-link page). The form looks exactly the same,
@@ -184,7 +185,7 @@ function isDocumentField(field: FormField) {
 /** The line under an upload row: which files are accepted and how large they may be. */
 function fileHint(field: FormField) {
   const formats = field.file?.accept?.map((item) => item.replace(/^\./, "").replace(/^.*\//, "").toUpperCase()).filter(Boolean) ?? [];
-  const base = field.type === "image" ? "Images only" : formats.length ? `Accepted formats: ${formats.join(", ")}` : field.type === "files" ? "Add one or more files" : "PDF or image";
+  const base = field.type === "image" ? "Images only" : formats.length ? `Accepted formats: ${formats.join(", ")}` : field.type === "files" ? "Select one or more files" : "PDF or image";
   const megabytes = field.file?.maxSizeBytes ? Math.max(1, Math.round(field.file.maxSizeBytes / 1_000_000)) : 0;
   return megabytes ? `${base}. Max size: ${megabytes} MB` : base;
 }
@@ -682,6 +683,8 @@ function FileField({
   const [pending, setPending] = useState(false);
   const [localPreview, setLocalPreview] = useState<Record<string, string>>({});
   const inputRef = useRef<HTMLInputElement>(null);
+  const appendRef = useRef(false);
+  const openingRef = useRef(false);
   const previews = useRef<string[]>([]);
   const files = fileItems(value);
   const multiple = field.type === "files";
@@ -693,25 +696,45 @@ function FileField({
     for (const url of previews.current) URL.revokeObjectURL(url);
   }, []);
 
+  function choose(append: boolean) {
+    appendRef.current = append;
+    openingRef.current = true;
+    inputRef.current?.click();
+    openingRef.current = false;
+  }
+
   async function pick(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
+    const chosen = Array.from(event.target.files ?? []).slice(0, multiple ? undefined : 1);
     event.target.value = "";
-    if (!file || !onUpload) return;
-    const acceptError = fileAcceptError(field, file);
-    if (acceptError) {
-      setError(acceptError);
+    if (!chosen.length || !onUpload) return;
+    const append = multiple && appendRef.current && files.length > 0;
+    const maxFiles = field.file?.maxFiles ?? 20;
+    if (multiple && chosen.length + (append ? files.length : 0) > maxFiles) {
+      setError(`${field.label} can hold up to ${maxFiles} files.`);
       return;
+    }
+    for (const file of chosen) {
+      const acceptError = fileAcceptError(field, file);
+      if (acceptError) {
+        setError(acceptError);
+        return;
+      }
     }
     setPending(true);
     setError("");
+    // The first file of a new set replaces the previous files; the rest join that set.
+    let next = append ? [...files] : [];
     try {
-      const uploaded = await onUpload(field, file);
-      if (file.type.startsWith("image/") && file.type !== "image/svg+xml") {
-        const url = URL.createObjectURL(file);
-        previews.current.push(url);
-        setLocalPreview((current) => ({ ...current, [uploaded.documentId]: url }));
+      for (const file of chosen) {
+        const uploaded = await onUpload(field, file, multiple && next.length > 0);
+        if (file.type.startsWith("image/") && file.type !== "image/svg+xml") {
+          const url = URL.createObjectURL(file);
+          previews.current.push(url);
+          setLocalPreview((current) => ({ ...current, [uploaded.documentId]: url }));
+        }
+        next = [uploaded, ...next];
+        onChange(multiple ? next : uploaded);
       }
-      onChange(multiple ? [...files, uploaded] : uploaded);
     } catch (caught) {
       setError(vendorErrorMessage(caught, "The file could not be uploaded. Please try again."));
     } finally {
@@ -750,7 +773,7 @@ function FileField({
     );
   }
 
-  const buttonLabel = pending ? "Uploading…" : hasFiles ? (multiple ? "Add file" : "Replace file") : "Choose file";
+  const buttonLabel = pending ? "Uploading…" : hasFiles ? (multiple ? "Replace files" : "Replace file") : multiple ? "Choose files" : "Choose file";
   const statusText = pending ? "Please wait" : hasFiles ? (files.length > 1 ? `${files.length} files uploaded` : "File uploaded") : "No file chosen";
 
   return (
@@ -760,20 +783,33 @@ function FileField({
         id={id}
         className="sr-only"
         type="file"
+        multiple={multiple}
         accept={accept || undefined}
         disabled={blocked}
         aria-describedby={describedBy}
+        onClick={() => {
+          // A label click opens the picker directly, which starts a new set.
+          if (!openingRef.current) appendRef.current = false;
+        }}
         onChange={(event) => void pick(event)}
       />
-      <button type="button" className="file-drop" disabled={blocked} onClick={() => inputRef.current?.click()}>
+      <button type="button" className="file-drop" disabled={blocked} onClick={() => choose(false)}>
         <span className="file-drop-button">{buttonLabel}</span>
         <span className={cn("file-drop-text", hasFiles && !pending ? "text-success" : "")}>{statusText}</span>
       </button>
-      <p className="form-help">{fileHint(field)}</p>
+      <p className="form-help">
+        {fileHint(field)}
+        {multiple ? ". Select several files at once to upload them together. Replacing removes the previous files." : ""}
+      </p>
+      {multiple && files.length > 0 && editable && onUpload ? (
+        <button type="button" className="justify-self-start text-sm font-medium text-[var(--link)] underline underline-offset-2 disabled:opacity-50" disabled={blocked} onClick={() => choose(true)}>
+          Add more files to this set
+        </button>
+      ) : null}
       {files.length > 0 ? (
         <ul className="mt-1 grid min-w-0 grid-cols-1 gap-2">
           {files.map((file) => (
-            <li key={file.documentId || file.filename} className="file-current grid min-w-0 grid-cols-1 gap-2">
+            <li key={`${file.documentId}-${file.filename}`} className="file-current grid min-w-0 grid-cols-1 gap-2">
               {localPreview[file.documentId] ? (
                 <img src={localPreview[file.documentId]} alt={file.filename} className="max-h-40 w-full rounded-md border border-border bg-white object-contain" />
               ) : null}

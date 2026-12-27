@@ -279,7 +279,7 @@ export function VendorAssignmentForm({
     };
   }, [persistDraft]);
 
-  async function upload(field: FormField, file: File) {
+  async function upload(field: FormField, file: File, append = false) {
     // One automatic retry for dropped connections (Safari "Load failed" / proxy reset).
     let lastError: unknown;
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -287,6 +287,7 @@ export function VendorAssignmentForm({
       body.set("file", file);
       body.set("assignmentId", assignment.id);
       body.set("fieldId", field.id);
+      if (append) body.set("append", "true");
       if (assignment.vendor.id) body.set("vendorId", assignment.vendor.id);
       try {
         const result = await api<{ data: { id: string; versions: { filename: string }[] } }>("/documents", { method: "POST", body });

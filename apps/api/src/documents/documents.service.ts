@@ -13,7 +13,7 @@ import { TenantService, type Tx } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
 import { formLockBaseline } from "../common/form-baseline";
 import { assignmentsWithRemovedVerifiedDesign, verifiedDesignDocuments } from "./verified-designs";
-import { resolveLatestDocumentId } from "../common/latest-files";
+import { ADDED_FILE_CATEGORY, currentUploadSet, onlyCurrentUploads, resolveLatestDocumentId, supersededDocumentIds } from "../common/latest-files";
 import { cellText } from "../platform/review-export";
 import { extensionForMime, fileMatchesAccept, isPreviewableMime, mimeForFilename, prepareUploadFilename, scanBuffer } from "./scan";
 
@@ -33,7 +33,7 @@ export class DocumentsService {
   async upload(
     user: AuthContext,
     file: { buffer: Buffer; originalname: string; mimetype: string; size: number } | undefined,
-    fields: { vendorId?: string; assignmentId?: string; fieldId?: string; category?: string },
+    fields: { vendorId?: string; assignmentId?: string; fieldId?: string; category?: string; append?: string },
   ) {
     if (!user.vendorId && !user.permissions.includes("documents.write") && !user.permissions.includes("submissions.review")) {
       throw new ForbiddenException("You do not have permission for this action.");
@@ -51,6 +51,7 @@ export class DocumentsService {
     const mimeType = mimeForFilename(filename, file.mimetype || "");
     const scan = await scanBuffer(file.buffer, filename, mimeType, { host: env().CLAMAV_HOST, port: env().CLAMAV_PORT });
     if (!scan.clean) throw new ConflictException(scan.details || "This file was rejected.");
+    const checksum = createHash("sha256").update(file.buffer).digest("hex");
     const saved = await this.tenant.transaction(user.organizationId, async (tx) => {
       let vendorId = user.vendorId ?? fields.vendorId ?? null;
       if (!vendorId && fields.assignmentId) {
@@ -64,7 +65,8 @@ export class DocumentsService {
       const vendor = await tx.vendor.findFirst({ where: { id: vendorId, organizationId: user.organizationId } });
       if (!vendor) throw new NotFoundException();
       const storageKey = `org/${user.organizationId}/vendor/${vendorId}/${documentId}/${versionId}`;
-      let replacesSingleFile = false;
+      let fieldUpload = false;
+      let keepIds: string[] = [];
       let draftTarget: { fieldType: string; formVersionId: string } | null = null;
       if (fields.assignmentId) {
         const assignment = await tx.formAssignment.findFirst({
@@ -110,7 +112,24 @@ export class DocumentsService {
             const megabytes = Math.max(1, Math.round(field.file.maxSizeBytes / 1_000_000));
             throw new ConflictException(`${field.label} must be ${megabytes} MB or smaller.`);
           }
-          replacesSingleFile = field.type === "file" || field.type === "image" || field.type === "reupload";
+          fieldUpload = true;
+          if (field.type === "files" && fields.append === "true") {
+            const existing = await tx.document.findMany({
+              where: { organizationId: user.organizationId, vendorId, assignmentId: assignment.id, fieldId: field.id, status: "AVAILABLE", deletedAt: null },
+              select: {
+                id: true,
+                assignmentId: true,
+                fieldId: true,
+                category: true,
+                createdAt: true,
+                versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { createdAt: true, checksum: true } },
+              },
+            });
+            const current = currentUploadSet(existing).filter((row) => row.versions[0]?.checksum !== checksum);
+            const maxFiles = field.file?.maxFiles ?? 20;
+            if (current.length >= maxFiles) throw new ConflictException(`${field.label} can hold up to ${maxFiles} files.`);
+            keepIds = current.map((row) => row.id);
+          }
           if (user.vendorId && openForUpload) {
             draftTarget = { fieldType: field.type, formVersionId: assignment.formVersionId };
           }
@@ -122,7 +141,8 @@ export class DocumentsService {
         const reason = error instanceof Error ? error.message : "Storage failed.";
         throw new ConflictException(`The file could not be stored. ${reason}`);
       }
-      if (replacesSingleFile && fields.assignmentId && fields.fieldId) {
+      // A new upload replaces the field's previous files, except those kept in the same upload set.
+      if (fieldUpload && fields.assignmentId && fields.fieldId) {
         await tx.document.updateMany({
           where: {
             organizationId: user.organizationId,
@@ -131,7 +151,7 @@ export class DocumentsService {
             fieldId: fields.fieldId,
             status: "AVAILABLE",
             deletedAt: null,
-            id: { not: documentId },
+            id: { notIn: [documentId, ...keepIds] },
           },
           data: { status: "REPLACED", archivedAt: new Date() },
         });
@@ -144,7 +164,7 @@ export class DocumentsService {
           exhibitionId: null,
           assignmentId: fields.assignmentId ?? null,
           fieldId: fields.fieldId ?? null,
-          category: (fields.category ?? "form-upload").slice(0, 80),
+          category: keepIds.length ? ADDED_FILE_CATEGORY : (fields.category ?? "form-upload").slice(0, 80),
           status: "AVAILABLE",
           versions: {
             create: {
@@ -155,7 +175,7 @@ export class DocumentsService {
               filename,
               mimeType,
               sizeBytes: file.size,
-              checksum: createHash("sha256").update(file.buffer).digest("hex"),
+              checksum,
               uploadedById: user.id,
               scanStatus: "clean",
               scanDetails: scan.details,
@@ -241,9 +261,14 @@ export class DocumentsService {
         const entry = { documentId, filename };
         let nextValue: unknown = entry;
         if (draftTarget.fieldType === "files") {
-          const current = previous[fields.fieldId];
-          const list = Array.isArray(current) ? current : current ? [current] : [];
-          nextValue = [...list.filter((item) => !(item && typeof item === "object" && (item as { documentId?: unknown }).documentId === documentId)), entry];
+          const kept = keepIds.length
+            ? await tx.document.findMany({
+                where: { id: { in: keepIds }, organizationId: user.organizationId },
+                select: { id: true, versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true } } },
+              })
+            : [];
+          const names = new Map(kept.map((row) => [row.id, row.versions[0]?.filename || "file"]));
+          nextValue = [entry, ...keepIds.map((id) => ({ documentId: id, filename: names.get(id) || "file" }))];
         }
         const revision = await tx.submissionRevision.create({
           data: {
@@ -292,15 +317,23 @@ export class DocumentsService {
     const vendorId = user.vendorId ?? query.vendorId;
     const limit = Math.min(Number(query.limit ?? 25) || 25, 100);
     const cursor = decodeCursor(query.cursor);
-    const rows = await this.tenant.transaction(user.organizationId, (tx) =>
-      tx.document.findMany({
+    const rows = await this.tenant.transaction(user.organizationId, async (tx) => {
+      const scope = {
+        organizationId: user.organizationId,
+        deletedAt: null,
+        ...(vendorId ? { vendorId } : {}),
+        ...(user.vendorId ? {} : { vendor: ACTIVE_CONTRACTOR }),
+        ...(query.exhibitionId ? { exhibitionId: query.exhibitionId } : {}),
+      };
+      const superseded = await supersededDocumentIds(tx, scope);
+      return tx.document.findMany({
         where: {
-          organizationId: user.organizationId,
-          deletedAt: null,
-          ...(vendorId ? { vendorId } : {}),
-          ...(user.vendorId ? {} : { vendor: ACTIVE_CONTRACTOR }),
-          ...(query.exhibitionId ? { exhibitionId: query.exhibitionId } : {}),
-          ...(query.status ? { status: query.status as "AVAILABLE" } : {}),
+          ...scope,
+          status: "AVAILABLE",
+          AND: [
+            { OR: [{ assignmentId: null }, { assignment: { status: { not: "REVOKED" } } }] },
+            ...(superseded.length ? [{ id: { notIn: superseded } }] : []),
+          ],
           ...(query.q
             ? {
                 OR: [
@@ -316,14 +349,12 @@ export class DocumentsService {
         include: {
           vendor: { select: { id: true, companyName: true, reference: true } },
           exhibition: { select: { id: true, name: true } },
-          versions: { orderBy: { versionNumber: "desc" }, take: 5 },
+          versions: { orderBy: { versionNumber: "desc" }, take: 1 },
         },
-        orderBy: user.vendorId
-          ? [{ status: "asc" }, { createdAt: "desc" }, { id: "desc" }]
-          : [{ createdAt: "desc" }, { id: "desc" }],
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: limit + 1,
-      }),
-    );
+      });
+    }, { timeout: 25_000, maxWait: 10_000 });
     const page = rows.slice(0, limit);
     const last = page.at(-1);
     return {
@@ -345,15 +376,21 @@ export class DocumentsService {
       const vendor = await tx.vendor.findFirst({ where: { id: vendorId, organizationId: user.organizationId } });
       if (!vendor) throw new NotFoundException();
       const documents = await tx.document.findMany({
-        where: { organizationId: user.organizationId, vendorId, deletedAt: null },
+        where: {
+          organizationId: user.organizationId,
+          vendorId,
+          deletedAt: null,
+          status: "AVAILABLE",
+          OR: [{ assignmentId: null }, { assignment: { status: { not: "REVOKED" } } }],
+        },
         include: {
           exhibition: true,
           assignment: { include: { formVersion: { include: { template: true } } } },
-          versions: { orderBy: { versionNumber: "desc" } },
+          versions: { orderBy: { versionNumber: "desc" }, take: 1 },
         },
         orderBy: { createdAt: "desc" },
       });
-      return { vendor, documents };
+      return { vendor, documents: onlyCurrentUploads(documents) };
     });
     if (!user.vendorId) return { data };
     return {
@@ -371,7 +408,7 @@ export class DocumentsService {
       const fieldIds = await this.renderFieldIds(tx, user.organizationId);
       if (!fieldIds.length) return { data: [], unreadCount: 0, standCount: 0 };
 
-      const documents = await tx.document.findMany({
+      const found = await tx.document.findMany({
         where: {
           organizationId: user.organizationId,
           deletedAt: null,
@@ -403,11 +440,12 @@ export class DocumentsService {
               vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
             },
           },
-          versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true, mimeType: true, sizeBytes: true, createdAt: true } },
+          versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true, mimeType: true, sizeBytes: true, createdAt: true, checksum: true } },
         },
         orderBy: [{ createdAt: "desc" }, { updatedAt: "desc" }],
         take: 2000,
       });
+      const documents = onlyCurrentUploads(found);
 
       const reads = documents.length
         ? await tx.documentRead.findMany({
@@ -429,7 +467,7 @@ export class DocumentsService {
         approvedByAssignment.set(key, (approvedByAssignment.get(key) ?? true) && approved);
       }
 
-      // Keep every current upload. The admin list shows one row per stand and lists the files on it.
+      // Keep the latest upload set. The admin list shows one row per stand and lists the files on it.
       const data = documents.map((row) => {
         const seen = readAt.get(row.id);
         const unread = seen === undefined || seen < row.updatedAt.getTime();
@@ -515,7 +553,7 @@ export class DocumentsService {
           .map((row) => row.id),
         ...replacementIds,
       ];
-      const documents = await tx.document.findMany({
+      const found = await tx.document.findMany({
         where: {
           organizationId: user.organizationId,
           id: { in: listedIds.length ? listedIds : ["00000000-0000-0000-0000-000000000000"] },
@@ -543,11 +581,12 @@ export class DocumentsService {
               vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
             },
           },
-          versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true, mimeType: true, sizeBytes: true, createdAt: true } },
+          versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true, mimeType: true, sizeBytes: true, createdAt: true, checksum: true } },
         },
         orderBy: [{ designApprovedAt: "desc" }, { updatedAt: "desc" }],
         take: 1000,
       });
+      const documents = onlyCurrentUploads(found);
       return {
         data: documents.map((row) => {
           const stands = this.designStands(row);
@@ -662,7 +701,7 @@ export class DocumentsService {
         throw new ConflictException("This file is not available for download.");
       }
 
-      // Keep each current upload on a multi-file field. Rewrite only a stale single-file link.
+      // Serve the field's current upload, even when an older link is opened.
       const latestId = await resolveLatestDocumentId(tx, user.organizationId, {
         id: found.id,
         status: found.status,
@@ -822,7 +861,7 @@ export class DocumentsService {
     fieldIds: string[],
   ) {
     if (!fieldIds.length) return [];
-    const documents = await tx.document.findMany({
+    const found = await tx.document.findMany({
       where: {
         organizationId: user.organizationId,
         deletedAt: null,
@@ -853,11 +892,12 @@ export class DocumentsService {
             vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
           },
         },
-        versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true, createdAt: true } },
+        versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true, createdAt: true, checksum: true } },
       },
       orderBy: [{ createdAt: "desc" }, { updatedAt: "desc" }],
       take: 2000,
     });
+    const documents = onlyCurrentUploads(found);
     const reads = documents.length
       ? await tx.documentRead.findMany({
           where: {
@@ -1067,19 +1107,26 @@ export class DocumentsService {
     return [...ids];
   }
 
-  async presign(user: AuthContext, id: string) {
-    const document = await this.tenant.transaction(user.organizationId, (tx) =>
-      tx.document.findFirst({
+  async presign(user: AuthContext, requestedId: string) {
+    const document = await this.tenant.transaction(user.organizationId, async (tx) => {
+      const found = await tx.document.findFirst({
         where: {
-          id,
+          id: requestedId,
           organizationId: user.organizationId,
           status: { in: ["AVAILABLE", "REPLACED"] },
           deletedAt: null,
           ...(user.vendorId ? { vendorId: user.vendorId } : {}),
         },
         include: { versions: { orderBy: { versionNumber: "desc" }, take: 1 } },
-      }),
-    );
+      });
+      if (!found) return null;
+      const latestId = await resolveLatestDocumentId(tx, user.organizationId, found);
+      if (latestId === found.id) return found.status === "AVAILABLE" ? found : null;
+      return tx.document.findFirst({
+        where: { id: latestId, organizationId: user.organizationId, status: "AVAILABLE", deletedAt: null },
+        include: { versions: { orderBy: { versionNumber: "desc" }, take: 1 } },
+      });
+    });
     if (!document?.versions[0]) throw new NotFoundException();
     const url = await this.storage.presign(user.organizationId, document.versions[0].storageKey, 60);
     await this.tenant.transaction(user.organizationId, (tx) =>
@@ -1089,7 +1136,7 @@ export class DocumentsService {
         actorRole: user.roles.join(","),
         action: "document.presigned",
         resourceType: "document",
-        resourceId: id,
+        resourceId: document.id,
         vendorId: document.vendorId,
       }),
     );
@@ -1123,4 +1170,5 @@ export const uploadFields = z.object({
   assignmentId: z.string().uuid().optional(),
   fieldId: z.string().uuid().optional(),
   category: z.string().max(80).optional(),
+  append: z.enum(["true", "false"]).optional(),
 });

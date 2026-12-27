@@ -26,7 +26,7 @@ export default function VendorDocumentsPage() {
       <header className="grid gap-2">
         <h1 className="brand-page-title">My files</h1>
         <p className="text-sm leading-6 text-muted">
-          Files your company has uploaded. When an organizer asks for a new copy and you replace a file, the old one stays listed as Replaced and the newest one as Active.
+          The latest files your company has uploaded. When you replace a file, the new one takes its place here.
         </p>
       </header>
 
@@ -49,14 +49,11 @@ export default function VendorDocumentsPage() {
               <tbody>
                 {documents.rows.map((row) => {
                   const filename = row.versions[0]?.filename;
-                  const canOpen = (row.status === "AVAILABLE" || row.status === "REPLACED") && filename;
+                  const canOpen = row.status === "AVAILABLE" && filename;
                   return (
-                    <tr key={row.id} className={row.status === "REPLACED" ? "opacity-80" : undefined}>
+                    <tr key={row.id}>
                       <td className="break-words sm:max-w-[28rem]">
                         {canOpen ? <FileLink documentId={row.id} filename={filename} /> : <span>{filename || "Untitled file"}</span>}
-                        {row.status === "REPLACED" ? (
-                          <p className="mt-1 text-xs text-muted">Replaced by a newer upload. Use the Active file for this field.</p>
-                        ) : null}
                       </td>
                       <td data-label="Uploaded">{formatDate(row.createdAt)}</td>
                       <td data-label="Status">
