@@ -88,12 +88,13 @@ function DocumentView({ documentId, filename, tall, downloadAs }: { documentId: 
 export function PreviewPane({ src, filename, tall, downloadHref, downloadName, hideDownload }: { src: string; filename: string; tall?: boolean; downloadHref: string; downloadName?: string; hideDownload?: boolean }) {
   const kind = previewKind(filename);
   return (
-    <div className="grid gap-2">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
       {kind === "pdf" ? <PdfPages src={src} tall={tall} /> : null}
       {kind === "image" ? <ImageView src={src} alt={filename} /> : null}
       {kind === "video" ? <MediaView src={src} kind="video" tall={tall} /> : null}
       {kind === "audio" ? <MediaView src={src} kind="audio" /> : null}
       {kind === "model" ? <ModelView src={src} filename={filename} tall={tall} /> : null}
+      {kind === "sheet" ? <SheetView src={src} tall={tall} /> : null}
       {kind === "text" || kind === "other" ? <FileBody src={src} filename={filename} tall={tall} /> : null}
       {hideDownload ? null : (
         <a className="text-sm underline" href={downloadHref} download={downloadName || filename}>
@@ -173,6 +174,105 @@ function MediaView({ src, kind, tall }: { src: string; kind: "video" | "audio"; 
   if (!url) return <LoadingState variant="panel" label="Opening file…" description="Please wait while the media loads." className={tall ? "min-h-[16rem]" : "min-h-[20rem]"} />;
   if (kind === "audio") return <audio src={url} controls className="w-full" />;
   return <video src={url} controls className={`w-full rounded-md border border-border bg-black ${tall ? "max-h-[32rem]" : "max-h-[70dvh]"}`} />;
+}
+
+type SheetPreview = { name: string; rows: string[][]; columns: number; truncated: boolean };
+const SHEET_ROWS = 500;
+const SHEET_COLUMNS = 40;
+
+function SheetView({ src, tall }: { src: string; tall?: boolean }) {
+  const [sheets, setSheets] = useState<SheetPreview[] | null>(null);
+  const [active, setActive] = useState(0);
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    let cancelled = false;
+    setSheets(null);
+    setActive(0);
+    setMessage("");
+    (async () => {
+      const [{ bytes }, excel] = await Promise.all([loadFile(src), import("exceljs")]);
+      const ExcelJS = (excel as unknown as { default?: typeof excel }).default ?? excel;
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(bytes);
+      const parsed = workbook.worksheets
+        .filter((sheet) => sheet.state === "visible" || !sheet.state)
+        .map((sheet): SheetPreview => {
+          const lastRow = Math.min(sheet.rowCount, SHEET_ROWS);
+          const lastColumn = Math.min(sheet.columnCount, SHEET_COLUMNS);
+          const rows: string[][] = [];
+          let usedColumns = 0;
+          for (let r = 1; r <= lastRow; r += 1) {
+            const row = sheet.getRow(r);
+            const cells: string[] = [];
+            for (let c = 1; c <= lastColumn; c += 1) {
+              const cell = row.getCell(c);
+              let text = "";
+              if (!cell.isMerged || cell.master === cell) {
+                try {
+                  text = cell.value instanceof Date ? cell.value.toISOString().slice(0, 10) : cell.text;
+                } catch {
+                  text = "";
+                }
+              }
+              if (text) usedColumns = Math.max(usedColumns, c);
+              cells.push(text);
+            }
+            rows.push(cells);
+          }
+          while (rows.length && rows[rows.length - 1]!.every((cell) => !cell)) rows.pop();
+          return { name: sheet.name, rows, columns: usedColumns, truncated: sheet.rowCount > SHEET_ROWS || sheet.columnCount > SHEET_COLUMNS };
+        });
+      if (!cancelled) setSheets(parsed);
+    })().catch(() => {
+      if (!cancelled) setMessage("This spreadsheet could not be shown. Download it to open it on this device.");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [src]);
+  if (message) return <p className="text-sm text-muted">{message}</p>;
+  if (!sheets) return <LoadingState variant="panel" label="Opening spreadsheet…" description="Please wait while the preview loads." />;
+  const sheet = sheets[active];
+  if (!sheet) return <p className="text-sm text-muted">This spreadsheet is empty.</p>;
+  return (
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
+      {sheets.length > 1 ? (
+        <div className="flex flex-wrap gap-1" role="tablist">
+          {sheets.map((item, index) => (
+            <button
+              key={`${item.name}-${index}`}
+              type="button"
+              role="tab"
+              aria-selected={index === active}
+              onClick={() => setActive(index)}
+              className={`rounded-md border border-border px-2.5 py-1 text-xs font-medium ${index === active ? "bg-[var(--primary)] text-white" : "bg-surface"}`}
+            >
+              {item.name}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div className={`overflow-auto rounded-md border border-border bg-white text-slate-900 ${tall ? "max-h-[32rem]" : "max-h-[70dvh]"}`}>
+        {sheet.rows.length ? (
+          <table className="w-max border-collapse text-xs">
+            <tbody>
+              {sheet.rows.map((row, r) => (
+                <tr key={r}>
+                  <th className="sticky left-0 border border-slate-200 bg-slate-100 px-2 py-1 text-right font-normal text-slate-500">{r + 1}</th>
+                  {row.slice(0, sheet.columns).map((cell, c) => (
+                    <td key={c} className="max-w-[18rem] min-w-[5rem] whitespace-pre-wrap break-words border border-slate-200 px-2 py-1 align-top">{cell}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <p className="p-3 text-sm text-slate-500">This sheet is empty.</p>
+        )}
+      </div>
+      {sheet.truncated ? <p className="text-xs text-muted">Showing the first {SHEET_ROWS} rows and {SHEET_COLUMNS} columns. Download the file to see everything.</p> : null}
+    </div>
+  );
 }
 
 function FileBody({ src, filename, tall }: { src: string; filename: string; tall?: boolean }) {
@@ -413,9 +513,10 @@ function sniffedImageType(bytes: ArrayBuffer, headerType: string) {
   return "";
 }
 
-function previewKind(filename: string): "pdf" | "image" | "video" | "audio" | "model" | "text" | "other" {
+function previewKind(filename: string): "pdf" | "image" | "video" | "audio" | "model" | "sheet" | "text" | "other" {
   const extension = filename.toLowerCase().split(".").pop() ?? "";
   if (extension === "pdf") return "pdf";
+  if (extension === "xlsx" || extension === "xlsm") return "sheet";
   if (["png", "jpg", "jpeg", "jpe", "jfif", "gif", "webp", "bmp", "avif", "tif", "tiff", "heic"].includes(extension)) return "image";
   if (["mp4", "webm", "mov", "m4v", "ogv"].includes(extension)) return "video";
   if (["mp3", "wav", "ogg", "m4a"].includes(extension)) return "audio";

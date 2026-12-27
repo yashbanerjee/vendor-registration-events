@@ -136,7 +136,7 @@ export default function ReviewsPage() {
       const stamp = new Date().toISOString().slice(0, 10);
       const label =
         statusFilter === "all" ? "all" : statusFilter === "in-progress" ? "incomplete" : "submitted";
-      await download(`/reports/review-queue.zip`, `check-answers-${label}-${stamp}.zip`, {
+      await download(`/reports/review-answers.xlsx`, `check-answers-${label}-${stamp}.xlsx`, {
         method: "POST",
         body: JSON.stringify({ assignmentIds }),
       });
@@ -254,9 +254,9 @@ export default function ReviewsPage() {
               <Button
                 onClick={() => void exportAnswers([...new Set(filtered.map((row) => row.id))])}
                 disabled={exporting || filtered.length === 0}
-                title="Download a zip of the contractors currently listed: answers.xlsx (empty cells when nothing was uploaded) plus every uploaded file"
+                title="Download an Excel of the contractors currently listed. Click any file in it to open that file in your browser."
               >
-                {exporting ? "Preparing zip…" : "Export"}
+                {exporting ? "Preparing Excel…" : "Export"}
               </Button>
             ) : null}
             {canSend ? <Button variant="primary" onClick={() => setOpen(true)}>Send a form</Button> : null}

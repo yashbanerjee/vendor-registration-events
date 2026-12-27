@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import { contractorZipDownloadFilename, exportableFields, formatAnswerForExport, formatBrandName, formSchemaDefinition, normalizeStandKey, uniqueStandSponsorTitleRows } from "@vmp/shared";
 import ExcelJS from "exceljs";
@@ -12,6 +12,7 @@ import { approvedDesignStandKeys, buildContractorReport, contractorStatusLabel, 
 import { verifiedDesignDocuments } from "../documents/verified-designs";
 import { buildContractorDocumentsReport } from "./contractor-documents-report";
 import { rowsToXlsx } from "./xlsx-export";
+import { buildAnswersWorkbook, groupAnswerFiles, loadReviewAnswers } from "./answers-workbook";
 import type { AuthContext } from "../common/auth";
 import { decryptString, safeEqualText } from "../common/crypto";
 import { env } from "../config/env";
@@ -1257,6 +1258,50 @@ export class PlatformService {
       return { filename: filename.replace(/"/g, ""), bytes };
     }
     return { filename: `check-answers-${stamp}.zip`.replace(/"/g, ""), bytes };
+  }
+
+  /** One Excel workbook for Check answers. Every file is a link that opens in the browser. */
+  async reviewAnswersExport(user: AuthContext, assignmentIds: unknown): Promise<{ filename: string; bytes: Buffer }> {
+    const selectedIds = [...new Set(z.array(z.string().uuid()).min(1).max(500).parse(assignmentIds))];
+    const assignments = await this.tenant.transaction(user.organizationId, async (tx) => {
+      const rows = await loadReviewAnswers(tx, user.organizationId, selectedIds, true);
+      if (!rows.length) throw new NotFoundException("None of those forms could be exported.");
+      await this.audit.record(tx, {
+        organizationId: user.organizationId,
+        actorId: user.id,
+        actorRole: user.roles.join(","),
+        action: "report.review_queue_exported",
+        resourceType: "form_assignment",
+        resourceId: user.organizationId,
+        newValue: { submissionCount: rows.length, format: "xlsx", filtered: true },
+      });
+      return rows;
+    }, { timeout: 60_000, maxWait: 10_000 });
+    const bytes = await buildAnswersWorkbook(assignments, env().WEB_ORIGIN.replace(/\/$/, ""));
+    return { filename: `check-answers-${new Date().toISOString().slice(0, 10)}.xlsx`, bytes };
+  }
+
+  /** The files behind a Check answers workbook link. */
+  async reviewFiles(user: AuthContext, assignmentId: string) {
+    if (user.vendorId) throw new ForbiddenException("Only staff can open these files.");
+    const id = z.string().uuid().parse(assignmentId);
+    const [row] = await this.tenant.transaction(user.organizationId, (tx) => loadReviewAnswers(tx, user.organizationId, [id]));
+    if (!row) throw new NotFoundException("That form was not found.");
+    return {
+      data: {
+        id: row.id,
+        status: row.status,
+        companyName: row.vendor.companyName,
+        standNumber: row.standNumber,
+        sponsorCompanyName: row.sponsorCompanyName,
+        groups: groupAnswerFiles(row.schema, row.values, row.files).map((group) => ({
+          key: group.key,
+          label: group.label,
+          section: group.section,
+          files: group.files.map((file) => ({ id: file.id, filename: file.filename, uploadedAt: file.uploadedAt })),
+        })),
+      },
+    };
   }
 
   async jobs(user: AuthContext) {

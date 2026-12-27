@@ -137,7 +137,11 @@ export function ShellFrame({ items, home, children }: { items: NavItem[]; home: 
 
   useEffect(() => {
     if (loading) return;
-    if (!session) router.replace("/login");
+    if (!session) {
+      // Links from the Check answers Excel come back to the same file after sign-in.
+      const { pathname: path, search } = window.location;
+      router.replace(path.startsWith("/admin/files/") ? `/login?next=${encodeURIComponent(path + search)}` : "/login");
+    }
     else if (session.mustChangePassword) router.replace("/change-password");
   }, [loading, session, router]);
 

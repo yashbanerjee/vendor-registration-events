@@ -49,6 +49,7 @@ const ROUTE_ACCESS: { prefix: string; permission: string[] }[] = [
   { prefix: "/admin/approved-designs", permission: ["submissions.review", "submissions.read"] },
   { prefix: "/admin/material-specification", permission: ["submissions.review", "submissions.read"] },
   { prefix: "/admin/documents", permission: ["documents.read"] },
+  { prefix: "/admin/files", permission: ["documents.read"] },
   { prefix: "/admin/submissions", permission: ["submissions.read"] },
   { prefix: "/admin/contractor-data", permission: ["submissions.read"] },
   { prefix: "/admin/exports", permission: ["reports.export"] },

@@ -110,6 +110,23 @@ export class PlatformController {
     response.send(bytes);
   }
 
+  /** Excel of the contractors shown on Check answers, with a browser link for every file. */
+  @Post("reports/review-answers.xlsx")
+  @RequirePermissions(PERMISSIONS.reportsExport)
+  async reviewAnswersExport(@Req() request: AuthedRequest, @Body() body: unknown, @Res() response: Response) {
+    const { filename, bytes } = await this.platform.reviewAnswersExport(request.user!, (body as { assignmentIds?: unknown } | null)?.assignmentIds);
+    response.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    response.setHeader("Content-Disposition", contentDisposition(filename, false));
+    response.setHeader("Content-Length", String(bytes.length));
+    response.send(bytes);
+  }
+
+  @Get("reports/review-files/:id")
+  @RequirePermissions(PERMISSIONS.documentsRead)
+  reviewFiles(@Req() request: AuthedRequest, @Param("id") id: string) {
+    return this.platform.reviewFiles(request.user!, id);
+  }
+
   /** Latest contractor documents master sheet. */
   @Get("reports/contractor-documents")
   @RequirePermissions(PERMISSIONS.reportsExport)
