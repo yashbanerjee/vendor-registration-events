@@ -216,7 +216,11 @@ export async function buildContractorReport(input: {
     return (left.stand.standNumber || "").localeCompare(right.stand.standNumber || "", undefined, { sensitivity: "base" });
   });
 
-  const designSubmitted = registeredRows.filter((row) => submittedStands.has(normalizeStandKey(row.stand.standNumber || ""))).length;
+  const designReceived = (standNumber: string) => {
+    const standKey = normalizeStandKey(standNumber || "");
+    return submittedStands.has(standKey) || approvedStands.has(standKey);
+  };
+  const designSubmitted = registeredRows.filter((row) => designReceived(row.stand.standNumber || "")).length;
   const approvedStandCount = registeredRows.filter((row) => approvedStands.has(normalizeStandKey(row.stand.standNumber || ""))).length;
   const approvedCount = approvedStandCount;
 
@@ -266,7 +270,7 @@ export async function buildContractorReport(input: {
   overview.getCell("B11").font = { name: "Calibri", size: 12, bold: true, color: { argb: COLORS.navy } };
   const notes = [
     "1. Contractors — one row per unique stand",
-    "Design received YES = 3D render design submitted · Verified YES = stand has an approved design · Approved counts each stand once",
+    "Design received YES = 3D render design submitted, or the stand has an approved design · Verified YES = stand has an approved design · Approved counts each stand once",
   ];
   notes.forEach((note, index) => {
     overview.getCell(12 + index, 2).value = note;
@@ -295,8 +299,8 @@ export async function buildContractorReport(input: {
   registered.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4, column: registeredHeaders.length } };
   registeredRows.forEach(({ vendor, stand }, index) => {
     const standKey = normalizeStandKey(stand.standNumber || "");
-    const received = submittedStands.has(standKey);
     const verified = approvedStands.has(standKey);
+    const received = submittedStands.has(standKey) || verified;
     const row = registered.getRow(5 + index);
     row.values = [
       vendor.companyName,

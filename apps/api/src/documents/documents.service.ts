@@ -1,6 +1,6 @@
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
-import { canCompleteMissingFields, fieldAnswers, formSchemaDefinition, normalizeStandKey, type AssignmentStatus } from "@vmp/shared";
+import { canCompleteMissingFields, fieldAnswers, formSchemaDefinition, normalizeStandKey, standFileDownloadFilename, type AssignmentStatus } from "@vmp/shared";
 import { z } from "zod";
 import type { AuthContext } from "../common/auth";
 import { ACTIVE_CONTRACTOR } from "../common/active-vendor";
@@ -15,7 +15,7 @@ import { formLockBaseline } from "../common/form-baseline";
 import { assignmentsWithRemovedVerifiedDesign, verifiedDesignDocuments } from "./verified-designs";
 import { resolveLatestDocumentId } from "../common/latest-files";
 import { cellText } from "../platform/review-export";
-import { fileMatchesAccept, isPreviewableMime, mimeForFilename, prepareUploadFilename, scanBuffer } from "./scan";
+import { extensionForMime, fileMatchesAccept, isPreviewableMime, mimeForFilename, prepareUploadFilename, scanBuffer } from "./scan";
 
 const FILE_FIELD_TYPES = new Set(["file", "files", "image", "reupload"]);
 const FIELD_KEY = /^[a-z][a-z0-9_]{0,79}$/;
@@ -645,7 +645,7 @@ export class DocumentsService {
     return { data: { ok: true } };
   }
 
-  async read(user: AuthContext, id: string, disposition?: string) {
+  async read(user: AuthContext, id: string, disposition?: string, naming?: { stand?: string }) {
     const document = await this.tenant.transaction(user.organizationId, async (tx) => {
       const found = await tx.document.findFirst({
         where: { id, organizationId: user.organizationId, deletedAt: null, ...(user.vendorId ? { vendorId: user.vendorId } : {}) },
@@ -706,14 +706,40 @@ export class DocumentsService {
         previousValue: latestId === found.id ? undefined : { requestedDocumentId: found.id },
         newValue: { servedDocumentId: current.id, filename: current.versions[0].filename },
       });
-      return current;
+      let stand: { standNumber: string; sponsorCompanyName: string } | null = null;
+      if (naming && !user.vendorId) {
+        const owner = await tx.document.findFirst({
+          where: { id: current.id, organizationId: user.organizationId },
+          select: {
+            vendor: {
+              select: {
+                standNumber: true,
+                sponsorCompanyName: true,
+                stands: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], select: { standNumber: true, sponsorCompanyName: true } },
+              },
+            },
+            assignment: { select: { vendorStand: { select: { standNumber: true, sponsorCompanyName: true } } } },
+          },
+        });
+        const stands = owner ? this.designStands(owner) : [];
+        const wanted = normalizeStandKey(naming.stand || "");
+        stand = (wanted && stands.find((item) => normalizeStandKey(item.standNumber) === wanted)) || stands[0] || { standNumber: "", sponsorCompanyName: "" };
+      }
+      return { ...current, stand };
     });
     const version = document.versions[0];
     const bytes = await this.storage.get(user.organizationId, version.storageKey);
     const mimeType = version.mimeType === "application/octet-stream" ? mimeForFilename(version.filename, version.mimeType) : version.mimeType;
     const safeMime = mimeType === "image/svg+xml" ? "application/octet-stream" : mimeType;
     const inline = disposition !== "attachment" && isPreviewableMime(safeMime);
-    const filename = version.filename.replace(/["\r\n]/g, "");
+    const filename = document.stand
+      ? standFileDownloadFilename({
+          sponsor: document.stand.sponsorCompanyName,
+          stand: document.stand.standNumber,
+          filename: version.filename,
+          fallbackExtension: extensionForMime(mimeType),
+        })
+      : version.filename.replace(/["\r\n]/g, "");
     return { bytes, mimeType: inline ? safeMime : "application/octet-stream", filename, inline };
   }
 

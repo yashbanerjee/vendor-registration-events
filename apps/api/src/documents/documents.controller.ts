@@ -99,12 +99,19 @@ export class DocumentsController {
   }
 
   @Get(":id/content")
-  async content(@Req() request: AuthedRequest, @Param("id") id: string, @Query("disposition") disposition: string, @Res({ passthrough: true }) response: Response) {
+  async content(
+    @Req() request: AuthedRequest,
+    @Param("id") id: string,
+    @Query("disposition") disposition: string,
+    @Res({ passthrough: true }) response: Response,
+    @Query("naming") naming?: string,
+    @Query("stand") stand?: string,
+  ) {
     const user = request.user!;
     if (!user.vendorId && !user.permissions.includes(PERMISSIONS.documentsRead)) {
       throw new ForbiddenException("You do not have permission for this action.");
     }
-    const file = await this.documents.read(user, id, disposition);
+    const file = await this.documents.read(user, id, disposition, naming === "stand" ? { stand: typeof stand === "string" ? stand : "" } : undefined);
     const type = file.inline ? file.mimeType : "application/octet-stream";
     const dispositionHeader = contentDisposition(file.filename, file.inline);
     response.setHeader("X-Content-Type-Options", "nosniff");

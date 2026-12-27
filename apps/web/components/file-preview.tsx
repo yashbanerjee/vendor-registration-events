@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { ErrorNote, LoadingState, Modal } from "./ui";
 
-export function FileLink({ documentId, filename, onOpen }: { documentId: string; filename: string; onOpen?: () => void }) {
+type DownloadOverride = { query: string; filename: string };
+
+export function FileLink({ documentId, filename, onOpen, downloadAs }: { documentId: string; filename: string; onOpen?: () => void; downloadAs?: DownloadOverride }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -19,7 +21,7 @@ export function FileLink({ documentId, filename, onOpen }: { documentId: string;
       >
         {filename}
       </button>
-      <FilePreview open={open} documentId={documentId} filename={filename} onClose={() => setOpen(false)} />
+      <FilePreview open={open} documentId={documentId} filename={filename} downloadAs={downloadAs} onClose={() => setOpen(false)} />
     </>
   );
 }
@@ -33,10 +35,10 @@ export function InlineFilePreview({ documentId, filename }: { documentId: string
   );
 }
 
-function FilePreview({ open, documentId, filename, onClose }: { open: boolean; documentId: string; filename: string; onClose: () => void }) {
+function FilePreview({ open, documentId, filename, downloadAs, onClose }: { open: boolean; documentId: string; filename: string; downloadAs?: DownloadOverride; onClose: () => void }) {
   return (
     <Modal open={open} title={filename} wide onClose={onClose}>
-      {open ? <DocumentView documentId={documentId} filename={filename} /> : null}
+      {open ? <DocumentView documentId={documentId} filename={filename} downloadAs={downloadAs} /> : null}
     </Modal>
   );
 }
@@ -70,11 +72,20 @@ export function RemoteFileLink({ path, filename }: { path: string; filename: str
   );
 }
 
-function DocumentView({ documentId, filename, tall }: { documentId: string; filename: string; tall?: boolean }) {
-  return <PreviewPane src={contentUrl(documentId, "inline")} filename={filename} tall={tall} downloadHref={contentUrl(documentId, "attachment")} />;
+function DocumentView({ documentId, filename, tall, downloadAs }: { documentId: string; filename: string; tall?: boolean; downloadAs?: DownloadOverride }) {
+  const attachment = contentUrl(documentId, "attachment");
+  return (
+    <PreviewPane
+      src={contentUrl(documentId, "inline")}
+      filename={filename}
+      tall={tall}
+      downloadHref={downloadAs ? `${attachment}&${downloadAs.query}` : attachment}
+      downloadName={downloadAs?.filename}
+    />
+  );
 }
 
-export function PreviewPane({ src, filename, tall, downloadHref, hideDownload }: { src: string; filename: string; tall?: boolean; downloadHref: string; hideDownload?: boolean }) {
+export function PreviewPane({ src, filename, tall, downloadHref, downloadName, hideDownload }: { src: string; filename: string; tall?: boolean; downloadHref: string; downloadName?: string; hideDownload?: boolean }) {
   const kind = previewKind(filename);
   return (
     <div className="grid gap-2">
@@ -85,7 +96,7 @@ export function PreviewPane({ src, filename, tall, downloadHref, hideDownload }:
       {kind === "model" ? <ModelView src={src} filename={filename} tall={tall} /> : null}
       {kind === "text" || kind === "other" ? <FileBody src={src} filename={filename} tall={tall} /> : null}
       {hideDownload ? null : (
-        <a className="text-sm underline" href={downloadHref} download={filename}>
+        <a className="text-sm underline" href={downloadHref} download={downloadName || filename}>
           Download
         </a>
       )}

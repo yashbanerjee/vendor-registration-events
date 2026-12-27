@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { standFileDownloadFilename } from "@vmp/shared";
 import { Download } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
@@ -33,6 +34,14 @@ type DesignRow = {
 };
 
 const RENDER_FIELD = "renders_3d";
+
+function standNamingQuery(stand: DesignRow["stand"]) {
+  return `naming=stand&stand=${encodeURIComponent(stand.standNumber || "")}`;
+}
+
+function standDownloadName(file: DesignRow, stand: DesignRow["stand"]) {
+  return standFileDownloadFilename({ sponsor: stand.sponsorCompanyName, stand: stand.standNumber, filename: file.filename || "design-file" });
+}
 
 export default function RenderDesignPage() {
   const client = useQueryClient();
@@ -153,11 +162,11 @@ export default function RenderDesignPage() {
     }
   }
 
-  async function downloadFile(row: DesignRow) {
+  async function downloadFile(row: DesignRow, stand: DesignRow["stand"]) {
     setError("");
     setDownloading(row.id);
     try {
-      await download(`/documents/${row.id}/content?disposition=attachment`, row.filename || "design-file");
+      await download(`/documents/${row.id}/content?disposition=attachment&${standNamingQuery(stand)}`, standDownloadName(row, stand));
       await refreshUnread();
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "Could not download this file.");
@@ -178,7 +187,7 @@ export default function RenderDesignPage() {
         contact: row.vendor.contactName || "",
         email: row.vendor.email || "",
         phone: row.vendor.phone || "",
-        designReceived: /SUBMITTED|APPROVED|CORRECTION|REJECTED|RESUBMITTED/.test(row.status || "") ? "YES" : "",
+        designReceived: row.designApproved || /SUBMITTED|APPROVED|CORRECTION|REJECTED|RESUBMITTED/.test(row.status || "") ? "YES" : "",
         status: row.status || "",
         designStatus: showingRenders ? (row.designApproved ? "Approved" : "Waiting for design approval") : "",
         created: formatDate(latestActivityAt(row)),
@@ -187,7 +196,7 @@ export default function RenderDesignPage() {
           fileField && row.id
             ? {
                 text: "Download",
-                hyperlink: `${origin}/api/v1/documents/${row.id}/content?disposition=attachment`,
+                hyperlink: `${origin}/api/v1/documents/${row.id}/content?disposition=attachment&${standNamingQuery(row.stand)}`,
               }
             : "",
       }));
@@ -355,8 +364,9 @@ export default function RenderDesignPage() {
                             documentId={file.id}
                             filename={row.files.length > 1 ? `View ${file.filename || "file"}` : "View"}
                             onOpen={() => void markOpened(file.id)}
+                            downloadAs={{ query: standNamingQuery(row.stand), filename: standDownloadName(file, row.stand) }}
                           />
-                          <Button size="sm" disabled={downloading === file.id} onClick={() => void downloadFile(file)}>
+                          <Button size="sm" disabled={downloading === file.id} onClick={() => void downloadFile(file, row.stand)}>
                             {downloading === file.id ? "Preparing…" : "Download"}
                           </Button>
                         </span>

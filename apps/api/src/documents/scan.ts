@@ -52,6 +52,11 @@ export function isPreviewableMime(mimeType: string) {
   return mimeType.startsWith("image/") && mimeType !== "image/svg+xml";
 }
 
+export function extensionForMime(mimeType: string) {
+  if (!mimeType || mimeType === "application/octet-stream") return "";
+  return Object.entries(MIME_BY_EXTENSION).find(([, mime]) => mime === mimeType)?.[0] ?? "";
+}
+
 export function mimeForFilename(filename: string, declaredMime = "") {
   const extension = extensionOf(filename);
   return MIME_BY_EXTENSION[extension] ?? (declaredMime && declaredMime !== "application/octet-stream" ? declaredMime : "application/octet-stream");

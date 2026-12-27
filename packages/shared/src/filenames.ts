@@ -153,6 +153,25 @@ export function materialSpecificationDownloadFilename(input: {
   });
 }
 
+/**
+ * Download name for a form upload:
+ * `sponsor name_stand number_file name.extension`
+ */
+export function standFileDownloadFilename(input: {
+  sponsor?: string | null;
+  stand?: string | null;
+  filename?: string | null;
+  fallbackExtension?: string | null;
+}) {
+  const original = (input.filename || "").trim();
+  const match = /^(.+?)\.([A-Za-z0-9]{1,10})$/.exec(original);
+  const base = safePart(match ? match[1]! : original, 100).replace(/[. ]+$/, "") || "file";
+  const extension = (match?.[2] || input.fallbackExtension || "").replace(/^\./, "").replace(/[^A-Za-z0-9]/g, "");
+  const parts = [input.sponsor, input.stand].map((part) => safePart(part || "")).filter(Boolean);
+  const name = [...parts, base].join("_");
+  return extension ? `${name}.${extension}` : name;
+}
+
 function requirementDownloadFilename(input: {
   sponsor?: string | null;
   stand?: string | null;

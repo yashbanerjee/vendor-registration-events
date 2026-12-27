@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { contractorZipDownloadFilename, looksLikePowerOrderFilename, matchStandFromFilename, materialSpecificationDownloadFilename, powerOrderDownloadFilename } from "./filenames";
+import { contractorZipDownloadFilename, looksLikePowerOrderFilename, matchStandFromFilename, materialSpecificationDownloadFilename, powerOrderDownloadFilename, standFileDownloadFilename } from "./filenames";
+
+test("stand file download names follow sponsor_stand_file.extension", () => {
+  assert.equal(
+    standFileDownloadFilename({ sponsor: "Saudi Aramco", stand: "TE-G04", filename: "Booth design v2.xlsx" }),
+    "Saudi Aramco_TE-G04_Booth design v2.xlsx",
+  );
+  assert.equal(standFileDownloadFilename({ sponsor: "", stand: "A/12", filename: "scan", fallbackExtension: "pdf" }), "A 12_scan.pdf");
+  const long = standFileDownloadFilename({ sponsor: "S", stand: "H1-D01", filename: `${"x".repeat(150)}.dwg` });
+  assert.ok(long.endsWith(".dwg"));
+});
 
 test("power order download names follow sponsor_stand_contractor_file.pdf", () => {
   assert.equal(
