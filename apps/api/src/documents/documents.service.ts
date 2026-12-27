@@ -405,7 +405,7 @@ export class DocumentsService {
           },
           versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true, mimeType: true, sizeBytes: true, createdAt: true } },
         },
-        orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
+        orderBy: [{ createdAt: "desc" }, { updatedAt: "desc" }],
         take: 2000,
       });
 
@@ -445,6 +445,7 @@ export class DocumentsService {
           sizeBytes: row.versions[0]?.sizeBytes ?? 0,
           createdAt: row.createdAt,
           updatedAt: row.updatedAt,
+          uploadedAt: row.versions[0]?.createdAt ?? row.createdAt,
           designApproved: approvedByAssignment.get(key) ?? Boolean(row.designApprovedAt),
           designApprovedAt: row.designApprovedAt,
           vendor: {
@@ -459,6 +460,7 @@ export class DocumentsService {
           assignmentId: row.assignmentId,
         };
       });
+      data.sort((left, right) => right.uploadedAt.getTime() - left.uploadedAt.getTime());
       const standKeys = new Set(
         data.map((row) => normalizeStandKey(row.stand.standNumber)).filter(Boolean),
       );
@@ -851,9 +853,9 @@ export class DocumentsService {
             vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
           },
         },
-        versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true } },
+        versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true, createdAt: true } },
       },
-      orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
+      orderBy: [{ createdAt: "desc" }, { updatedAt: "desc" }],
       take: 2000,
     });
     const reads = documents.length
@@ -880,6 +882,7 @@ export class DocumentsService {
         value: filename,
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,
+        uploadedAt: row.versions[0]?.createdAt ?? row.createdAt,
         vendor: {
           id: row.vendor.id,
           companyName: row.vendor.companyName,
@@ -891,7 +894,7 @@ export class DocumentsService {
         stands,
         assignmentId: row.assignmentId,
       };
-    });
+    }).sort((left, right) => right.uploadedAt.getTime() - left.uploadedAt.getTime());
   }
 
   private async listFieldAnswers(tx: Tx, organizationId: string, fieldKey: string, fieldIds: string[]) {
@@ -956,6 +959,7 @@ export class DocumentsService {
         value: text,
         createdAt: revision?.createdAt ?? assignment.createdAt,
         updatedAt: assignment.updatedAt,
+        uploadedAt: revision?.createdAt ?? assignment.createdAt,
         vendor: {
           id: assignment.vendor.id,
           companyName: assignment.vendor.companyName,
@@ -968,7 +972,7 @@ export class DocumentsService {
         assignmentId: assignment.id,
       });
     }
-    return rows.sort((left, right) => new Date(right.updatedAt).getTime() - new Date(left.updatedAt).getTime());
+    return rows.sort((left, right) => new Date(right.uploadedAt).getTime() - new Date(left.uploadedAt).getTime());
   }
 
   private designStands(row: {

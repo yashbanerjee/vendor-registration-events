@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ApiError, api, download } from "@/lib/api";
 import { collapseDuplicateStandSponsor, expandRowsByStand, groupStandFileRows, uniqueStandCount } from "@/lib/stands";
-import { formatDate, latestActivityAt, wasUpdatedAfter } from "@/lib/utils";
+import { formatDate } from "@/lib/utils";
 import { downloadXlsx } from "@/lib/xlsx-download";
 import { useSession } from "@/components/providers";
 import { Pager, usePagedRows } from "@/components/pager";
@@ -25,6 +25,7 @@ type DesignRow = {
   value?: string;
   createdAt: string;
   updatedAt: string;
+  uploadedAt?: string;
   assignmentId: string | null;
   designApproved?: boolean;
   designApprovedAt?: string | null;
@@ -34,6 +35,15 @@ type DesignRow = {
 };
 
 const RENDER_FIELD = "renders_3d";
+
+/** When the file or answer was uploaded. Approval and other edits do not move it. */
+function uploadedAt(row: DesignRow) {
+  return row.uploadedAt || row.createdAt;
+}
+
+function newestFirst(left: DesignRow, right: DesignRow) {
+  return (Date.parse(uploadedAt(right)) || 0) - (Date.parse(uploadedAt(left)) || 0);
+}
 
 function standNamingQuery(stand: DesignRow["stand"]) {
   return `naming=stand&stand=${encodeURIComponent(stand.standNumber || "")}`;
@@ -72,11 +82,10 @@ export default function RenderDesignPage() {
   const selectedField = fieldsQuery.data?.data.find((field) => field.key === fieldKey);
   const fileField = showingRenders || selectedField?.file !== false;
   const valueLabel = fileField ? "File" : "Answer";
+  const dateLabel = fileField ? "Uploaded" : "Updated";
   const standRows = useMemo(() => {
     const expanded = expandRowsByStand(
-      [...(query.data?.data ?? [])].sort(
-        (left, right) => new Date(right.updatedAt || right.createdAt).getTime() - new Date(left.updatedAt || left.createdAt).getTime(),
-      ),
+      [...(query.data?.data ?? [])].sort(newestFirst),
       (row) => ({
         standNumber: row.stand.standNumber,
         sponsorCompanyName: row.stand.sponsorCompanyName,
@@ -190,7 +199,7 @@ export default function RenderDesignPage() {
         designReceived: row.designApproved || /SUBMITTED|APPROVED|CORRECTION|REJECTED|RESUBMITTED/.test(row.status || "") ? "YES" : "",
         status: row.status || "",
         designStatus: showingRenders ? (row.designApproved ? "Approved" : "Waiting for design approval") : "",
-        created: formatDate(latestActivityAt(row)),
+        created: formatDate(uploadedAt(row)),
         value: row.files.map((file) => file.value || file.filename || "").filter(Boolean).join("; ") || row.value || row.filename || "",
         link:
           fileField && row.id
@@ -213,7 +222,7 @@ export default function RenderDesignPage() {
           { key: "designReceived", title: "Design received" },
           { key: "status", title: "Status" },
           ...(showingRenders ? [{ key: "designStatus", title: "Design approval" }] : []),
-          { key: "created", title: "Created" },
+          { key: "created", title: dateLabel },
           { key: "value", title: valueLabel },
           ...(fileField ? [{ key: "link", title: "File link" }] : []),
         ],
@@ -296,7 +305,7 @@ export default function RenderDesignPage() {
               <th>Status</th>
               {showingRenders ? <th>Design</th> : null}
               <th>{valueLabel}</th>
-              <th>Created</th>
+              <th>{dateLabel}</th>
               <th>Action</th>
             </tr>
           </thead>
@@ -349,11 +358,8 @@ export default function RenderDesignPage() {
                     ))}
                   </div>
                 </td>
-                <td data-label="Created" className="whitespace-nowrap">
-                  <span className="block">{formatDate(latestActivityAt(row))}</span>
-                  {wasUpdatedAfter(row.createdAt, row.updatedAt) ? (
-                    <span className="block text-xs font-normal text-muted">Updated</span>
-                  ) : null}
+                <td data-label={dateLabel} className="whitespace-nowrap">
+                  {formatDate(uploadedAt(row))}
                 </td>
                 <td data-label="Action" className="sm:text-right">
                   {fileField ? (
