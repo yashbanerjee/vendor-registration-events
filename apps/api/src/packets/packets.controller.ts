@@ -102,8 +102,14 @@ export class PacketsController {
   }
 
   @Get("pdf-returns/:id/file")
-  filledFile(@Req() request: AuthedRequest, @Param("id") id: string, @Query("disposition") disposition: string, @Res({ passthrough: true }) response: Response) {
-    return this.send(request, response, disposition, () => this.packets.downloadReturn(request.user!, id));
+  filledFile(
+    @Req() request: AuthedRequest,
+    @Param("id") id: string,
+    @Query("disposition") disposition: string,
+    @Res({ passthrough: true }) response: Response,
+    @Query("exact") exact?: string,
+  ) {
+    return this.send(request, response, disposition, () => this.packets.downloadReturn(request.user!, id, exact === "true"));
   }
 
   @Get("pdf-files/:id/file")

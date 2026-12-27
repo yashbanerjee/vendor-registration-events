@@ -6,7 +6,7 @@ import { useMemo, useState } from "react";
 import { compactStandKey, looksLikePowerOrderFilename, matchStandFromFilename, normalizeStandKey, powerOrderDownloadFilename } from "@vmp/shared";
 import { api, download } from "@/lib/api";
 import { collapseDuplicateStandSponsor } from "@/lib/stands";
-import { formatDate, latestActivityAt, wasUpdatedAfter } from "@/lib/utils";
+import { formatDate } from "@/lib/utils";
 import { useSession } from "@/components/providers";
 import { Pager, usePagedRows } from "@/components/pager";
 import { Button, ErrorNote, FilterBar, LoadingState, PageHeader, StatCard, StatGrid, StatusBadge, inputClass } from "@/components/ui";
@@ -19,7 +19,15 @@ type PowerGridFile = {
   uploadedAt: string | null;
 };
 
+type UploadHistory = {
+  standNumber: string;
+  fromPowerField: boolean;
+  reuploaded: boolean;
+  firstUploadedAt: string | null;
+};
+
 type PowerFile = {
+  upload?: UploadHistory | null;
   id: string;
   name: string;
   filename: string;
@@ -36,6 +44,7 @@ type ReturnRow = {
   uploadedAt: string | null;
   submittedAt: string | null;
   updatedAt?: string | null;
+  upload?: UploadHistory | null;
   powerGrid?: PowerGridFile | null;
   files?: PowerFile[];
   vendor: {
@@ -105,7 +114,13 @@ type StandUpload = StandOption & {
   uploadedAt: string | null;
   updatedAt?: string | null;
   fileId?: string | null;
+  upload?: UploadHistory | null;
 };
+
+function uploadTime(value?: string | null) {
+  const time = value ? Date.parse(value) : 0;
+  return Number.isFinite(time) ? time : 0;
+}
 
 /**
  * One Power Orders row per stand PDF.
@@ -125,6 +140,7 @@ function standUploadsForReturn(row: ReturnRow): StandUpload[] {
             uploadedAt: row.uploadedAt,
             updatedAt: row.updatedAt,
             fileId: null,
+            upload: row.upload,
           },
         ]
       : [{ standNumber: "", sponsorCompanyName: "", filename: "", status: row.status, uploadedAt: row.uploadedAt, updatedAt: row.updatedAt, fileId: null }];
@@ -132,9 +148,9 @@ function standUploadsForReturn(row: ReturnRow): StandUpload[] {
 
   const uploads: StandUpload[] = [];
 
-  function uploadTime(value?: string | null) {
-    const time = value ? Date.parse(value) : 0;
-    return Number.isFinite(time) ? time : 0;
+  function ownerStand(upload?: UploadHistory | null) {
+    const key = normalizeStandKey(upload?.standNumber || "");
+    return key ? options.find((stand) => normalizeStandKey(stand.standNumber) === key) || null : null;
   }
 
   function remember(next: StandUpload) {
@@ -152,12 +168,13 @@ function standUploadsForReturn(row: ReturnRow): StandUpload[] {
 
   const extras = (row.files ?? []).filter((file) => file.filename?.trim());
   const powerExtras = extras.filter(
-    (file) => looksLikePowerOrderFilename(file.filename) || looksLikePowerOrderFilename(file.name || ""),
+    (file) =>
+      file.upload?.fromPowerField || looksLikePowerOrderFilename(file.filename) || looksLikePowerOrderFilename(file.name || ""),
   );
   // Booth drawings, grid plans, and certificates can be newer than the power order.
   // Use those extras only when this contractor has no power-order PDF to show.
   const listedExtras =
-    powerExtras.length || looksLikePowerOrderFilename(row.filename || "") ? powerExtras : extras;
+    powerExtras.length || row.upload?.fromPowerField || looksLikePowerOrderFilename(row.filename || "") ? powerExtras : extras;
 
   for (const file of listedExtras) {
     // Prefer the live contractor stand list so renamed stands still map correctly.
@@ -168,7 +185,7 @@ function standUploadsForReturn(row: ReturnRow): StandUpload[] {
         const sponsorKey = normalizeStandKey(stand.sponsorCompanyName);
         return Boolean(sponsorKey) && normalizeStandKey(file.name || "").includes(sponsorKey);
       }) ||
-      null;
+      ownerStand(file.upload);
     if (!matched) continue;
     remember({
       standNumber: matched.standNumber,
@@ -178,42 +195,27 @@ function standUploadsForReturn(row: ReturnRow): StandUpload[] {
       uploadedAt: file.uploadedAt || row.uploadedAt,
       updatedAt: file.updatedAt || row.updatedAt,
       fileId: file.id,
+      upload: file.upload,
     });
   }
 
   if (row.filename?.trim()) {
-    const matched = matchStandFromFilename(row.filename, options);
+    const primary = {
+      filename: row.filename,
+      status: row.status,
+      uploadedAt: row.uploadedAt,
+      updatedAt: row.updatedAt,
+      fileId: null,
+      upload: row.upload,
+    };
+    const matched = matchStandFromFilename(row.filename, options) || ownerStand(row.upload);
     if (matched) {
-      remember({
-        standNumber: matched.standNumber,
-        sponsorCompanyName: matched.sponsorCompanyName,
-        filename: row.filename,
-        status: row.status,
-        uploadedAt: row.uploadedAt,
-        updatedAt: row.updatedAt,
-        fileId: null,
-      });
+      remember({ standNumber: matched.standNumber, sponsorCompanyName: matched.sponsorCompanyName, ...primary });
     } else if (!uploads.length) {
       // Legacy: unnamed return PDF — show on every stand for this contractor.
-      for (const stand of options) {
-        remember({
-          ...stand,
-          filename: row.filename,
-          status: row.status,
-          uploadedAt: row.uploadedAt,
-          updatedAt: row.updatedAt,
-          fileId: null,
-        });
-      }
+      for (const stand of options) remember({ ...stand, ...primary });
     } else if (options.length === 1 && uploads[0] && uploadTime(row.uploadedAt) > uploadTime(uploads[0].uploadedAt)) {
-      uploads[0] = {
-        ...options[0]!,
-        filename: row.filename,
-        status: row.status,
-        uploadedAt: row.uploadedAt,
-        updatedAt: row.updatedAt,
-        fileId: null,
-      };
+      uploads[0] = { ...options[0]!, ...primary };
     }
   }
 
@@ -265,28 +267,18 @@ export default function PowerOrdersPage() {
   const powerForms = forms.filter((form) => /power|electrical/i.test(form.name));
   const activeForms = powerForms.length ? powerForms : forms;
   const rows = useMemo(() => {
-    // Newest first so, if the same contractor+stand appears twice, we keep the latest upload.
-    const sortedReturns = activeForms.flatMap((form) =>
-      form.returns.map((row) => ({ form, row, activity: latestActivityAt(row)?.getTime() ?? 0 })),
-    );
-    sortedReturns.sort((left, right) => right.activity - left.activity);
-
-    const seenKeys = new Set<string>();
     const list: PowerOrderRow[] = [];
-    for (const { form, row } of sortedReturns) {
+    for (const { form, row } of activeForms.flatMap((form) => form.returns.map((row) => ({ form, row })))) {
       for (const stand of standUploadsForReturn(row)) {
         const standKey = normalizeStandKey(stand.standNumber) || `no-stand:${stand.sponsorCompanyName}`;
-        // Scope by vendor — never hide another contractor who shares the same stand label.
-        const dedupeKey = `${row.vendor.id}:${standKey}:${form.id}`;
-        if (seenKeys.has(dedupeKey)) continue;
-        seenKeys.add(dedupeKey);
         list.push({
           ...row,
           filename: stand.filename || row.filename,
           status: stand.status || row.status,
-          uploadedAt: stand.uploadedAt || row.uploadedAt,
+          uploadedAt: stand.uploadedAt || row.uploadedAt || row.submittedAt,
           updatedAt: stand.updatedAt || row.updatedAt,
           fileId: stand.fileId ?? null,
+          upload: stand.upload ?? (stand.fileId ? null : row.upload) ?? null,
           formId: form.id,
           formName: form.name,
           exhibitionName: form.exhibition.name,
@@ -296,7 +288,12 @@ export default function PowerOrdersPage() {
         });
       }
     }
-    return collapseDuplicateStandSponsor(list);
+    const newestFirst = (left: PowerOrderRow, right: PowerOrderRow) =>
+      uploadTime(right.uploadedAt) - uploadTime(left.uploadedAt) || left.rowKey.localeCompare(right.rowKey);
+    const gridOnly = (row: PowerOrderRow) => (row.id.startsWith("grid-only:") ? 1 : 0);
+    // Keep the latest upload when the same stand appears twice; a power order outranks a grid-only row.
+    list.sort((left, right) => gridOnly(left) - gridOnly(right) || newestFirst(left, right));
+    return collapseDuplicateStandSponsor(list).sort(newestFirst);
   }, [activeForms]);
   const filtered = rows.filter((row) => {
     const queryText = q.trim().toLowerCase();
@@ -346,7 +343,7 @@ export default function PowerOrdersPage() {
       });
       const path = row.fileId
         ? `/pdf-files/${row.fileId}/file?disposition=attachment`
-        : `/pdf-returns/${row.id}/file?disposition=attachment`;
+        : `/pdf-returns/${row.id}/file?disposition=attachment&exact=true`;
       await download(path, filename);
       await refreshOpened();
     } finally {
@@ -468,10 +465,21 @@ export default function PowerOrdersPage() {
                   <StatusBadge status={row.status} />
                 </td>
                 <td data-label="Uploaded" className="whitespace-nowrap">
-                  <span className="block">{formatDate(row.uploadedAt || latestActivityAt(row))}</span>
-                  {wasUpdatedAfter(row.uploadedAt || row.submittedAt, row.updatedAt) ? (
-                    <span className="block text-xs font-normal text-muted">Updated</span>
-                  ) : null}
+                  <span className="block text-right sm:text-left">
+                    <span className="block">{formatDate(row.uploadedAt)}</span>
+                    {hasPower && row.upload?.reuploaded ? (
+                      <span
+                        className="block text-xs font-semibold text-brand"
+                        title={row.upload.firstUploadedAt ? `First uploaded ${formatDate(row.upload.firstUploadedAt)}` : undefined}
+                      >
+                        Reuploaded
+                      </span>
+                    ) : row.uploadedAt ? (
+                      <span className="block text-xs font-normal text-muted">
+                        {hasPower ? "Uploaded" : hasGrid ? "Grid plan uploaded" : "Uploaded"}
+                      </span>
+                    ) : null}
+                  </span>
                 </td>
                 <td data-label="Opened">
                   {row.unread ? (

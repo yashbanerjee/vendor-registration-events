@@ -19,6 +19,7 @@ import { OutboxProcessor, OutboxService } from "../jobs/jobs.service";
 import { effectiveSettings, parseStored } from "../platform/org-settings";
 import { TenantService, type Tx } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
+import { powerUploadHistory, type FormUpload, type UploadHistory } from "./power-upload-history";
 
 type Upload = { buffer: Buffer; originalname: string; mimetype: string; size: number };
 
@@ -274,7 +275,7 @@ export class PacketsService {
     return this.readStored(user.organizationId, form.storageKey, form.filename, form.mimeType);
   }
 
-  async downloadReturn(user: AuthContext, returnId: string) {
+  async downloadReturn(user: AuthContext, returnId: string, exact = false) {
     const row = await this.tenant.transaction(user.organizationId, async (tx) => {
       const found = await tx.exhibitionFormReturn.findFirst({
         where: { id: returnId, organizationId: user.organizationId },
@@ -320,7 +321,7 @@ export class PacketsService {
     const newestFile = row.files[0];
     const returnUploaded = (row.uploadedAt || row.updatedAt || row.createdAt)?.getTime?.() ?? 0;
     const fileUploaded = (newestFile?.uploadedAt || newestFile?.updatedAt || newestFile?.createdAt)?.getTime?.() ?? 0;
-    const useFile = Boolean(newestFile?.storageKey) && fileUploaded >= returnUploaded;
+    const useFile = !exact && Boolean(newestFile?.storageKey) && fileUploaded >= returnUploaded;
 
     const standOptions =
       row.vendor.stands.length > 0
@@ -635,7 +636,7 @@ export class PacketsService {
   }
 
   /** Admin list of uploaded / pending exhibition PDF returns (power-order style packets). */
-  async listReturns(user: AuthContext, formId?: string) {
+  async listReturns(user: AuthContext, formId?: string, withHistory = true) {
     return this.tenant.transaction(user.organizationId, async (tx) => {
       // Pull Electrical Power Order files from the main contractor form into Power Orders
       // when the contractor uploaded there but not via the separate PDF packet flow.
@@ -687,6 +688,8 @@ export class PacketsService {
                   uploadedAt: true,
                   updatedAt: true,
                   createdAt: true,
+                  checksum: true,
+                  storageKey: true,
                 },
               },
             },
@@ -764,6 +767,11 @@ export class PacketsService {
         });
       }
 
+      const powerReturns = withHistory
+        ? forms.filter((form) => POWER_ORDER_PACKET_NAME.test(form.name)).flatMap((form) => form.returns)
+        : [];
+      const history = await this.powerUploadSources(tx, user.organizationId, powerReturns);
+
       let unreadCount = 0;
       let powerUnreadCount = 0;
       const mapped = forms.map((form) => {
@@ -807,9 +815,34 @@ export class PacketsService {
               if (isPowerOrder) powerUnreadCount += 1;
             }
             const grid = gridByVendor.get(row.vendor.id) ?? null;
+            const uploads =
+              isPowerOrder && withHistory
+                ? powerUploadHistory(
+                    stands,
+                    [
+                      {
+                        id: row.id,
+                        filename: row.filename,
+                        checksum: row.checksum,
+                        storageKey: row.storageKey,
+                        uploadedAt: row.uploadedAt,
+                        createdAt: row.createdAt,
+                        extra: false,
+                        reuploadRequests: history.requests.get(row.id),
+                      },
+                      ...row.files.map((file) => ({
+                        ...file,
+                        extra: true,
+                        reuploadRequests: history.requests.get(file.id),
+                      })),
+                    ],
+                    history.forms.get(row.vendor.id) ?? [],
+                  )
+                : new Map<string, UploadHistory>();
             return {
               id: row.id,
               unread,
+              upload: uploads.get(row.id) ?? null,
               status: viewStatus(row.status, row.uploadedAt, row.requestedAt, Boolean(row.filename)),
               filename: row.filename || "",
               uploadedAt: row.uploadedAt,
@@ -825,6 +858,7 @@ export class PacketsService {
                 status: viewStatus(file.status, file.uploadedAt, file.requestedAt, Boolean(file.filename)),
                 uploadedAt: file.uploadedAt,
                 updatedAt: file.updatedAt,
+                upload: uploads.get(file.id) ?? null,
               })),
               vendor: {
                 id: row.vendor.id,
@@ -867,6 +901,7 @@ export class PacketsService {
             returns.push({
               id: `grid-only:${grid.id}`,
               unread: false,
+              upload: null,
               status: "SUBMITTED",
               filename: "",
               uploadedAt: grid.uploadedAt,
@@ -908,6 +943,86 @@ export class PacketsService {
     }, { timeout: 45_000, maxWait: 10_000 });
   }
 
+  /** Every Electrical Power Order upload on the stand forms, including replaced ones. */
+  private async powerUploadSources(tx: Tx, organizationId: string, returns: { id: string; vendorId: string; files: { id: string }[] }[]) {
+    const forms = new Map<string, FormUpload[]>();
+    const requests = new Map<string, Date[]>();
+    if (!returns.length) return { forms, requests };
+
+    const versions = await tx.formVersion.findMany({
+      where: { organizationId },
+      select: { schema: true },
+      take: 50,
+      orderBy: [{ publishedAt: "desc" }, { versionNumber: "desc" }],
+    });
+    const fieldIds = new Set<string>();
+    for (const version of versions) {
+      const parsed = formSchemaDefinition.safeParse(version.schema);
+      if (!parsed.success) continue;
+      for (const field of parsed.data.fields) {
+        if (ELECTRIC_ORDER_FIELD_KEYS.has(field.key)) fieldIds.add(field.id);
+      }
+    }
+
+    const documents = fieldIds.size
+      ? await tx.document.findMany({
+          where: {
+            organizationId,
+            vendorId: { in: returns.map((row) => row.vendorId) },
+            fieldId: { in: [...fieldIds] },
+            deletedAt: null,
+            status: { in: ["AVAILABLE", "REPLACED", "ARCHIVED"] },
+          },
+          select: {
+            vendorId: true,
+            status: true,
+            category: true,
+            assignment: { select: { status: true, vendorStand: { select: { standNumber: true } } } },
+            versions: { select: { filename: true, checksum: true, storageKey: true, createdAt: true } },
+          },
+        })
+      : [];
+    for (const document of documents) {
+      const list = forms.get(document.vendorId) ?? [];
+      for (const version of document.versions) {
+        list.push({
+          standNumber: document.assignment?.vendorStand?.standNumber || "",
+          revoked: document.assignment?.status === "REVOKED",
+          available: document.status === "AVAILABLE",
+          fromPacket: document.category === "power-order-packet",
+          filename: version.filename,
+          checksum: version.checksum,
+          storageKey: version.storageKey,
+          uploadedAt: version.createdAt,
+        });
+      }
+      forms.set(document.vendorId, list);
+    }
+
+    const audits = await tx.auditLog.findMany({
+      where: {
+        organizationId,
+        OR: [
+          {
+            resourceType: "exhibition_form_return",
+            resourceId: { in: returns.map((row) => row.id) },
+            action: "exhibition_form.reupload_requested",
+          },
+          {
+            resourceType: "exhibition_form_file",
+            resourceId: { in: returns.flatMap((row) => row.files.map((file) => file.id)) },
+            action: "exhibition_form_file.reupload_requested",
+          },
+        ],
+      },
+      select: { resourceId: true, createdAt: true },
+    });
+    for (const audit of audits) {
+      requests.set(audit.resourceId, [...(requests.get(audit.resourceId) ?? []), audit.createdAt]);
+    }
+    return { forms, requests };
+  }
+
   private async electricalGridFieldIds(tx: Tx, organizationId: string) {
     const versions = await tx.formVersion.findMany({
       where: { organizationId },
@@ -942,7 +1057,7 @@ export class PacketsService {
 
   async powerOrdersUnreadCount(user: AuthContext) {
     if (user.vendorId) return { data: { unreadCount: 0 } };
-    const listed = await this.listReturns(user);
+    const listed = await this.listReturns(user, undefined, false);
     return { data: { unreadCount: listed.data.powerUnreadCount ?? listed.data.unreadCount ?? 0 } };
   }
 
