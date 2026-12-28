@@ -12,7 +12,7 @@ type Upload = { buffer: Buffer; originalname: string; mimetype: string; size: nu
 
 const mediaUpload = FilesInterceptor("files", MAX_MAIL_FILES, {
   storage: memoryStorage(),
-  limits: { fileSize: MAX_MAIL_BYTES, files: MAX_MAIL_FILES, fields: 10, fieldSize: 200_000 },
+  limits: { fileSize: MAX_MAIL_BYTES, files: MAX_MAIL_FILES, fields: 12, fieldSize: 200_000 },
 });
 
 @ApiTags("contractor-emails")

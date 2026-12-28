@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AuthContext } from "../common/auth";
-import { contractorMailMessages, contractorMailSchema, defaultCopyAddress } from "./contractor-mail";
+import { contractorMailMessages, contractorMailSchema, defaultCopyAddress, parseMailAddresses } from "./contractor-mail";
 import { ContractorMailService } from "./contractor-mail.service";
 
 process.env.DATABASE_URL ||= "postgresql://test";
@@ -44,11 +44,29 @@ test("sends the same email and media to the contractor and the copy address once
   assert.equal(audits.length, 1);
   assert.equal(contractor!.to, "acme@example.com");
   assert.equal(copy!.to, "me@example.com");
+  assert.equal(contractor!.cc, undefined);
+  assert.equal(copy!.cc, undefined);
   for (const message of [contractor!, copy!]) {
     assert.equal(message.subject, "Site update");
     assert.equal(message.text, "Hello\n\nSee attached.");
     assert.deepEqual(message.attachments, [{ storageKey: stored[0], filename: "plan.pdf", mimeType: "application/pdf" }]);
   }
+});
+
+test("puts CC on the contractor email and keeps the admin copy separate", async () => {
+  const { service, queued } = harness();
+  const result = await service.send(user, { ...input, cc: "One@Example.com, two@example.com; me@example.com acme@example.com one@example.com" }, []);
+  const messages = [...queued.values()];
+  const contractor = messages.find((message) => message.to === "acme@example.com");
+  const copy = messages.find((message) => message.to === "me@example.com");
+  assert.equal(queued.size, 2);
+  assert.deepEqual(contractor!.cc, ["one@example.com", "two@example.com"]);
+  assert.equal(copy!.cc, undefined);
+  assert.deepEqual(result.data.cc, ["one@example.com", "two@example.com"]);
+});
+
+test("rejects an invalid CC address", async () => {
+  await assert.rejects(harness().service.send(user, { ...input, cc: "not-an-email" }, []));
 });
 
 test("rejects unsupported and oversized files", async () => {
@@ -59,6 +77,9 @@ test("rejects unsupported and oversized files", async () => {
 test("validates input and skips a duplicate copy", () => {
   assert.equal(contractorMailSchema.safeParse({ ...input, body: "  " }).success, false);
   assert.equal(contractorMailSchema.safeParse({ ...input, copyTo: "nope" }).success, false);
+  assert.equal(contractorMailSchema.safeParse({ ...input, cc: "bad" }).success, false);
+  assert.deepEqual(parseMailAddresses(" One@Example.com; two@example.com\nONE@example.com "), ["one@example.com", "two@example.com"]);
+  assert.deepEqual(contractorMailSchema.parse({ ...input, cc: "a@example.com, b@example.com" }).cc, ["a@example.com", "b@example.com"]);
   const mail = contractorMailSchema.parse({ ...input, copyTo: "acme@example.com" });
   assert.equal(contractorMailMessages({ organizationId: ORG, mail, contractorEmail: "ACME@example.com", attachments: [] }).length, 1);
   assert.equal(defaultCopyAddress(" , Owner@Example.com", "admin@example.com"), "owner@example.com");

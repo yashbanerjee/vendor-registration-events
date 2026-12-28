@@ -23,6 +23,7 @@ type SentEmail = {
   companyName: string;
   to: string;
   copyTo: string;
+  cc?: string[];
   subject: string;
   body: string;
   attachments: string[];
@@ -35,7 +36,7 @@ type Overview = {
     contractors: Contractor[];
     history: SentEmail[];
     copyTo: string;
-    limits: { maxFiles: number; maxBytes: number; maxSubject: number; maxBody: number; extensions: string[] };
+    limits: { maxFiles: number; maxBytes: number; maxSubject: number; maxBody: number; maxCc?: number; extensions: string[] };
   };
 };
 
@@ -54,6 +55,15 @@ function formatSize(bytes: number) {
 
 function fileKey(file: File) {
   return `${file.name}:${file.size}:${file.lastModified}`;
+}
+
+function parseAddresses(value: string) {
+  const unique: string[] = [];
+  for (const part of value.split(/[\s,;]+/)) {
+    const address = part.trim().toLowerCase();
+    if (address && !unique.includes(address)) unique.push(address);
+  }
+  return unique;
 }
 
 function newRequestId() {
@@ -82,6 +92,7 @@ export default function SendEmailPage() {
   const [body, setBody] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [copyDraft, setCopyDraft] = useState<string | null>(null);
+  const [cc, setCc] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -94,6 +105,12 @@ export default function SendEmailPage() {
   const copyTo = copyDraft ?? data?.copyTo ?? "";
   const contractor = contractors.find((row) => row.id === vendorId) ?? null;
   const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+  const ccAddresses = parseAddresses(cc);
+  const maxCc = limits?.maxCc ?? 20;
+  const deliveredCc = ccAddresses.filter((address) => {
+    const skip = new Set([contractor?.email.trim().toLowerCase(), copyTo.trim().toLowerCase()].filter(Boolean));
+    return EMAIL_PATTERN.test(address) && !skip.has(address);
+  });
 
   function addFiles(incoming: File[]) {
     if (!limits || !incoming.length) return;
@@ -128,17 +145,22 @@ export default function SendEmailPage() {
       form.set("subject", subject.trim());
       form.set("body", body.trim());
       form.set("copyTo", copyTo.trim());
+      form.set("cc", cc.trim());
       for (const file of files) form.append("files", file);
-      return api<{ data: { to: string; copyTo: string } }>("/contractor-emails", { method: "POST", body: form });
+      return api<{ data: { to: string; copyTo: string; cc?: string[] } }>("/contractor-emails", { method: "POST", body: form });
     },
     onSuccess: async (result) => {
-      const { to, copyTo: copy } = result.data;
+      const { to, copyTo: copy, cc: sentCc = [] } = result.data;
       setConfirming(false);
       setError("");
-      setMessage(to.toLowerCase() === copy.toLowerCase() ? `Email queued for ${to}.` : `Email queued for ${to}, with a copy to ${copy}.`);
+      const lines = [`Email queued for ${to}.`];
+      if (sentCc.length) lines.push(`CC: ${sentCc.join(", ")}.`);
+      if (to.toLowerCase() !== copy.toLowerCase()) lines.push(`A separate copy is queued for ${copy}.`);
+      setMessage(lines.join(" "));
       setVendorId("");
       setSubject("");
       setBody("");
+      setCc("");
       setFiles([]);
       setFileError("");
       requestId.current = "";
@@ -156,6 +178,9 @@ export default function SendEmailPage() {
     if (!subject.trim()) return setError("Enter a subject.");
     if (!body.trim()) return setError("Enter the email content.");
     if (!EMAIL_PATTERN.test(copyTo.trim())) return setError("Enter a valid email address for your copy.");
+    const invalidCc = ccAddresses.find((address) => !EMAIL_PATTERN.test(address));
+    if (invalidCc) return setError(`${invalidCc} is not a valid CC email address.`);
+    if (ccAddresses.length > maxCc) return setError(`Add up to ${maxCc} CC addresses.`);
     setError("");
     if (!requestId.current) requestId.current = newRequestId();
     setConfirming(true);
@@ -165,7 +190,7 @@ export default function SendEmailPage() {
   useEffect(() => {
     requestId.current = "";
     setError("");
-  }, [vendorId, subject, body, files, copyTo]);
+  }, [vendorId, subject, body, files, copyTo, cc]);
 
   const history = data?.history ?? [];
 
@@ -173,7 +198,7 @@ export default function SendEmailPage() {
     <div>
       <PageHeader
         title="Send email"
-        description="Choose a contractor, write your message and attach media. The same email is also sent to you."
+        description="Choose a contractor, write your message and attach media. You can CC one or more addresses on the contractor email. Your copy is sent separately."
       />
       {message ? (
         <p role="status" className="mb-3 rounded-md border border-[color-mix(in_srgb,var(--success)_45%,transparent)] bg-[var(--badge-success-bg)] px-3 py-2 text-sm text-foreground">
@@ -195,6 +220,16 @@ export default function SendEmailPage() {
               }}
             >
               <ContractorPicker contractors={contractors} selected={contractor} onSelect={setVendorId} />
+
+              <Field label="CC" hint="Optional. One or more addresses, separated by commas. They are copied on the contractor email only.">
+                <input
+                  className={inputClass}
+                  value={cc}
+                  autoComplete="off"
+                  placeholder="name@example.com, other@example.com"
+                  onChange={(event) => setCc(event.target.value)}
+                />
+              </Field>
 
               <Field label="Subject">
                 <input
@@ -269,7 +304,7 @@ export default function SendEmailPage() {
                 ) : null}
               </div>
 
-              <Field label="Send a copy to me" hint="This address receives the same email and attachments.">
+              <Field label="Send a copy to me" hint="This address receives its own separate email with the same content and attachments.">
                 <input className={inputClass} type="email" value={copyTo} onChange={(event) => setCopyDraft(event.target.value)} />
               </Field>
 
@@ -281,7 +316,7 @@ export default function SendEmailPage() {
               </div>
             </form>
 
-            <EmailPreview to={contractor?.email ?? ""} copyTo={copyTo.trim()} subject={subject.trim()} body={body} files={files} />
+            <EmailPreview to={contractor?.email ?? ""} cc={deliveredCc} copyTo={copyTo.trim()} subject={subject.trim()} body={body} files={files} />
           </div>
 
           <section className="grid gap-2">
@@ -316,7 +351,8 @@ export default function SendEmailPage() {
       <Modal open={confirming} title="Send this email?" dismissible={!send.isPending} onClose={() => setConfirming(false)}>
         <dl className="mb-4 grid gap-3 text-sm">
           <Detail label="To" value={contractor ? `${contractor.companyName} <${contractor.email}>` : ""} />
-          <Detail label="Copy to" value={copyTo.trim()} />
+          <Detail label="CC" value={deliveredCc.length ? deliveredCc.join(", ") : "None"} />
+          <Detail label="Separate copy" value={copyTo.trim()} />
           <Detail label="Subject" value={subject.trim()} />
           <Detail label="Media" value={files.length ? files.map((file) => file.name).join(", ") : "None"} />
         </dl>
@@ -332,7 +368,8 @@ export default function SendEmailPage() {
         {viewing ? (
           <dl className="grid gap-3 text-sm">
             <Detail label="To" value={`${viewing.companyName} <${viewing.to}>`} />
-            <Detail label="Copy to" value={viewing.copyTo} />
+            <Detail label="CC" value={viewing.cc?.length ? viewing.cc.join(", ") : "None"} />
+            <Detail label="Separate copy" value={viewing.copyTo} />
             <Detail label="Sent" value={formatDate(viewing.createdAt)} />
             <div>
               <dt className="text-xs text-muted">Content</dt>
@@ -500,14 +537,15 @@ function MediaItem({ file, onRemove }: { file: File; onRemove: () => void }) {
   );
 }
 
-function EmailPreview({ to, copyTo, subject, body, files }: { to: string; copyTo: string; subject: string; body: string; files: File[] }) {
+function EmailPreview({ to, cc, copyTo, subject, body, files }: { to: string; cc: string[]; copyTo: string; subject: string; body: string; files: File[] }) {
   const paragraphs = body.split(/\n{2,}/).map((paragraph) => paragraph.trim()).filter(Boolean);
   return (
     <aside className="grid min-w-0 gap-3 xl:sticky xl:top-4">
       <h2 className="section-title mb-0">Email preview</h2>
       <div className="grid gap-0.5 text-xs text-muted">
         <p className="truncate">To: {to || "Select a contractor"}</p>
-        <p className="truncate">Copy: {copyTo || "—"}</p>
+        <p className="break-words">CC: {cc.length ? cc.join(", ") : "None"}</p>
+        <p className="truncate">Separate copy: {copyTo || "—"}</p>
       </div>
       <div className="overflow-hidden rounded-lg border border-[var(--border)] bg-[#07090b] p-4 sm:p-5">
         <img src="/logo-iktva-forum.png" alt="iktva 2027" className="mb-4 h-6 w-auto max-w-[50%]" />

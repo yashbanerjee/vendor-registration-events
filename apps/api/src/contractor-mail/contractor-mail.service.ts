@@ -14,9 +14,11 @@ import {
   CONTRACTOR_MAIL_TYPE,
   MAIL_FILE_EXTENSIONS,
   MAX_BODY_LENGTH,
+  MAX_CC_ADDRESSES,
   MAX_MAIL_BYTES,
   MAX_MAIL_FILES,
   MAX_SUBJECT_LENGTH,
+  contractorCcAddresses,
   contractorMailMessages,
   contractorMailSchema,
   defaultCopyAddress,
@@ -31,6 +33,7 @@ type SentRecord = {
   companyName: string;
   to: string;
   copyTo: string;
+  cc?: string[];
   subject: string;
   body: string;
   attachments: string[];
@@ -95,6 +98,7 @@ export class ContractorMailService {
           maxBytes: MAX_MAIL_BYTES,
           maxSubject: MAX_SUBJECT_LENGTH,
           maxBody: MAX_BODY_LENGTH,
+          maxCc: MAX_CC_ADDRESSES,
           extensions: MAIL_FILE_EXTENSIONS,
         },
       },
@@ -122,7 +126,8 @@ export class ContractorMailService {
     const vendor = prepared.vendor;
     if (!vendor) throw new NotFoundException("This contractor is no longer available.");
     if (!isMailAddress(vendor.email)) throw new ConflictException("This contractor has no valid email address.");
-    if (prepared.existing) return { data: { ok: true, to: vendor.email.trim(), copyTo: mail.copyTo } };
+    const cc = contractorCcAddresses(mail.cc, vendor.email, mail.copyTo);
+    if (prepared.existing) return { data: { ok: true, to: vendor.email.trim(), copyTo: mail.copyTo, cc } };
 
     const checked: { buffer: Buffer; filename: string; mimeType: string }[] = [];
     for (const file of files) {
@@ -152,6 +157,7 @@ export class ContractorMailService {
       companyName: vendor.companyName || vendor.reference,
       to: vendor.email.trim().toLowerCase(),
       copyTo: mail.copyTo,
+      cc,
       subject: mail.subject,
       body: mail.body,
       attachments: attachments.map((file) => file.filename),
@@ -185,7 +191,7 @@ export class ContractorMailService {
     }, { timeout: 20_000 });
 
     if (env().JOBS_MODE === "inline") void this.processor.flush(20);
-    return { data: { ok: true, to: record.to, copyTo: record.copyTo } };
+    return { data: { ok: true, to: record.to, copyTo: record.copyTo, cc: record.cc ?? [] } };
   }
 
   private async history(tx: Tx, organizationId: string) {
@@ -224,6 +230,7 @@ export class ContractorMailService {
       companyName: record.companyName,
       to: record.to,
       copyTo: record.copyTo,
+      cc: record.cc ?? [],
       subject: record.subject,
       body: record.body,
       attachments: record.attachments ?? [],

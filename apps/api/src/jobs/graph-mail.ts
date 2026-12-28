@@ -14,6 +14,7 @@ export type GraphMailConfig = {
 
 export type GraphSendInput = {
   to: string;
+  cc?: string[];
   subject: string;
   text: string;
   html: string;
@@ -114,6 +115,7 @@ async function sendRawMime(config: GraphMailConfig, token: string, input: GraphS
   const composer = new MailComposer({
     from: input.fromName ? { name: input.fromName, address: config.sender } : config.sender,
     to: input.to,
+    ...(input.cc?.length ? { cc: input.cc } : {}),
     ...(input.replyTo ? { replyTo: input.replyTo } : {}),
     subject: input.subject,
     text: input.text,
@@ -158,6 +160,7 @@ export async function sendGraphMail(config: GraphMailConfig, input: GraphSendInp
           subject: input.subject,
           body: { contentType: "HTML", content: input.html || escapeHtml(input.text) },
           toRecipients: [{ emailAddress: { address: input.to } }],
+          ...(input.cc?.length ? { ccRecipients: input.cc.map((address) => ({ emailAddress: { address } })) } : {}),
           from,
           sender: from,
           ...(input.replyTo ? { replyTo: [{ emailAddress: { address: input.replyTo } }] } : {}),

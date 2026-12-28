@@ -411,6 +411,13 @@ export class OutboxProcessor implements OnModuleInit, OnModuleDestroy {
 
   private async sendEmail(organizationId: string, payload: OutboxPayload, attempt: number) {
     const to = String(payload.to ?? "");
+    const cc = Array.isArray(payload.cc)
+      ? [...new Set(payload.cc.flatMap((item) => {
+        if (typeof item !== "string") return [];
+        const address = item.trim().toLowerCase();
+        return address && address !== to.trim().toLowerCase() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address) ? [address] : [];
+      }))]
+      : [];
     const subject = String(payload.subject ?? "");
     const text = String(payload.text ?? "");
     const template = String(payload.template ?? "generic");
@@ -510,6 +517,7 @@ export class OutboxProcessor implements OnModuleInit, OnModuleDestroy {
         const rendered = renderedFor(graph.sender);
         const info = await sendGraphMail(graph, {
           to,
+          cc,
           subject: resolvedSubject,
           text: rendered.text,
           html: rendered.html,
@@ -603,9 +611,10 @@ export class OutboxProcessor implements OnModuleInit, OnModuleDestroy {
         const info = await this.transportFor(route).sendMail({
           from: identity.from,
           replyTo: identity.replyTo,
-          envelope: { from: identity.envelopeFrom, to },
+          envelope: { from: identity.envelopeFrom, to: [to, ...cc] },
           messageId: identity.messageId,
           to,
+          ...(cc.length ? { cc } : {}),
           subject: resolvedSubject,
           text: rendered.text,
           html: rendered.html,
