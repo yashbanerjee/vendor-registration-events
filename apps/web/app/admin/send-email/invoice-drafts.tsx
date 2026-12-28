@@ -1,6 +1,6 @@
 "use client";
 
-import { Paperclip, Send } from "lucide-react";
+import { Paperclip, Send, X } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { ApiError, api } from "@/lib/api";
 import { Badge, Button, ErrorNote, Field, Modal, ModalActions, inputClass, textareaClass } from "@/components/ui";
@@ -109,6 +109,12 @@ export function InvoiceDrafts({
 
   function updateDraft(id: string, patch: Partial<Draft>) {
     setDrafts((current) => current.map((draft) => (draft.id === id ? { ...draft, ...patch, requestId: "" } : draft)));
+  }
+
+  function removeDraft(id: string) {
+    setDrafts((current) => current.filter((draft) => draft.id !== id));
+    setError("");
+    setMessage("");
   }
 
   async function createDrafts() {
@@ -251,7 +257,10 @@ export function InvoiceDrafts({
       {drafts.length ? (
         <section className="grid gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="section-title mb-0">Invoice drafts</h2>
+            <div>
+              <h2 className="section-title mb-0">Invoice drafts</h2>
+              <p className="mt-1 text-xs text-muted">{selected.length} of {drafts.length} will be sent. Remove any contractor you do not want to email.</p>
+            </div>
             <Button type="button" variant="primary" onClick={reviewSend} disabled={sending || !selected.length}>
               <Send aria-hidden /> Send selected
             </Button>
@@ -284,11 +293,16 @@ export function InvoiceDrafts({
                       />
                       {draft.filename}
                     </label>
-                    <span className="flex flex-wrap gap-2">
+                    <span className="flex flex-wrap items-center gap-2">
                       {draft.standNumber ? <Badge tone="info">{draft.standNumber}</Badge> : null}
                       <Badge tone={draft.sent ? "success" : draft.match === "matched" && draft.vendorId ? "success" : "warning"}>
                         {draft.sent ? "Queued" : draft.vendorId ? "Ready" : "Select contractor"}
                       </Badge>
+                      {draft.sent ? null : (
+                        <Button type="button" size="sm" onClick={() => removeDraft(draft.id)}>
+                          <X aria-hidden /> Remove
+                        </Button>
+                      )}
                     </span>
                   </div>
                   {draft.note ? <p className="text-xs text-muted">{draft.note}</p> : null}
@@ -343,9 +357,23 @@ export function InvoiceDrafts({
           {selected.map((draft) => {
             const contractor = contractorName.get(draft.vendorId);
             return (
-              <li key={draft.id} className="rounded-md border border-[var(--field-border)] px-3 py-2">
-                <span className="block font-medium">{contractor?.companyName ?? "Contractor"}</span>
-                <span className="block text-xs text-muted">{draft.subject} · {draft.file?.name ?? draft.filename}</span>
+              <li key={draft.id} className="flex items-start justify-between gap-2 rounded-md border border-[var(--field-border)] px-3 py-2">
+                <span>
+                  <span className="block font-medium">{contractor?.companyName ?? "Contractor"}</span>
+                  <span className="block text-xs text-muted">{draft.subject} · {draft.file?.name ?? draft.filename}</span>
+                </span>
+                <button
+                  type="button"
+                  className="inline-flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-secondary"
+                  aria-label={`Remove ${contractor?.companyName ?? draft.filename}`}
+                  disabled={sending}
+                  onClick={() => {
+                    removeDraft(draft.id);
+                    if (selected.length <= 1) setConfirming(false);
+                  }}
+                >
+                  <X size={15} aria-hidden />
+                </button>
               </li>
             );
           })}
