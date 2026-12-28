@@ -13,12 +13,13 @@ import { TenantService, type Tx } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
 import { formLockBaseline } from "../common/form-baseline";
 import { assignmentsWithRemovedVerifiedDesign, verifiedDesignDocuments } from "./verified-designs";
-import { ADDED_FILE_CATEGORY, currentUploadSet, onlyCurrentUploads, resolveLatestDocumentId, supersededDocumentIds } from "../common/latest-files";
+import { ADDED_FILE_CATEGORY, RETIRED_FILE_PREFIX, retiredFileCategory, currentUploadSet, onlyCurrentUploads, resolveLatestDocumentId, supersededDocumentIds } from "../common/latest-files";
 import { cellText } from "../platform/review-export";
 import { extensionForMime, fileMatchesAccept, isPreviewableMime, mimeForFilename, prepareUploadFilename, scanBuffer } from "./scan";
 
 const FILE_FIELD_TYPES = new Set(["file", "files", "image", "reupload"]);
 const FIELD_KEY = /^[a-z][a-z0-9_]{0,79}$/;
+const RETIRED_SUFFIX = "__old";
 
 @Injectable()
 export class DocumentsService {
@@ -164,7 +165,11 @@ export class DocumentsService {
           exhibitionId: null,
           assignmentId: fields.assignmentId ?? null,
           fieldId: fields.fieldId ?? null,
-          category: keepIds.length ? ADDED_FILE_CATEGORY : (fields.category ?? "form-upload").slice(0, 80),
+          category: keepIds.length
+            ? ADDED_FILE_CATEGORY
+            : fields.category && !fields.category.startsWith(RETIRED_FILE_PREFIX)
+              ? fields.category.slice(0, 80)
+              : "form-upload",
           status: "AVAILABLE",
           versions: {
             create: {
@@ -634,13 +639,27 @@ export class DocumentsService {
     if (user.vendorId) throw new ForbiddenException("Vendors cannot open the design render list.");
     return this.tenant.transaction(user.organizationId, async (tx) => {
       const catalog = await this.formFieldCatalog(tx, user.organizationId);
+      const retired = new Set(
+        (
+          await tx.document.groupBy({
+            by: ["category"],
+            where: { organizationId: user.organizationId, deletedAt: null, status: "ARCHIVED", category: { startsWith: RETIRED_FILE_PREFIX } },
+          })
+        ).map((row) => row.category),
+      );
       return {
-        data: catalog.fields.map((field) => ({
-          key: field.key,
-          label: field.label,
-          type: field.type,
-          file: FILE_FIELD_TYPES.has(field.type),
-        })),
+        data: catalog.fields.flatMap((field) => {
+          const option = {
+            key: field.key,
+            label: field.label,
+            type: field.type,
+            file: FILE_FIELD_TYPES.has(field.type),
+          };
+          const hasOld = option.file && retired.has(retiredFileCategory(field.key));
+          return hasOld
+            ? [option, { ...option, key: `${field.key}${RETIRED_SUFFIX}`, label: `${field.label} (Old)` }]
+            : [option];
+        }),
       };
     });
   }
@@ -651,6 +670,13 @@ export class DocumentsService {
     if (!FIELD_KEY.test(fieldKey)) throw new NotFoundException();
     return this.tenant.transaction(user.organizationId, async (tx) => {
       const catalog = await this.formFieldCatalog(tx, user.organizationId);
+      if (fieldKey.endsWith(RETIRED_SUFFIX) && !catalog.fields.some((item) => item.key === fieldKey)) {
+        const sourceKey = fieldKey.slice(0, -RETIRED_SUFFIX.length);
+        const source = catalog.fields.find((item) => item.key === sourceKey);
+        if (!source || !FILE_FIELD_TYPES.has(source.type)) throw new NotFoundException();
+        const data = await this.listFieldFiles(tx, user, catalog.idsByKey.get(sourceKey) ?? [], retiredFileCategory(sourceKey));
+        return { data, field: { key: fieldKey, label: `${source.label} (Old)`, type: source.type, file: true } };
+      }
       const field = catalog.fields.find((item) => item.key === fieldKey);
       if (!field) throw new NotFoundException();
       const fieldIds = catalog.idsByKey.get(fieldKey) ?? [];
@@ -702,7 +728,8 @@ export class DocumentsService {
       }
 
       // Serve the field's current upload, even when an older link is opened.
-      const latestId = await resolveLatestDocumentId(tx, user.organizationId, {
+      const retired = !user.vendorId && found.status === "ARCHIVED" && found.category.startsWith(RETIRED_FILE_PREFIX);
+      const latestId = retired ? found.id : await resolveLatestDocumentId(tx, user.organizationId, {
         id: found.id,
         status: found.status,
         assignmentId: found.assignmentId,
@@ -859,14 +886,16 @@ export class DocumentsService {
     tx: Tx,
     user: AuthContext,
     fieldIds: string[],
+    retiredCategory?: string,
   ) {
     if (!fieldIds.length) return [];
     const found = await tx.document.findMany({
       where: {
         organizationId: user.organizationId,
         deletedAt: null,
-        status: "AVAILABLE",
-        fieldId: { in: fieldIds },
+        ...(retiredCategory
+          ? { status: "ARCHIVED" as const, category: retiredCategory }
+          : { status: "AVAILABLE" as const, fieldId: { in: fieldIds } }),
         vendor: ACTIVE_CONTRACTOR,
       },
       include: {

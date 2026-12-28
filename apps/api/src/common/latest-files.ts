@@ -15,6 +15,12 @@ type LatestDoc = {
 
 /** Category of a file that was added to the current upload set of a multi-file field. */
 export const ADDED_FILE_CATEGORY = "form-upload-added";
+/** Archived upload from a replaced form template, kept for admins to look back at. */
+export const RETIRED_FILE_PREFIX = "retired-template-upload:";
+
+export function retiredFileCategory(fieldKey: string) {
+  return `${RETIRED_FILE_PREFIX}${fieldKey}`;
+}
 
 /** Earlier uploads made this close together on one field count as one upload set. */
 export const UPLOAD_SET_GAP_MS = 30 * 60 * 1000;
