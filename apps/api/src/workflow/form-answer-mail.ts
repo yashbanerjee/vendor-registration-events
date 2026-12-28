@@ -1,4 +1,5 @@
-import { COUNTRIES, formatAnswerForExport, type FormField } from "@vmp/shared";
+import { COUNTRIES, DISPLAY_ONLY_TYPES, formatAnswerForExport, valuesEqual, type FormField, type FormSchemaDefinition } from "@vmp/shared";
+import { fileEntries } from "../common/form-baseline";
 
 /** Typed and chosen answers an organizer can clear on the review page. Files use their own remove control. */
 export const REMOVABLE_TEXT_FIELD_TYPES = new Set([
@@ -108,4 +109,85 @@ export function formAnswerUpdateMail(input: {
       : `Form files updated – ${input.exhibitionName}${standBit}`,
     vendorBodyText: vendorParts.join("\n"),
   };
+}
+
+const FILE_FIELD_TYPES = new Set(["file", "files", "image", "reupload"]);
+
+export type SubmissionChanges = {
+  documents: { label: string; files: string[] }[];
+  details: { label: string; text: string }[];
+};
+
+function oneLine(value: string, max = 200) {
+  const text = value.replace(/\s+/g, " ").trim();
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/** Documents and answers a contractor changed since the form was last submitted. */
+export function submissionChanges(input: {
+  schema: FormSchemaDefinition;
+  previous: Record<string, unknown>;
+  next: Record<string, unknown>;
+  fieldIds?: ReadonlySet<string>;
+  skipFieldIds?: ReadonlySet<string>;
+}): SubmissionChanges {
+  const changes: SubmissionChanges = { documents: [], details: [] };
+  const fields = [...input.schema.fields].sort((left, right) => {
+    const section = (field: FormField) => input.schema.sections.find((item) => item.id === field.sectionId)?.order ?? 0;
+    return section(left) - section(right) || left.order - right.order;
+  });
+  for (const field of fields) {
+    if (DISPLAY_ONLY_TYPES.includes(field.type)) continue;
+    if (input.fieldIds && !input.fieldIds.has(field.id)) continue;
+    if (input.skipFieldIds?.has(field.id)) continue;
+    const before = input.previous[field.id];
+    const after = input.next[field.id];
+    if (FILE_FIELD_TYPES.has(field.type)) {
+      const old = new Set(fileEntries(before).map((file) => file.documentId));
+      const current = fileEntries(after);
+      const added = current.filter((file) => !old.has(file.documentId));
+      if (added.length) changes.documents.push({ label: field.label, files: added.map((file) => file.filename) });
+      else if (old.size && current.length < old.size) changes.documents.push({ label: field.label, files: [] });
+      continue;
+    }
+    const oldText = textAnswerForMail(field, before);
+    const newText = textAnswerForMail(field, after);
+    if (valuesEqual(before, after) || oldText === newText) continue;
+    if (field.type === "checkbox" && !oldText && newText === "false") continue;
+    changes.details.push({
+      label: field.label,
+      text: field.type === "checkbox" ? (after === true || after === "true" ? "Yes" : oneLine(newText)) : oneLine(newText),
+    });
+  }
+  return changes;
+}
+
+/** Contractor identity and changed items appended to the admin submission email. */
+export function submissionDetailsForMail(input: {
+  companyName: string;
+  contactName?: string;
+  email: string;
+  standNumber?: string;
+  sponsorCompanyName?: string;
+  changes?: SubmissionChanges;
+}) {
+  const identity = [
+    `Contractor: ${input.companyName}`,
+    input.contactName?.trim() ? `Contact: ${input.contactName.trim()}` : "",
+    `Email: ${input.email}`,
+    `Stand number: ${input.standNumber?.trim() || "Not provided"}`,
+    input.sponsorCompanyName?.trim() ? `Sponsor / exhibitor: ${input.sponsorCompanyName.trim()}` : "",
+  ].filter(Boolean).join("\n");
+  const parts = [identity];
+  if (input.changes) {
+    const { documents, details } = input.changes;
+    if (documents.length) {
+      parts.push(["Updated documents:", ...documents.map((item) => `• ${item.label}: ${item.files.length ? item.files.join(", ") : "Removed"}`)].join("\n"));
+    }
+    if (details.length) {
+      parts.push(["Updated details:", ...details.map((item) => `• ${item.label}: ${item.text || "Cleared"}`)].join("\n"));
+    }
+    if (!documents.length && !details.length) parts.push("No documents or details were changed.");
+  }
+  return parts.join("\n\n");
 }

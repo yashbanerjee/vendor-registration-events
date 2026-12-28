@@ -53,7 +53,10 @@ import {
   formAnswerUpdateMail,
   hasRemovableTextAnswer,
   isRemovableTextField,
+  submissionChanges,
+  submissionDetailsForMail,
   textAnswerForMail,
+  type SubmissionChanges,
 } from "./form-answer-mail";
 import { AuditService } from "../audit/audit.service";
 import { catalogKeyFor, composeEmailTemplate, type EmailTemplateKey } from "../jobs/email-catalog";
@@ -894,6 +897,8 @@ export class WorkflowService {
         assignment.id,
       );
       let storedValues = values;
+      let changes: SubmissionChanges | undefined;
+      const skipFieldIds = new Set(providedDetailFields(schema, vendorDetails).map((field) => field.id));
       if (completing) {
         const baseline = withLiveStandAnswers(schema, vendorDetails, await this.baselineValues(tx, assignment));
         const editable = new Set(unfilledFieldIds(schema, baseline));
@@ -914,6 +919,7 @@ export class WorkflowService {
         if (!filledMissing) throw new ConflictException("Fill at least one empty field before submitting.");
         validateSubmission({ schema, values });
         storedValues = values;
+        changes = submissionChanges({ schema, previous: baseline, next: values, fieldIds: editable, skipFieldIds });
       } else if (correcting) {
         const open = assignment.submission?.corrections[0];
         if (!open) throw new ConflictException("There is no open correction request.");
@@ -938,6 +944,7 @@ export class WorkflowService {
         });
         validateSubmission({ schema, values, editableFieldIds: editable });
         storedValues = values;
+        changes = submissionChanges({ schema, previous: baseline, next: values, fieldIds: editable, skipFieldIds });
         await tx.correctionRequest.update({
           where: { id: open.id },
           data: { status: "RESOLVED", resolvedAt: new Date() },
@@ -980,6 +987,17 @@ export class WorkflowService {
       const standLabel = stand?.standNumber
         ? `stand ${stand.standNumber}${stand.sponsorCompanyName ? ` (${stand.sponsorCompanyName})` : ""}`
         : "";
+      const summary = completing
+        ? `${assignment.vendor.companyName} filled in fields that were left empty on ${assignment.formVersion.template.name} for ${assignment.exhibition.name}${standLabel ? ` · ${standLabel}` : ""}.`
+        : `${assignment.vendor.companyName} ${correcting ? "resubmitted" : "submitted"} ${assignment.formVersion.template.name} for ${assignment.exhibition.name}${standLabel ? ` · ${standLabel}` : ""}.`;
+      const details = submissionDetailsForMail({
+        companyName: assignment.vendor.companyName,
+        contactName: assignment.vendor.contactName,
+        email: user.email || assignment.vendor.email,
+        standNumber: stand?.standNumber,
+        sponsorCompanyName: stand?.sponsorCompanyName,
+        changes,
+      });
       if (!assignment.vendor.hidden) await this.notifyReviewers(tx, user.organizationId, {
         idempotencyKey: `submission:${revision.id}`,
         link: `/admin/reviews/${assignment.id}`,
@@ -995,9 +1013,7 @@ export class WorkflowService {
             : correcting
               ? `Resubmission from ${assignment.vendor.companyName}${stand?.standNumber ? ` · ${stand.standNumber}` : ""}`
               : `Submission from ${assignment.vendor.companyName}${stand?.standNumber ? ` · ${stand.standNumber}` : ""}`,
-          bodyText: completing
-            ? `${assignment.vendor.companyName} filled in fields that were left empty on ${assignment.formVersion.template.name} for ${assignment.exhibition.name}${standLabel ? ` · ${standLabel}` : ""}.`
-            : `${assignment.vendor.companyName} ${correcting ? "resubmitted" : "submitted"} ${assignment.formVersion.template.name} for ${assignment.exhibition.name}${standLabel ? ` · ${standLabel}` : ""}.`,
+          bodyText: `${summary}\n\n${details}`,
           vendorSubjectLine: completing
             ? `We received your completed details – ${assignment.exhibition.name}${stand?.standNumber ? ` · ${stand.standNumber}` : ""}`
             : correcting
