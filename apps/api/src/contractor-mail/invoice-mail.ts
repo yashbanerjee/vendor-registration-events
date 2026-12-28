@@ -71,6 +71,94 @@ export function matchInvoiceContractor(filename: string, contractors: InvoiceCon
   return { status: "unmatched", standNumber: "" };
 }
 
+/** One stand number for a contractor who is building more than one stand. */
+export function oneStandNumber(stands: string[], preferred: string[] = []) {
+  const wanted = preferred.map((stand) => normalizeStandKey(stand)).filter(Boolean);
+  const match = stands.find((stand) => wanted.includes(normalizeStandKey(stand)));
+  return match || stands.find((stand) => stand.trim()) || preferred.find((stand) => stand.trim()) || "";
+}
+
+export type InvoiceDraftFile = {
+  filename: string;
+  mimeType: string;
+  fileBase64: string;
+  size: number;
+};
+
+export type InvoiceDraftRow = {
+  id: string;
+  filename: string;
+  standNumber: string;
+  vendorId: string;
+  companyName: string;
+  match: InvoiceMatch["status"];
+  note: string;
+  subject: string;
+  body: string;
+  mimeType: string;
+  size: number;
+  fileBase64: string;
+  files: InvoiceDraftFile[];
+};
+
+/**
+ * A contractor building several stands gets one invoice email.
+ * Every matched invoice file is attached, and the email names only one stand.
+ */
+export function oneInvoiceDraftPerContractor(
+  drafts: InvoiceDraftRow[],
+  contractors: InvoiceContractor[],
+  template: { subject: string; body: string },
+) {
+  const byId = new Map(contractors.map((row) => [row.id, row]));
+  const merged: InvoiceDraftRow[] = [];
+  const indexByVendor = new Map<string, number>();
+  for (const draft of drafts) {
+    const contractor = draft.vendorId ? byId.get(draft.vendorId) : undefined;
+    if (!contractor || draft.match !== "matched" || !draft.fileBase64) {
+      merged.push(draft);
+      continue;
+    }
+    const existing = indexByVendor.get(contractor.id);
+    if (existing === undefined) {
+      const standNumber = oneStandNumber(contractor.stands, draft.standNumber ? [draft.standNumber] : []);
+      const copy = invoiceDraftCopy({
+        subject: template.subject,
+        body: template.body,
+        standNumber,
+        companyName: contractor.companyName,
+        contactName: contractor.contactName,
+      });
+      indexByVendor.set(contractor.id, merged.length);
+      merged.push({ ...draft, standNumber, subject: copy.subject, body: copy.body });
+      continue;
+    }
+    const current = merged[existing]!;
+    const files = [...current.files, ...draft.files];
+    const standNumber = oneStandNumber(contractor.stands, [current.standNumber, draft.standNumber].filter(Boolean));
+    const copy = invoiceDraftCopy({
+      subject: template.subject,
+      body: template.body,
+      standNumber,
+      companyName: contractor.companyName,
+      contactName: contractor.contactName,
+    });
+    merged[existing] = {
+      ...current,
+      standNumber,
+      filename: files.map((file) => file.filename).join(", "),
+      mimeType: files[0]?.mimeType ?? current.mimeType,
+      size: files.reduce((sum, file) => sum + file.size, 0),
+      fileBase64: files[0]?.fileBase64 ?? "",
+      files,
+      subject: copy.subject,
+      body: copy.body,
+      note: "",
+    };
+  }
+  return merged;
+}
+
 export function fillInvoiceTemplate(template: string, values: { stand: string; company: string; contact: string }) {
   return template
     .replaceAll("{stand}", values.stand)

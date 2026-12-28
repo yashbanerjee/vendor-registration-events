@@ -3,7 +3,7 @@ import test from "node:test";
 import JSZip from "jszip";
 import type { AuthContext } from "../common/auth";
 import { ContractorMailService } from "./contractor-mail.service";
-import { matchInvoiceContractor, matchInvoiceFile, readInvoiceZip, standsMentionedInFilename } from "./invoice-mail";
+import { matchInvoiceContractor, matchInvoiceFile, oneInvoiceDraftPerContractor, oneStandNumber, readInvoiceZip, standsMentionedInFilename } from "./invoice-mail";
 
 process.env.DATABASE_URL ||= "postgresql://test";
 process.env.APP_ENCRYPTION_KEY ||= "test-key";
@@ -81,4 +81,36 @@ test("drafts one editable invoice email per ZIP file", async () => {
   assert.ok(matched?.fileBase64);
   assert.equal(unmatched?.vendorId, "");
   assert.match(unmatched?.note ?? "", /Select the contractor/);
+});
+
+test("keeps one stand number and one invoice email for a contractor with several stands", () => {
+  assert.equal(oneStandNumber(["TE-S05", "H2-S04", "TE-P05"], ["H2-S04"]), "H2-S04");
+  assert.equal(oneStandNumber(["TE-S05", "H2-S04"]), "TE-S05");
+  const contractor = { id: "a", companyName: "Adlinemedia", contactName: "Adil", email: "a@example.com", stands: ["TE-S05", "H2-S04"] };
+  const file = (filename: string, standNumber: string) => ({
+    id: filename,
+    filename,
+    standNumber,
+    vendorId: "a",
+    companyName: "Adlinemedia",
+    match: "matched" as const,
+    note: "",
+    subject: `Invoice for ${standNumber}`,
+    body: `Stand ${standNumber}`,
+    mimeType: "application/pdf",
+    size: 4,
+    fileBase64: "Zg==",
+    files: [{ filename, mimeType: "application/pdf", fileBase64: "Zg==", size: 4 }],
+  });
+  const drafts = oneInvoiceDraftPerContractor(
+    [file("Invoice TE-S05.pdf", "TE-S05"), file("Invoice H2-S04.pdf", "H2-S04")],
+    [contractor],
+    { subject: "Invoice for {stand}", body: "Dear {contact},\n\nPlease find attached the invoice for {stand}." },
+  );
+  assert.equal(drafts.length, 1);
+  assert.equal(drafts[0]?.standNumber, "TE-S05");
+  assert.equal(drafts[0]?.subject, "Invoice for TE-S05");
+  assert.match(drafts[0]?.body ?? "", /invoice for TE-S05/);
+  assert.doesNotMatch(drafts[0]?.body ?? "", /H2-S04/);
+  assert.deepEqual(drafts[0]?.files.map((row) => row.filename), ["Invoice TE-S05.pdf", "Invoice H2-S04.pdf"]);
 });

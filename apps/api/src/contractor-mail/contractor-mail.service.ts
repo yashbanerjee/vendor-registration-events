@@ -35,6 +35,7 @@ import {
   invoiceDraftCopy,
   invoiceFileProblem,
   matchInvoiceFile,
+  oneInvoiceDraftPerContractor,
   readInvoiceZip,
 } from "./invoice-mail";
 
@@ -183,6 +184,8 @@ export class ContractorMailService {
       const note = problem || (sniff && !sniff.clean ? `${filename}: ${sniff.details}` : "")
         || (match.status === "ambiguous" ? "More than one contractor matches this file. Select the contractor." : "")
         || (match.status === "unmatched" ? "No stand number in this file name or folder matched a contractor. Select the contractor." : "");
+      const fileBase64 = problem || (sniff && !sniff.clean) ? "" : entry.buffer.toString("base64");
+      const mimeType = mimeForFilename(filename, "");
       return {
         id: randomUUID(),
         filename,
@@ -193,13 +196,14 @@ export class ContractorMailService {
         note,
         subject: copy.subject,
         body: copy.body,
-        mimeType: mimeForFilename(filename, ""),
+        mimeType,
         size: entry.buffer.length,
-        fileBase64: problem || (sniff && !sniff.clean) ? "" : entry.buffer.toString("base64"),
+        fileBase64,
+        files: fileBase64 ? [{ filename, mimeType, fileBase64, size: entry.buffer.length }] : [],
       };
     });
 
-    return { data: { drafts, subject, body } };
+    return { data: { drafts: oneInvoiceDraftPerContractor(drafts, contractors, { subject, body }), subject, body } };
   }
 
   async send(user: AuthContext, raw: unknown, files: Upload[]) {

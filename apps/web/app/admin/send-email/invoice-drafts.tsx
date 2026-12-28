@@ -13,6 +13,12 @@ export type InvoiceContractor = {
   stands: string[];
 };
 
+type DraftFile = {
+  filename: string;
+  mimeType: string;
+  fileBase64: string;
+};
+
 type DraftResponse = {
   id: string;
   filename: string;
@@ -24,11 +30,12 @@ type DraftResponse = {
   body: string;
   mimeType: string;
   fileBase64: string;
+  files?: DraftFile[];
 };
 
 type Draft = DraftResponse & {
   include: boolean;
-  file: File | null;
+  attachments: File[];
   requestId: string;
   sent: boolean;
   sendError: string;
@@ -44,7 +51,7 @@ function fillTemplate(template: string, values: { stand: string; company: string
 }
 
 function draftCopy(subject: string, body: string, contractor: InvoiceContractor | undefined, standNumber: string) {
-  const stand = standNumber || contractor?.stands.join(", ") || "your stand";
+  const stand = standNumber || contractor?.stands[0] || "your stand";
   const company = contractor?.companyName || "Contractor";
   const contact = contractor?.contactName.trim() || company;
   return {
@@ -98,6 +105,7 @@ export function InvoiceDrafts({
   const [cc, setCc] = useState("");
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [replaceId, setReplaceId] = useState("");
+  const [replaceIndex, setReplaceIndex] = useState(0);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [drafting, setDrafting] = useState(false);
@@ -130,16 +138,20 @@ export function InvoiceDrafts({
       form.set("subject", subject.trim());
       form.set("body", body.trim());
       const result = await api<{ data: { drafts: DraftResponse[] } }>("/contractor-emails/invoice-drafts", { method: "POST", body: form });
-      setDrafts(result.data.drafts.map((draft) => ({
-        ...draft,
-        include: Boolean(draft.vendorId && draft.fileBase64),
-        file: draft.fileBase64 ? fileFromBase64(draft.fileBase64, draft.filename, draft.mimeType) : null,
-        requestId: "",
-        sent: false,
-        sendError: "",
-        generatedSubject: draft.subject,
-        generatedBody: draft.body,
-      })));
+      setDrafts(result.data.drafts.map((draft) => {
+        const attachments = (draft.files?.length ? draft.files : draft.fileBase64 ? [{ filename: draft.filename, mimeType: draft.mimeType, fileBase64: draft.fileBase64 }] : [])
+          .map((file) => fileFromBase64(file.fileBase64, file.filename, file.mimeType));
+        return {
+          ...draft,
+          include: Boolean(draft.vendorId && attachments.length),
+          attachments,
+          requestId: "",
+          sent: false,
+          sendError: "",
+          generatedSubject: draft.subject,
+          generatedBody: draft.body,
+        };
+      }));
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "The invoice drafts could not be created.");
     } finally {
@@ -159,7 +171,7 @@ export function InvoiceDrafts({
       if (!draft.vendorId) return setError(`Select a contractor for ${draft.filename}.`);
       if (!draft.subject.trim()) return setError(`Enter a subject for ${draft.filename}.`);
       if (!draft.body.trim()) return setError(`Enter the email content for ${draft.filename}.`);
-      if (!draft.file) return setError(`Attach the invoice file for ${draft.filename}.`);
+      if (!draft.attachments.length) return setError(`Attach the invoice file for ${draft.filename}.`);
     }
     setError("");
     setDrafts((current) => current.map((draft) => (draft.include && !draft.sent && !draft.requestId ? { ...draft, requestId: newRequestId() } : draft)));
@@ -180,7 +192,7 @@ export function InvoiceDrafts({
       form.set("body", draft.body.trim());
       form.set("copyTo", copyTo.trim());
       form.set("cc", cc.trim());
-      if (draft.file) form.append("files", draft.file);
+      for (const file of draft.attachments) form.append("files", file);
       try {
         await api("/contractor-emails", { method: "POST", body: form });
         sentCount += 1;
@@ -273,7 +285,13 @@ export function InvoiceDrafts({
             accept={invoiceExtensions.map((extension) => `.${extension}`).join(",")}
             onChange={(event) => {
               const file = event.target.files?.[0];
-              if (file && replaceId) updateDraft(replaceId, { file, filename: file.name, note: "" });
+              if (file && replaceId) {
+                setDrafts((current) => current.map((draft) => {
+                  if (draft.id !== replaceId) return draft;
+                  const attachments = draft.attachments.length ? draft.attachments.map((item, index) => (index === replaceIndex ? file : item)) : [file];
+                  return { ...draft, attachments, filename: attachments.map((item) => item.name).join(", "), note: "", requestId: "" };
+                }));
+              }
               setReplaceId("");
               event.target.value = "";
             }}
@@ -288,7 +306,7 @@ export function InvoiceDrafts({
                       <input
                         type="checkbox"
                         checked={draft.include}
-                        disabled={draft.sent || !draft.file}
+                        disabled={draft.sent || !draft.attachments.length}
                         onChange={(event) => updateDraft(draft.id, { include: event.target.checked })}
                       />
                       {draft.filename}
@@ -319,7 +337,7 @@ export function InvoiceDrafts({
                         const untouched = draft.subject === draft.generatedSubject && draft.body === draft.generatedBody;
                         updateDraft(draft.id, {
                           vendorId,
-                          include: Boolean(vendorId && draft.file),
+                          include: Boolean(vendorId && draft.attachments.length),
                           note: vendorId ? "" : draft.note,
                           ...(untouched ? { subject: copy.subject, body: copy.body, generatedSubject: copy.subject, generatedBody: copy.body, standNumber: draft.standNumber || copy.stand } : {}),
                         });
@@ -327,7 +345,7 @@ export function InvoiceDrafts({
                     >
                       <option value="">Select a contractor</option>
                       {contractors.map((row) => (
-                        <option key={row.id} value={row.id}>{row.companyName} · {row.stands.join(", ") || row.email}</option>
+                        <option key={row.id} value={row.id}>{row.companyName} · {row.stands[0] || row.email}</option>
                       ))}
                     </select>
                   </Field>
@@ -339,10 +357,14 @@ export function InvoiceDrafts({
                     <textarea className={textareaClass} rows={5} value={draft.body} maxLength={limits.maxBody} disabled={draft.sent} onChange={(event) => updateDraft(draft.id, { body: event.target.value })} />
                   </Field>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs text-muted">{draft.file ? `${draft.file.name} · ${formatSize(draft.file.size)}` : "No file attached"}</span>
-                    <Button type="button" size="sm" disabled={draft.sent} onClick={() => { setReplaceId(draft.id); replaceInput.current?.click(); }}>
-                      Replace file
-                    </Button>
+                    {draft.attachments.length ? draft.attachments.map((file, index) => (
+                      <span key={`${file.name}-${index}`} className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs text-muted">{file.name} · {formatSize(file.size)}</span>
+                        <Button type="button" size="sm" disabled={draft.sent} onClick={() => { setReplaceId(draft.id); setReplaceIndex(index); replaceInput.current?.click(); }}>
+                          Replace file
+                        </Button>
+                      </span>
+                    )) : <span className="text-xs text-muted">No file attached</span>}
                   </div>
                 </li>
               );
@@ -360,7 +382,7 @@ export function InvoiceDrafts({
               <li key={draft.id} className="flex items-start justify-between gap-2 rounded-md border border-[var(--field-border)] px-3 py-2">
                 <span>
                   <span className="block font-medium">{contractor?.companyName ?? "Contractor"}</span>
-                  <span className="block text-xs text-muted">{draft.subject} · {draft.file?.name ?? draft.filename}</span>
+                  <span className="block text-xs text-muted">{draft.subject} · {draft.attachments.map((file) => file.name).join(", ") || draft.filename}</span>
                 </span>
                 <button
                   type="button"
