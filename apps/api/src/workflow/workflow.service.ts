@@ -33,6 +33,7 @@ import {
 } from "../common/form-baseline";
 import {
   ADDED_FILE_CATEGORY,
+  RETIRED_FILE_PREFIX,
   latestDocumentsByAssignmentField,
   withLatestFileAnswers,
 } from "../common/latest-files";
@@ -271,10 +272,41 @@ export class WorkflowService {
       }
       const latestFiles = await latestDocumentsByAssignmentField(tx, user.organizationId, [assignment.id]);
       const baseline = await this.baselineValues(tx, assignment);
-      return { assignment, latestFiles, baseline };
+      const retired = !user.vendorId && user.permissions.includes("documents.read")
+        ? await tx.document.findMany({
+            where: {
+              organizationId: user.organizationId,
+              assignmentId: assignment.id,
+              deletedAt: null,
+              status: "ARCHIVED",
+              category: { startsWith: RETIRED_FILE_PREFIX },
+            },
+            orderBy: { createdAt: "desc" },
+            select: {
+              id: true,
+              category: true,
+              createdAt: true,
+              versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true, createdAt: true } },
+            },
+          })
+        : [];
+      return { assignment, latestFiles, baseline, retired };
     }, { timeout: 25_000, maxWait: 10_000 });
     return {
-      data: { ...this.present(row.assignment, Boolean(user.vendorId), row.latestFiles, row.baseline), unread: false },
+      data: {
+        ...this.present(row.assignment, Boolean(user.vendorId), row.latestFiles, row.baseline),
+        unread: false,
+        ...(user.vendorId
+          ? {}
+          : {
+              retiredFiles: row.retired.map((file) => ({
+                documentId: file.id,
+                fieldKey: file.category.slice(RETIRED_FILE_PREFIX.length),
+                filename: file.versions[0]?.filename || "Uploaded file",
+                uploadedAt: file.versions[0]?.createdAt ?? file.createdAt,
+              })),
+            }),
+      },
     };
   }
 

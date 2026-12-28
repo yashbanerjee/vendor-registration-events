@@ -25,11 +25,15 @@ type Review = {
     exhibition: { name: string; code: string; venue: string };
     form: { name: string; versionNumber: number; schema: FormSchemaDefinition };
     values: Record<string, unknown>;
+    retiredFiles?: RetiredFile[];
     revisions: { id: string; revisionNumber: number; createdAt: string }[];
     notes: { id: string; body: string; createdAt: string }[];
     correction: { fields: { fieldId: string; note: string; files?: AttachedFile[] }[] } | null;
   };
 };
+
+/** An earlier upload kept after the field's template was replaced. */
+type RetiredFile = { documentId: string; fieldKey: string; filename: string; uploadedAt: string };
 
 /** A file attached to a field's comment. It goes with the correction email. */
 type AttachedFile = { id: string; filename: string; sizeBytes: number };
@@ -264,6 +268,7 @@ export default function ReviewDetailPage() {
           <AnswerList
             schema={review.form.schema}
             values={review.values}
+            retiredFiles={review.retiredFiles ?? []}
             stand={review.stand}
             previous={review.correction?.fields ?? []}
             reviewable={reviewable}
@@ -359,6 +364,7 @@ export default function ReviewDetailPage() {
 function AnswerList({
   schema,
   values,
+  retiredFiles,
   stand,
   previous,
   reviewable,
@@ -384,6 +390,7 @@ function AnswerList({
 }: {
   schema: FormSchemaDefinition;
   values: Record<string, unknown>;
+  retiredFiles: RetiredFile[];
   stand: Review["data"]["stand"];
   previous: { fieldId: string; note: string; files?: AttachedFile[] }[];
   reviewable: boolean;
@@ -426,6 +433,7 @@ function AnswerList({
                 const earlierFiles = earlierEntry?.files ?? [];
                 const files = attached[field.id] ?? [];
                 const on = Boolean(marked[field.id]);
+                const oldFiles = retiredFiles.filter((file) => file.fieldKey === field.key);
                 return (
                   <article key={field.id} className={`grid min-w-0 gap-2 rounded-lg border p-3 sm:p-4 ${on ? "border-brand bg-[var(--badge-info-bg)]" : "border-border"}`}>
                     <h3 className="text-sm font-semibold">{field.label}</h3>
@@ -444,6 +452,17 @@ function AnswerList({
                       onPickFiles={(files) => onPickFiles(field.id, files, field.type === "files")}
                       onDropPending={(index) => onDropPending(field.id, index)}
                     />
+                    {oldFiles.length ? (
+                      <div className="mt-2 grid min-w-0 gap-3 border-t border-border pt-3">
+                        <h4 className="text-sm font-semibold">{field.label} (Old)</h4>
+                        {oldFiles.map((file) => (
+                          <div key={file.documentId} className="grid min-w-0 gap-1">
+                            <p className="text-xs text-muted">Uploaded {formatDate(file.uploadedAt)}</p>
+                            <InlineFilePreview documentId={file.documentId} filename={file.filename} />
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
                     {earlier ? (
                       <p className="text-sm text-[var(--badge-warning-fg)]">
                         Previous comment: {earlier}
