@@ -4,7 +4,7 @@ import { AuditService } from "../audit/audit.service";
 import { ACTIVE_CONTRACTOR } from "../common/active-vendor";
 import type { AuthContext } from "../common/auth";
 import { env } from "../config/env";
-import { mimeForFilename, prepareUploadFilename, scanBuffer } from "../documents/scan";
+import { mimeForFilename, prepareUploadFilename, scanBuffer, sniffAllowed } from "../documents/scan";
 import { OutboxProcessor, OutboxService } from "../jobs/jobs.service";
 import { TenantService, type Tx } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
@@ -26,6 +26,17 @@ import {
   mailFileExtension,
   mailKey,
 } from "./contractor-mail";
+import {
+  DEFAULT_INVOICE_BODY,
+  DEFAULT_INVOICE_SUBJECT,
+  MAX_INVOICE_FILES,
+  MAX_INVOICE_UNCOMPRESSED,
+  MAX_INVOICE_ZIP_BYTES,
+  invoiceDraftCopy,
+  invoiceFileProblem,
+  matchInvoiceFile,
+  readInvoiceZip,
+} from "./invoice-mail";
 
 type Upload = { buffer: Buffer; originalname: string; mimetype: string; size: number };
 
@@ -99,10 +110,96 @@ export class ContractorMailService {
           maxSubject: MAX_SUBJECT_LENGTH,
           maxBody: MAX_BODY_LENGTH,
           maxCc: MAX_CC_ADDRESSES,
+          maxInvoiceZipBytes: MAX_INVOICE_ZIP_BYTES,
+          maxInvoiceFiles: MAX_INVOICE_FILES,
+          maxInvoiceBytes: MAX_INVOICE_UNCOMPRESSED,
           extensions: MAIL_FILE_EXTENSIONS,
         },
       },
     };
+  }
+
+  async draftInvoices(user: AuthContext, file: Upload | undefined, raw: { subject?: unknown; body?: unknown }) {
+    this.requireStaff(user);
+    if (!file?.buffer?.length) throw new ConflictException("Upload a ZIP file of invoices.");
+    if (file.buffer.length > MAX_INVOICE_ZIP_BYTES) throw new ConflictException(`The ZIP can be up to ${MAX_INVOICE_ZIP_BYTES / 1024 / 1024} MB.`);
+    const zipName = prepareUploadFilename(file.originalname, file.buffer, file.mimetype || "", "invoices.zip");
+    if (mailFileExtension(zipName) !== "zip") throw new ConflictException("Upload a ZIP file of invoices.");
+    const zipScan = sniffAllowed(file.buffer, zipName.endsWith(".zip") ? zipName : `${zipName}.zip`, file.mimetype || "application/zip");
+    if (!zipScan.clean) throw new ConflictException(zipScan.details || "This ZIP file was rejected.");
+
+    const subject = typeof raw.subject === "string" && raw.subject.trim() ? raw.subject.trim() : DEFAULT_INVOICE_SUBJECT;
+    const body = typeof raw.body === "string" && raw.body.trim() ? raw.body : DEFAULT_INVOICE_BODY;
+    if (subject.length > MAX_SUBJECT_LENGTH) throw new ConflictException(`The subject can be up to ${MAX_SUBJECT_LENGTH} characters.`);
+    if (body.length > MAX_BODY_LENGTH) throw new ConflictException(`The email content can be up to ${MAX_BODY_LENGTH} characters.`);
+
+    let extracted: { filename: string; path: string; buffer: Buffer }[];
+    try {
+      extracted = await readInvoiceZip(file.buffer);
+    } catch (error) {
+      throw new ConflictException(error instanceof Error ? error.message : "This ZIP file could not be opened.");
+    }
+
+    const contractors = await this.tenant.transaction(user.organizationId, async (tx) => {
+      const vendors = await tx.vendor.findMany({
+        where: { organizationId: user.organizationId, ...ACTIVE_CONTRACTOR },
+        orderBy: { companyName: "asc" },
+        select: {
+          id: true,
+          reference: true,
+          companyName: true,
+          contactName: true,
+          email: true,
+          standNumber: true,
+          stands: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], select: { standNumber: true } },
+        },
+      });
+      return vendors
+        .filter((vendor) => isMailAddress(vendor.email))
+        .map((vendor) => ({
+          id: vendor.id,
+          companyName: vendor.companyName || vendor.reference,
+          contactName: vendor.contactName,
+          email: vendor.email.trim(),
+          stands: vendor.stands.length
+            ? vendor.stands.map((stand) => stand.standNumber).filter(Boolean)
+            : vendor.standNumber.split(/[;,]/).map((part) => part.trim()).filter(Boolean),
+        }));
+    });
+
+    const drafts = extracted.map((entry, index) => {
+      const filename = prepareUploadFilename(entry.filename, entry.buffer, "", `invoice-${index + 1}`);
+      const problem = invoiceFileProblem(filename, entry.buffer);
+      const sniff = problem ? null : sniffAllowed(entry.buffer, filename, "");
+      const match = matchInvoiceFile(filename, entry.path, contractors);
+      const contractor = match.status === "matched" ? contractors.find((row) => row.id === match.vendorId) ?? null : null;
+      const copy = invoiceDraftCopy({
+        subject,
+        body,
+        standNumber: match.standNumber,
+        companyName: contractor?.companyName ?? "",
+        contactName: contractor?.contactName ?? "",
+      });
+      const note = problem || (sniff && !sniff.clean ? `${filename}: ${sniff.details}` : "")
+        || (match.status === "ambiguous" ? "More than one contractor matches this file. Select the contractor." : "")
+        || (match.status === "unmatched" ? "No stand number in this file name or folder matched a contractor. Select the contractor." : "");
+      return {
+        id: randomUUID(),
+        filename,
+        standNumber: match.standNumber,
+        vendorId: contractor?.id ?? "",
+        companyName: contractor?.companyName ?? "",
+        match: match.status,
+        note,
+        subject: copy.subject,
+        body: copy.body,
+        mimeType: mimeForFilename(filename, ""),
+        size: entry.buffer.length,
+        fileBase64: problem || (sniff && !sniff.clean) ? "" : entry.buffer.toString("base64"),
+      };
+    });
+
+    return { data: { drafts, subject, body } };
   }
 
   async send(user: AuthContext, raw: unknown, files: Upload[]) {

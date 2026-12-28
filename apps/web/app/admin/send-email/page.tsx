@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
 import { Badge, Button, EmptyState, ErrorNote, Field, LoadingState, Modal, ModalActions, PageHeader, StatusBadge, inputClass, textareaClass } from "@/components/ui";
+import { InvoiceDrafts } from "./invoice-drafts";
 
 type Contractor = {
   id: string;
@@ -36,7 +37,7 @@ type Overview = {
     contractors: Contractor[];
     history: SentEmail[];
     copyTo: string;
-    limits: { maxFiles: number; maxBytes: number; maxSubject: number; maxBody: number; maxCc?: number; extensions: string[] };
+    limits: { maxFiles: number; maxBytes: number; maxSubject: number; maxBody: number; maxCc?: number; maxInvoiceZipBytes?: number; maxInvoiceFiles?: number; extensions: string[] };
   };
 };
 
@@ -93,6 +94,7 @@ export default function SendEmailPage() {
   const [files, setFiles] = useState<File[]>([]);
   const [copyDraft, setCopyDraft] = useState<string | null>(null);
   const [cc, setCc] = useState("");
+  const [mode, setMode] = useState<"single" | "invoices">("single");
   const [confirming, setConfirming] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -198,7 +200,7 @@ export default function SendEmailPage() {
     <div>
       <PageHeader
         title="Send email"
-        description="Choose a contractor, write your message and attach media. You can CC one or more addresses on the contractor email. Your copy is sent separately."
+        description="Choose a contractor, write your message and attach media. You can CC one or more addresses on the contractor email. Your copy is sent separately. Invoice ZIP drafts one email per stand."
       />
       {message ? (
         <p role="status" className="mb-3 rounded-md border border-[color-mix(in_srgb,var(--success)_45%,transparent)] bg-[var(--badge-success-bg)] px-3 py-2 text-sm text-foreground">
@@ -210,6 +212,13 @@ export default function SendEmailPage() {
 
       {data && limits ? (
         <div className="grid gap-4">
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant={mode === "single" ? "primary" : "secondary"} onClick={() => setMode("single")}>One contractor</Button>
+            <Button type="button" variant={mode === "invoices" ? "primary" : "secondary"} onClick={() => setMode("invoices")}>Invoice ZIP</Button>
+          </div>
+          {mode === "invoices" ? (
+            <InvoiceDrafts contractors={contractors} copyToDefault={data.copyTo} limits={limits} />
+          ) : (
           <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(300px,400px)]">
             <form
               className="panel grid min-w-0 gap-4 p-4 sm:p-5"
@@ -318,6 +327,7 @@ export default function SendEmailPage() {
 
             <EmailPreview to={contractor?.email ?? ""} cc={deliveredCc} copyTo={copyTo.trim()} subject={subject.trim()} body={body} files={files} />
           </div>
+          )}
 
           <section className="grid gap-2">
             <h2 className="section-title mb-0">Recently sent</h2>
