@@ -8,6 +8,7 @@ import { requestContext } from "./common/context";
 import { AuditModule } from "./audit/audit.module";
 import { AuthModule } from "./auth/auth.module";
 import { CatalogModule } from "./catalog/catalog.module";
+import { ContractorMailModule } from "./contractor-mail/contractor-mail.module";
 import { DocumentsModule } from "./documents/documents.module";
 import { MaterialsModule } from "./materials/materials.module";
 import { PacketsModule } from "./packets/packets.module";
@@ -52,6 +53,7 @@ import { WorkflowModule } from "./workflow/workflow.module";
     DocumentsModule,
     PacketsModule,
     MaterialsModule,
+    ContractorMailModule,
     ImportsModule,
     TeamModule,
     ShareModule,

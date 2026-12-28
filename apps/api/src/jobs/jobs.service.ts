@@ -470,12 +470,13 @@ export class OutboxProcessor implements OnModuleInit, OnModuleDestroy {
       origin: config.WEB_ORIGIN,
     });
     const logoUrl = publicAssetUrl(config.WEB_ORIGIN, EMAIL_LOGO_PATH);
+    const verbatim = payload.verbatim === true;
     const renderedFor = (fromAddress: string) => renderEmail({
       template,
       audience,
       organizationName: formatBrandName(organization?.name) || organization?.name || "iktva",
-      title: formatBrandName(resolvedTitle) || resolvedTitle,
-      body: formatBrandName(resolvedText) || resolvedText,
+      title: verbatim ? resolvedTitle : formatBrandName(resolvedTitle) || resolvedTitle,
+      body: verbatim ? resolvedText : formatBrandName(resolvedText) || resolvedText,
       actionUrl,
       actionLabel,
       fromAddress,

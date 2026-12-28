@@ -36,13 +36,13 @@ const TITLE = "Reupload your Vehicle Access Pass Form";
 const ACTION_LABEL = "Upload new form";
 const ATTACHMENT = "Vehicle_Access_Pass_Form_New.pdf";
 
-function mailBody(company: string, stand: string) {
+function mailBody(company: string, stand: string, resubmit: boolean) {
   return [
     `Dear ${company},`,
     "The Vehicle Access Pass Form you uploaded uses the previous version of the form, so it has been removed from your submission.",
     "Please find attached the new Vehicle Access Pass Form, which includes a Delivery Date for each vehicle.",
     "Kindly complete the new form with the date, your contractor details, and the details of each vehicle. In the Delivery Date column, please add both the delivery date and the delivery time for each vehicle, for example January 4, 2027 - 12:00 PM.",
-    "Then open your form using the link below and upload the filled new PDF under Additional Documents → Vehicle Access Pass Form. Press Submit again once it is uploaded.",
+    `Then open your form on the portal using the link below and upload the filled new PDF under Additional Documents → Vehicle Access Pass Form. Press ${resubmit ? "Submit again" : "Submit"} once it is uploaded.`,
     `Stand number: ${stand}`,
     "Thank you.\n\nExhibition Administration Team\niktva 2027",
   ].join("\n\n");
@@ -208,6 +208,7 @@ async function main() {
         companyName: assignment.vendor.companyName.trim(),
         email: assignment.vendor.email.trim().toLowerCase(),
         url: `${PUBLIC_ORIGIN}/vendor/assignments/${assignment.id}`,
+        resubmit: assignment.status === "CORRECTION_REQUESTED" || canCompleteMissingFields(assignment.status as AssignmentStatus),
         idempotencyKey,
         sent,
         state: sent ? `${state}, already emailed` : state,
@@ -225,7 +226,7 @@ async function main() {
   }, null, 2));
   if (!SEND) {
     const sample = recipients[0]!;
-    console.log(`${mailBody(sample.companyName, sample.stand)}\n\n${ACTION_LABEL}: ${sample.url}`);
+    console.log(`${mailBody(sample.companyName, sample.stand, sample.resubmit)}\n\n${ACTION_LABEL}: ${sample.url}`);
     return;
   }
 
@@ -236,7 +237,7 @@ async function main() {
       audience: "vendor",
       organizationName: org.name,
       title: TITLE,
-      body: mailBody(row.companyName, row.stand),
+      body: mailBody(row.companyName, row.stand, row.resubmit),
       actionUrl: row.url,
       actionLabel: ACTION_LABEL,
       fromAddress: graph.sender,

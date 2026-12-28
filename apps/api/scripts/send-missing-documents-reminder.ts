@@ -16,6 +16,7 @@ import { fieldAnswers, formSchemaDefinition, looksLikePowerOrderFilename, matchS
 import { ACTIVE_CONTRACTOR } from "../src/common/active-vendor";
 import { fileEntries, revisionValues } from "../src/common/form-baseline";
 import { latestDocumentsByAssignmentField, withLatestFileAnswers } from "../src/common/latest-files";
+import { verifiedDesignDocuments } from "../src/documents/verified-designs";
 import { graphMailFromSettings, sendGraphMail } from "../src/jobs/graph-mail";
 import { EMAIL_LOGO_PATH, publicAssetUrl, renderEmail } from "../src/jobs/email-templates";
 import { powerUploadHistory, type FormUpload, type UploadHistory } from "../src/packets/power-upload-history";
@@ -181,17 +182,18 @@ function actionUrl(target: Target) {
   return `${PUBLIC_ORIGIN}/vendor`;
 }
 
-async function loadBlankPdf(storageKey: string) {
+async function loadBlankPdf(storageKey: string, settings: ReturnType<typeof effectiveSettings>) {
+  if (!settings.storageEndpoint || !settings.storageBucket || !settings.storageAccessKey || !settings.storageSecret) {
+    throw new Error("File storage is not configured.");
+  }
+  const endpoint = settings.storageEndpoint.replace(/\/$/, "");
   const client = new S3Client({
-    region: process.env.REGION || "auto",
-    endpoint: process.env.ENDPOINT,
-    forcePathStyle: (process.env.AWS_S3_URL_STYLE || "path") === "path",
-    credentials: {
-      accessKeyId: process.env.ACCESS_KEY_ID || "",
-      secretAccessKey: process.env.SECRET_ACCESS_KEY || "",
-    },
+    region: settings.storageRegion || "auto",
+    endpoint,
+    forcePathStyle: settings.storagePathStyle || /storageapi\.dev|localhost|127\.0\.0\.1/i.test(endpoint),
+    credentials: { accessKeyId: settings.storageAccessKey, secretAccessKey: settings.storageSecret },
   });
-  const object = await client.send(new GetObjectCommand({ Bucket: process.env.BUCKET || "", Key: storageKey }));
+  const object = await client.send(new GetObjectCommand({ Bucket: settings.storageBucket, Key: storageKey }));
   const buffer = Buffer.from(await object.Body!.transformToByteArray());
   if (!buffer.length) throw new Error("Blank power form PDF is empty.");
   return buffer;
@@ -238,6 +240,8 @@ async function main() {
     const versions = await tx.formVersion.findMany({ where: { organizationId }, select: { id: true, schema: true } });
     const schemas = new Map(versions.map((version) => [version.id, formSchemaDefinition.parse(version.schema)] as const));
     const powerFieldIds = [...new Set([...schemas.values()].flatMap((schema) => schema.fields.filter((field) => POWER_KEYS.has(field.key)).map((field) => field.id)))];
+    const renderFieldIds = [...new Set([...schemas.values()].flatMap((schema) => schema.fields.filter((field) => RENDER_KEYS.has(field.key)).map((field) => field.id)))];
+    const approvedDesigns = new Set((await verifiedDesignDocuments(tx, organizationId, renderFieldIds)).map((row) => row.assignmentId).filter(Boolean));
 
     const vendors = await tx.vendor.findMany({
       where: { organizationId, ...ACTIVE_CONTRACTOR },
@@ -360,13 +364,17 @@ async function main() {
           if (!own || (named && standKey(named) !== standKey(stand))) gap.power = "missing";
         }
 
-        for (const field of schema.fields) {
+        const sectionOrder = new Map(schema.sections.map((section) => [section.id, section.order] as const));
+        const ordered = [...schema.fields].sort((a, b) => (sectionOrder.get(a.sectionId) ?? 0) - (sectionOrder.get(b.sectionId) ?? 0) || a.order - b.order);
+        for (const field of ordered) {
           const answer = answers.get(field.id);
           if (!answer?.required || POWER_KEYS.has(field.key)) continue;
           if (!FILE_TYPES.has(field.type) && field.key !== "national_address") continue;
-          const label = field.label.trim();
+          const label = field.key === "vehicle_access_pass_form"
+            ? "Vehicle Access Pass Form (new format, with the delivery date and time for each vehicle)"
+            : field.label.trim();
           if (!answer.filled) {
-            if (RENDER_KEYS.has(field.key)) gap.render = true;
+            if (RENDER_KEYS.has(field.key)) gap.render = !approvedDesigns.has(assignment.id);
             else gap.documents.push(label);
             continue;
           }
@@ -443,7 +451,7 @@ async function main() {
   const graph = graphMailFromSettings(prepared.settings);
   if (!graph) throw new Error("Microsoft Graph is not configured.");
   const logo = publicAssetUrl(PUBLIC_ORIGIN, EMAIL_LOGO_PATH);
-  const pdf = await loadBlankPdf(prepared.powerForm.storageKey);
+  const pdf = await loadBlankPdf(prepared.powerForm.storageKey, prepared.settings);
 
   const queue = SEND ? targets : [sample];
   let ok = 0;

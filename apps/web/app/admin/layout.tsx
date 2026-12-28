@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, BadgeCheck, Box, ClipboardCheck, ClipboardList, Clock3, Download, FilePenLine, Files, History, Layers, LayoutDashboard, Lock, Mail, Settings, Store, Table2, Tickets, UsersRound, Workflow, Zap } from "lucide-react";
+import { AlertTriangle, BadgeCheck, Box, ClipboardCheck, ClipboardList, Clock3, Download, FilePenLine, Files, History, Layers, LayoutDashboard, Lock, Mail, Send, Settings, Store, Table2, Tickets, UsersRound, Workflow, Zap } from "lucide-react";
 import { useMemo } from "react";
 import { usePathname } from "next/navigation";
 import { api } from "@/lib/api";
@@ -23,6 +23,7 @@ const BASE_ITEMS: NavItem[] = [
   { href: "/admin/render-design", label: "Render design", icon: <Box size={16} />, permission: ["submissions.review"] },
   { href: "/admin/approved-designs", label: "Approved designs", icon: <BadgeCheck size={16} />, permission: ["submissions.review"] },
   { href: "/admin/material-specification", label: "Material Specification", icon: <Layers size={16} />, permission: ["submissions.review"] },
+  { href: "/admin/send-email", label: "Send email", icon: <Send size={16} />, permission: ["assignments.write"] },
   { href: "/admin/documents", label: "Files", icon: <Files size={16} />, secondary: true, permission: ["documents.read"] },
   { href: "/admin/submissions", label: "All answers", icon: <ClipboardList size={16} />, secondary: true, permission: ["submissions.read"] },
   { href: "/admin/contractor-data", label: "Contractor data", icon: <Table2 size={16} />, secondary: true, permission: ["submissions.read"] },
@@ -48,6 +49,7 @@ const ROUTE_ACCESS: { prefix: string; permission: string[] }[] = [
   { prefix: "/admin/render-design", permission: ["submissions.review", "submissions.read"] },
   { prefix: "/admin/approved-designs", permission: ["submissions.review", "submissions.read"] },
   { prefix: "/admin/material-specification", permission: ["submissions.review", "submissions.read"] },
+  { prefix: "/admin/send-email", permission: ["assignments.write"] },
   { prefix: "/admin/documents", permission: ["documents.read"] },
   { prefix: "/admin/files", permission: ["documents.read"] },
   { prefix: "/admin/submissions", permission: ["submissions.read"] },

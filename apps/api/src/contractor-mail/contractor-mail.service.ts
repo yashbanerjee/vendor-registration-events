@@ -1,0 +1,238 @@
+import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { randomUUID } from "node:crypto";
+import { AuditService } from "../audit/audit.service";
+import { ACTIVE_CONTRACTOR } from "../common/active-vendor";
+import type { AuthContext } from "../common/auth";
+import { env } from "../config/env";
+import { mimeForFilename, prepareUploadFilename, scanBuffer } from "../documents/scan";
+import { OutboxProcessor, OutboxService } from "../jobs/jobs.service";
+import { TenantService, type Tx } from "../prisma/prisma.service";
+import { StorageService } from "../storage/storage.service";
+import {
+  CONTRACTOR_MAIL_ACTION,
+  CONTRACTOR_MAIL_RESOURCE,
+  CONTRACTOR_MAIL_TYPE,
+  MAIL_FILE_EXTENSIONS,
+  MAX_BODY_LENGTH,
+  MAX_MAIL_BYTES,
+  MAX_MAIL_FILES,
+  MAX_SUBJECT_LENGTH,
+  contractorMailMessages,
+  contractorMailSchema,
+  defaultCopyAddress,
+  isMailAddress,
+  mailFileExtension,
+  mailKey,
+} from "./contractor-mail";
+
+type Upload = { buffer: Buffer; originalname: string; mimetype: string; size: number };
+
+type SentRecord = {
+  companyName: string;
+  to: string;
+  copyTo: string;
+  subject: string;
+  body: string;
+  attachments: string[];
+  keys: { contractor: string; copy: string };
+};
+
+const SLIDE_MIME: Record<string, string> = {
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+};
+
+@Injectable()
+export class ContractorMailService {
+  constructor(
+    @Inject(TenantService) private readonly tenant: TenantService,
+    @Inject(StorageService) private readonly storage: StorageService,
+    @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(OutboxService) private readonly outbox: OutboxService,
+    @Inject(OutboxProcessor) private readonly processor: OutboxProcessor,
+  ) {}
+
+  async overview(user: AuthContext) {
+    this.requireStaff(user);
+    const data = await this.tenant.transaction(user.organizationId, async (tx) => {
+      const vendors = await tx.vendor.findMany({
+        where: { organizationId: user.organizationId, ...ACTIVE_CONTRACTOR },
+        orderBy: { companyName: "asc" },
+        select: {
+          id: true,
+          reference: true,
+          companyName: true,
+          contactName: true,
+          email: true,
+          standNumber: true,
+          stands: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], select: { standNumber: true, sponsorCompanyName: true } },
+        },
+      });
+      const history = await this.history(tx, user.organizationId);
+      return {
+        contractors: vendors
+          .filter((vendor) => isMailAddress(vendor.email))
+          .map((vendor) => ({
+            id: vendor.id,
+            reference: vendor.reference,
+            companyName: vendor.companyName || vendor.reference,
+            contactName: vendor.contactName,
+            email: vendor.email.trim(),
+            stands: vendor.stands.length
+              ? vendor.stands.map((stand) => stand.standNumber).filter(Boolean)
+              : vendor.standNumber.split(/[;,]/).map((part) => part.trim()).filter(Boolean),
+            sponsors: vendor.stands.map((stand) => stand.sponsorCompanyName).filter(Boolean),
+          })),
+        history,
+      };
+    }, { timeout: 20_000 });
+    return {
+      data: {
+        ...data,
+        copyTo: defaultCopyAddress(env().SUBMISSION_NOTIFY_EMAILS, user.email),
+        limits: {
+          maxFiles: MAX_MAIL_FILES,
+          maxBytes: MAX_MAIL_BYTES,
+          maxSubject: MAX_SUBJECT_LENGTH,
+          maxBody: MAX_BODY_LENGTH,
+          extensions: MAIL_FILE_EXTENSIONS,
+        },
+      },
+    };
+  }
+
+  async send(user: AuthContext, raw: unknown, files: Upload[]) {
+    this.requireStaff(user);
+    const mail = contractorMailSchema.parse(raw);
+    if (files.length > MAX_MAIL_FILES) throw new ConflictException(`Attach up to ${MAX_MAIL_FILES} files.`);
+    const totalBytes = files.reduce((sum, file) => sum + file.buffer.length, 0);
+    if (totalBytes > MAX_MAIL_BYTES) throw new ConflictException(`Attachments can be up to ${MAX_MAIL_BYTES / 1024 / 1024} MB in total.`);
+
+    const prepared = await this.tenant.transaction(user.organizationId, async (tx) => {
+      const vendor = await tx.vendor.findFirst({
+        where: { id: mail.vendorId, organizationId: user.organizationId, ...ACTIVE_CONTRACTOR },
+        select: { id: true, companyName: true, reference: true, email: true },
+      });
+      const existing = await tx.outboxEvent.findUnique({
+        where: { idempotencyKey: mailKey(user.organizationId, mail.requestId, "contractor") },
+        select: { id: true },
+      });
+      return { vendor, existing };
+    });
+    const vendor = prepared.vendor;
+    if (!vendor) throw new NotFoundException("This contractor is no longer available.");
+    if (!isMailAddress(vendor.email)) throw new ConflictException("This contractor has no valid email address.");
+    if (prepared.existing) return { data: { ok: true, to: vendor.email.trim(), copyTo: mail.copyTo } };
+
+    const checked: { buffer: Buffer; filename: string; mimeType: string }[] = [];
+    for (const file of files) {
+      if (!file.buffer?.length) throw new ConflictException("One of the attached files is empty.");
+      const filename = prepareUploadFilename(file.originalname, file.buffer, file.mimetype || "");
+      const extension = mailFileExtension(filename);
+      if (!MAIL_FILE_EXTENSIONS.includes(extension)) throw new ConflictException(`${filename} is not a supported file type.`);
+      const mimeType = SLIDE_MIME[extension] ?? mimeForFilename(filename, file.mimetype || "");
+      const scan = await scanBuffer(file.buffer, filename, mimeType, { host: env().CLAMAV_HOST, port: env().CLAMAV_PORT });
+      if (!scan.clean) throw new ConflictException(`${filename}: ${scan.details || "This file was rejected."}`);
+      checked.push({ buffer: file.buffer, filename, mimeType });
+    }
+
+    const attachments: { storageKey: string; filename: string; mimeType: string }[] = [];
+    for (const file of checked) {
+      const storageKey = `org/${user.organizationId}/contractor-email/${mail.requestId}/${randomUUID()}`;
+      try {
+        await this.storage.put(user.organizationId, storageKey, file.buffer, file.mimeType);
+      } catch {
+        throw new ConflictException("The attached files could not be stored. Please try again.");
+      }
+      attachments.push({ storageKey, filename: file.filename, mimeType: file.mimeType });
+    }
+
+    const messages = contractorMailMessages({ organizationId: user.organizationId, mail, contractorEmail: vendor.email, attachments });
+    const record: SentRecord = {
+      companyName: vendor.companyName || vendor.reference,
+      to: vendor.email.trim().toLowerCase(),
+      copyTo: mail.copyTo,
+      subject: mail.subject,
+      body: mail.body,
+      attachments: attachments.map((file) => file.filename),
+      keys: {
+        contractor: mailKey(user.organizationId, mail.requestId, "contractor"),
+        copy: messages.find((message) => message.kind === "copy")?.idempotencyKey ?? "",
+      },
+    };
+
+    await this.tenant.transaction(user.organizationId, async (tx) => {
+      const duplicate = await tx.outboxEvent.findUnique({ where: { idempotencyKey: record.keys.contractor }, select: { id: true } });
+      if (duplicate) return;
+      for (const message of messages) {
+        await this.outbox.enqueue(tx, {
+          organizationId: user.organizationId,
+          type: CONTRACTOR_MAIL_TYPE,
+          idempotencyKey: message.idempotencyKey,
+          payload: message.payload,
+        });
+      }
+      await this.audit.record(tx, {
+        organizationId: user.organizationId,
+        actorId: user.id,
+        actorRole: user.roles.join(","),
+        action: CONTRACTOR_MAIL_ACTION,
+        resourceType: CONTRACTOR_MAIL_RESOURCE,
+        resourceId: mail.requestId,
+        vendorId: vendor.id,
+        newValue: record,
+      });
+    }, { timeout: 20_000 });
+
+    if (env().JOBS_MODE === "inline") void this.processor.flush(20);
+    return { data: { ok: true, to: record.to, copyTo: record.copyTo } };
+  }
+
+  private async history(tx: Tx, organizationId: string) {
+    const rows = await tx.auditLog.findMany({
+      where: { organizationId, resourceType: CONTRACTOR_MAIL_RESOURCE, action: CONTRACTOR_MAIL_ACTION },
+      orderBy: { createdAt: "desc" },
+      take: 20,
+      select: { id: true, vendorId: true, createdAt: true, newValue: true },
+    });
+    if (!rows.length) return [];
+    const visible = new Set(
+      (await tx.vendor.findMany({
+        where: { organizationId, id: { in: rows.flatMap((row) => (row.vendorId ? [row.vendorId] : [])) }, hidden: false },
+        select: { id: true },
+      })).map((vendor) => vendor.id),
+    );
+    const records = rows
+      .filter((row) => row.vendorId && visible.has(row.vendorId) && row.newValue && typeof row.newValue === "object")
+      .map((row) => ({ id: row.id, createdAt: row.createdAt, record: row.newValue as unknown as SentRecord }));
+    const keys = records.flatMap(({ record }) => [record.keys?.contractor, record.keys?.copy]).filter((key): key is string => Boolean(key));
+    const [messages, events] = await Promise.all([
+      tx.emailMessage.findMany({ where: { organizationId, idempotencyKey: { in: keys } }, select: { idempotencyKey: true, status: true } }),
+      tx.outboxEvent.findMany({ where: { organizationId, idempotencyKey: { in: keys } }, select: { idempotencyKey: true, status: true } }),
+    ]);
+    const statusOf = (key: string) => {
+      const message = messages.find((row) => row.idempotencyKey === key)?.status;
+      if (message && message !== "QUEUED") return message;
+      const event = events.find((row) => row.idempotencyKey === key)?.status;
+      if (event === "FAILED") return "FAILED";
+      if (event === "PUBLISHED") return "SENT";
+      return "QUEUED";
+    };
+    return records.map(({ id, createdAt, record }) => ({
+      id,
+      createdAt,
+      companyName: record.companyName,
+      to: record.to,
+      copyTo: record.copyTo,
+      subject: record.subject,
+      body: record.body,
+      attachments: record.attachments ?? [],
+      status: statusOf(record.keys.contractor),
+      copyStatus: record.keys.copy ? statusOf(record.keys.copy) : statusOf(record.keys.contractor),
+    }));
+  }
+
+  private requireStaff(user: AuthContext) {
+    if (user.vendorId) throw new ForbiddenException("You do not have permission for this action.");
+  }
+}
