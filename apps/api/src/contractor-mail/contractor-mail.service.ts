@@ -35,7 +35,7 @@ import {
   invoiceDraftCopy,
   invoiceFileProblem,
   matchInvoiceFile,
-  oneInvoiceDraftPerContractor,
+  oneInvoiceDraftPerStand,
   readInvoiceZip,
 } from "./invoice-mail";
 
@@ -203,7 +203,7 @@ export class ContractorMailService {
       };
     });
 
-    return { data: { drafts: oneInvoiceDraftPerContractor(drafts, contractors, { subject, body }), subject, body } };
+    return { data: { drafts: oneInvoiceDraftPerStand(drafts, contractors, { subject, body }), subject, body } };
   }
 
   async send(user: AuthContext, raw: unknown, files: Upload[]) {

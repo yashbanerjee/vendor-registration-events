@@ -221,7 +221,7 @@ export function InvoiceDrafts({
           void createDrafts();
         }}
       >
-        <Field label="Invoice ZIP" hint={`Each invoice needs its stand number in the file name or folder name. Up to ${limits.maxInvoiceFiles ?? 80} files and ${formatSize(limits.maxInvoiceZipBytes ?? 25 * 1024 * 1024)}.`}>
+        <Field label="Invoice ZIP" hint={`Each invoice needs its stand number in the file name or folder name. Each stand is drafted as its own email, with that stand's invoice. Up to ${limits.maxInvoiceFiles ?? 80} files and ${formatSize(limits.maxInvoiceZipBytes ?? 25 * 1024 * 1024)}.`}>
           <input
             ref={zipInput}
             type="file"
@@ -345,7 +345,7 @@ export function InvoiceDrafts({
                     >
                       <option value="">Select a contractor</option>
                       {contractors.map((row) => (
-                        <option key={row.id} value={row.id}>{row.companyName} · {row.stands[0] || row.email}</option>
+                        <option key={row.id} value={row.id}>{row.companyName} · {row.email}</option>
                       ))}
                     </select>
                   </Field>
@@ -374,14 +374,14 @@ export function InvoiceDrafts({
       ) : null}
 
       <Modal open={confirming} title="Send these invoice emails?" dismissible={!sending} onClose={() => setConfirming(false)}>
-        <p className="mb-3 text-sm text-muted">Each contractor receives their own email and invoice. Your copy is sent separately for each one.</p>
+        <p className="mb-3 text-sm text-muted">Each stand is sent in its own email, with that stand's invoice. Your copy is sent separately for each one.</p>
         <ul className="mb-4 grid max-h-72 gap-2 overflow-y-auto text-sm">
           {selected.map((draft) => {
             const contractor = contractorName.get(draft.vendorId);
             return (
               <li key={draft.id} className="flex items-start justify-between gap-2 rounded-md border border-[var(--field-border)] px-3 py-2">
                 <span>
-                  <span className="block font-medium">{contractor?.companyName ?? "Contractor"}</span>
+                  <span className="block font-medium">{contractor?.companyName ?? "Contractor"}{draft.standNumber ? ` · ${draft.standNumber}` : ""}</span>
                   <span className="block text-xs text-muted">{draft.subject} · {draft.attachments.map((file) => file.name).join(", ") || draft.filename}</span>
                 </span>
                 <button

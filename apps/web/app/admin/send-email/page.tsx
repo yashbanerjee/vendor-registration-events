@@ -200,7 +200,7 @@ export default function SendEmailPage() {
     <div>
       <PageHeader
         title="Send email"
-        description="Choose a contractor, write your message and attach media. You can CC one or more addresses on the contractor email. Your copy is sent separately. Invoice ZIP drafts one email per contractor, with one stand number."
+        description="Choose a contractor, write your message and attach media. You can CC one or more addresses on the contractor email. Your copy is sent separately. Invoice ZIP drafts one email per stand, with that stand's invoice."
       />
       {message ? (
         <p role="status" className="mb-3 rounded-md border border-[color-mix(in_srgb,var(--success)_45%,transparent)] bg-[var(--badge-success-bg)] px-3 py-2 text-sm text-foreground">
