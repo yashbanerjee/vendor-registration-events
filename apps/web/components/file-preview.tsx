@@ -1,7 +1,22 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Component, useEffect, useRef, useState, type ReactNode } from "react";
+import { sheetCellText } from "@/lib/sheet-text";
 import { ErrorNote, LoadingState, Modal } from "./ui";
+
+/** Keep a preview failure inside the file card so the review page stays open. */
+class PreviewGuard extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (this.state.failed) {
+      return <p className="text-sm text-muted">This file could not be shown. Download it to open it on this device.</p>;
+    }
+    return this.props.children;
+  }
+}
 
 type DownloadOverride = { query: string; filename: string };
 
@@ -89,13 +104,15 @@ export function PreviewPane({ src, filename, tall, downloadHref, downloadName, h
   const kind = previewKind(filename);
   return (
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
-      {kind === "pdf" ? <PdfPages src={src} tall={tall} /> : null}
-      {kind === "image" ? <ImageView src={src} alt={filename} /> : null}
-      {kind === "video" ? <MediaView src={src} kind="video" tall={tall} /> : null}
-      {kind === "audio" ? <MediaView src={src} kind="audio" /> : null}
-      {kind === "model" ? <ModelView src={src} filename={filename} tall={tall} /> : null}
-      {kind === "sheet" ? <SheetView src={src} tall={tall} /> : null}
-      {kind === "text" || kind === "other" ? <FileBody src={src} filename={filename} tall={tall} /> : null}
+      <PreviewGuard>
+        {kind === "pdf" ? <PdfPages src={src} tall={tall} /> : null}
+        {kind === "image" ? <ImageView src={src} alt={filename} /> : null}
+        {kind === "video" ? <MediaView src={src} kind="video" tall={tall} /> : null}
+        {kind === "audio" ? <MediaView src={src} kind="audio" /> : null}
+        {kind === "model" ? <ModelView src={src} filename={filename} tall={tall} /> : null}
+        {kind === "sheet" ? <SheetView src={src} tall={tall} /> : null}
+        {kind === "text" || kind === "other" ? <FileBody src={src} filename={filename} tall={tall} /> : null}
+      </PreviewGuard>
       {hideDownload ? null : (
         <a className="text-sm underline" href={downloadHref} download={downloadName || filename}>
           Download
@@ -209,7 +226,7 @@ function SheetView({ src, tall }: { src: string; tall?: boolean }) {
               let text = "";
               if (!cell.isMerged || cell.master === cell) {
                 try {
-                  text = cell.value instanceof Date ? cell.value.toISOString().slice(0, 10) : cell.text;
+                  text = sheetCellText(cell.value instanceof Date ? cell.value : cell.text || cell.value);
                 } catch {
                   text = "";
                 }
@@ -260,7 +277,7 @@ function SheetView({ src, tall }: { src: string; tall?: boolean }) {
                 <tr key={r}>
                   <th className="sticky left-0 border border-slate-200 bg-slate-100 px-2 py-1 text-right font-normal text-slate-500">{r + 1}</th>
                   {row.slice(0, sheet.columns).map((cell, c) => (
-                    <td key={c} className="max-w-[18rem] min-w-[5rem] whitespace-pre-wrap break-words border border-slate-200 px-2 py-1 align-top">{cell}</td>
+                    <td key={c} className="max-w-[18rem] min-w-[5rem] whitespace-pre-wrap break-words border border-slate-200 px-2 py-1 align-top">{sheetCellText(cell)}</td>
                   ))}
                 </tr>
               ))}
@@ -514,7 +531,7 @@ function sniffedImageType(bytes: ArrayBuffer, headerType: string) {
 }
 
 function previewKind(filename: string): "pdf" | "image" | "video" | "audio" | "model" | "sheet" | "text" | "other" {
-  const extension = filename.toLowerCase().split(".").pop() ?? "";
+  const extension = String(filename || "").toLowerCase().split(".").pop() ?? "";
   if (extension === "pdf") return "pdf";
   if (extension === "xlsx" || extension === "xlsm") return "sheet";
   if (["png", "jpg", "jpeg", "jpe", "jfif", "gif", "webp", "bmp", "avif", "tif", "tiff", "heic"].includes(extension)) return "image";
