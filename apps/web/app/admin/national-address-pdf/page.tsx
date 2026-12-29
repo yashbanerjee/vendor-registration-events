@@ -38,6 +38,17 @@ function standDownloadName(row: AddressPdfRow) {
   });
 }
 
+function latestUploadsFirst(left: AddressPdfRow, right: AddressPdfRow) {
+  if (left.uploaded !== right.uploaded) return left.uploaded ? -1 : 1;
+  if (left.uploaded && right.uploaded) {
+    const leftAt = left.uploadedAt ? Date.parse(left.uploadedAt) || 0 : 0;
+    const rightAt = right.uploadedAt ? Date.parse(right.uploadedAt) || 0 : 0;
+    if (leftAt !== rightAt) return rightAt - leftAt;
+  }
+  if (left.required !== right.required) return left.required ? -1 : 1;
+  return (left.stand.standNumber || "").localeCompare(right.stand.standNumber || "");
+}
+
 export default function NationalAddressPdfPage() {
   const client = useQueryClient();
   const { session } = useSession();
@@ -56,26 +67,30 @@ export default function NationalAddressPdfPage() {
   const allRows = query.data?.data ?? [];
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    return allRows.filter((row) => {
-      if (filter === "uploaded" && !row.uploaded) return false;
-      if (filter === "missing" && row.uploaded) return false;
-      if (filter === "required-missing" && (row.uploaded || !row.required)) return false;
-      if (!needle) return true;
-      return [
-        row.vendor.companyName,
-        row.vendor.contactName,
-        row.vendor.email,
-        row.vendor.phone,
-        row.stand.standNumber,
-        row.stand.sponsorCompanyName,
-        row.filename,
-        row.uploaded ? "uploaded" : "not uploaded",
-        row.required ? "required" : "optional",
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(needle);
-    });
+    return allRows
+      .filter((row) => {
+        if (filter === "uploaded" && !row.uploaded) return false;
+        if (filter === "missing" && row.uploaded) return false;
+        if (filter === "required-missing" && (row.uploaded || !row.required)) return false;
+        if (filter === "unread" && !row.unread) return false;
+        if (!needle) return true;
+        return [
+          row.vendor.companyName,
+          row.vendor.contactName,
+          row.vendor.email,
+          row.vendor.phone,
+          row.stand.standNumber,
+          row.stand.sponsorCompanyName,
+          row.filename,
+          row.uploaded ? "uploaded" : "not uploaded",
+          row.required ? "required" : "optional",
+          row.unread ? "not viewed" : "viewed",
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(needle);
+      })
+      .sort(latestUploadsFirst);
   }, [allRows, q, filter]);
   const rows = usePagedRows(filtered, `${q}:${filter}`);
   const uploaded = query.data?.uploadedCount ?? allRows.filter((row) => row.uploaded).length;
@@ -100,6 +115,7 @@ export default function NationalAddressPdfPage() {
     setDownloading(row.id);
     try {
       await download(`/documents/${row.id}/content?disposition=attachment&${standNamingQuery(row.stand)}`, standDownloadName(row));
+      await markOpened(row.id);
       await refresh();
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "Could not download this file.");
@@ -163,7 +179,7 @@ export default function NationalAddressPdfPage() {
     <div>
       <PageHeader
         title="National Address PDF"
-        description="National Address PDF uploads for each stand. Required stands must upload this file. Other stands can upload it optionally."
+        description="Latest National Address PDF uploads appear first. Required stands must upload this file. Other stands can upload it optionally."
         actions={
           <Button onClick={() => void exportVisible()} disabled={exporting || filtered.length === 0} title="Download the rows currently shown after the search and status filters">
             <Download size={14} aria-hidden />
@@ -174,7 +190,7 @@ export default function NationalAddressPdfPage() {
       <StatGrid>
         <StatCard label="Uploaded" value={uploaded} />
         <StatCard label="Required, not uploaded" value={missingRequired} />
-        <StatCard label="Unread" value={unreadCount} hint="For your account" />
+        <StatCard label="Not viewed" value={unreadCount} hint="Latest files for your account" />
       </StatGrid>
       <FilterBar className="mt-3">
         <input
@@ -189,6 +205,7 @@ export default function NationalAddressPdfPage() {
           <option value="uploaded">Uploaded</option>
           <option value="missing">Not uploaded</option>
           <option value="required-missing">Required, not uploaded</option>
+          <option value="unread">Not viewed</option>
         </select>
       </FilterBar>
       <ErrorNote className="mb-3" message={error || (query.isError ? "Could not load national address PDFs." : "")} />
@@ -216,7 +233,7 @@ export default function NationalAddressPdfPage() {
               <tr key={row.assignmentId} className={row.unread ? "bg-[var(--badge-info-bg)] font-semibold" : undefined}>
                 <td data-label="Sponsor name">
                   <span className="inline-flex items-center gap-2">
-                    {row.unread ? <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-brand" aria-label="Unread" /> : null}
+                    {row.unread ? <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-brand" aria-label="Not viewed" /> : null}
                     {row.stand.sponsorCompanyName || "—"}
                   </span>
                 </td>

@@ -134,7 +134,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   });
   const addressPdfs = useQuery({
     queryKey: ["address-pdf", userId],
-    queryFn: () => api<{ data: unknown[]; missingRequiredCount?: number }>("/documents/address-pdf"),
+    queryFn: () => api<{ data: unknown[]; unreadCount?: number }>("/documents/address-pdf"),
     enabled: canReview && Boolean(userId),
     refetchInterval: 60_000,
     retry: 4,
@@ -156,10 +156,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         if (item.href === "/admin/approved-designs") return { ...item, badge: uniqueStandCount(approvedDesigns.data?.data ?? []) };
         if (item.href === "/admin/power-orders") return { ...item, badge: powerUnread.data?.data.unreadCount ?? 0 };
         if (item.href === "/admin/material-specification") return { ...item, badge: materialUnread.data?.data.unreadCount ?? 0 };
-        if (item.href === "/admin/national-address-pdf") return { ...item, badge: addressPdfs.data?.missingRequiredCount ?? 0 };
+        if (item.href === "/admin/national-address-pdf") return { ...item, badge: addressPdfs.data?.unreadCount ?? 0 };
         return item;
       }),
-    [unread.data?.data.unreadCount, approved.data?.data.length, notSubmitted.data?.data.length, renderUnread.data?.data.standCount, renderUnread.data?.data.unreadCount, approvedDesigns.data?.data, powerUnread.data?.data.unreadCount, materialUnread.data?.data.unreadCount, addressPdfs.data?.missingRequiredCount],
+    [unread.data?.data.unreadCount, approved.data?.data.length, notSubmitted.data?.data.length, renderUnread.data?.data.standCount, renderUnread.data?.data.unreadCount, approvedDesigns.data?.data, powerUnread.data?.data.unreadCount, materialUnread.data?.data.unreadCount, addressPdfs.data?.unreadCount],
   );
 
   return (

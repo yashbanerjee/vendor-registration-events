@@ -805,7 +805,12 @@ export class DocumentsService {
           stands,
         };
       }).sort((left, right) => {
-        if (left.uploaded !== right.uploaded) return left.uploaded ? 1 : -1;
+        if (left.uploaded !== right.uploaded) return left.uploaded ? -1 : 1;
+        if (left.uploaded && right.uploaded) {
+          const leftAt = left.uploadedAt ? new Date(left.uploadedAt).getTime() : 0;
+          const rightAt = right.uploadedAt ? new Date(right.uploadedAt).getTime() : 0;
+          if (leftAt !== rightAt) return rightAt - leftAt;
+        }
         if (left.required !== right.required) return left.required ? -1 : 1;
         return (left.stand.standNumber || "").localeCompare(right.stand.standNumber || "");
       });
