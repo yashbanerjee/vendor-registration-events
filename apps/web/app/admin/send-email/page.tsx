@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText, Film, ImageIcon, Music, Paperclip, Send, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { compactStandKey } from "@vmp/shared";
 import { ApiError, api } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
 import { Badge, Button, EmptyState, ErrorNote, Field, LoadingState, Modal, ModalActions, PageHeader, StatusBadge, inputClass, textareaClass } from "@/components/ui";
@@ -402,22 +403,37 @@ function Detail({ label, value }: { label: string; value: string }) {
   );
 }
 
-function contractorMeta(row: Contractor) {
-  return [row.stands[0] || "", row.email].filter(Boolean).join(" · ");
+function standMatchesSearch(stand: string, term: string) {
+  const compactTerm = compactStandKey(term);
+  if (!compactTerm) return false;
+  return compactStandKey(stand).includes(compactTerm);
+}
+
+function shownStands(row: Contractor, term = "") {
+  const matched = term.trim() ? row.stands.filter((stand) => standMatchesSearch(stand, term)) : [];
+  return (matched.length ? matched : row.stands).filter(Boolean).join(", ");
+}
+
+function contractorMeta(row: Contractor, stands = shownStands(row)) {
+  return [stands, row.email].filter(Boolean).join(" · ");
+}
+
+function contractorMatchesSearch(row: Contractor, term: string) {
+  if (row.stands.some((stand) => standMatchesSearch(stand, term))) return true;
+  return [row.companyName, row.contactName, row.email, row.reference, ...row.sponsors].join(" ").toLowerCase().includes(term);
 }
 
 function ContractorPicker({ contractors, selected, onSelect }: { contractors: Contractor[]; selected: Contractor | null; onSelect: (id: string) => void }) {
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  const [selectedStand, setSelectedStand] = useState("");
   const wrapper = useRef<HTMLDivElement>(null);
 
   const matches = useMemo(() => {
     const term = search.trim().toLowerCase();
     if (!term) return contractors;
-    return contractors.filter((row) =>
-      [row.companyName, row.contactName, row.email, row.reference, ...row.stands, ...row.sponsors].join(" ").toLowerCase().includes(term),
-    );
+    return contractors.filter((row) => contractorMatchesSearch(row, term));
   }, [contractors, search]);
 
   useEffect(() => {
@@ -434,6 +450,7 @@ function ContractorPicker({ contractors, selected, onSelect }: { contractors: Co
   }, [active, open]);
 
   function choose(row: Contractor) {
+    setSelectedStand(shownStands(row, search));
     onSelect(row.id);
     setSearch("");
     setOpen(false);
@@ -446,9 +463,9 @@ function ContractorPicker({ contractors, selected, onSelect }: { contractors: Co
         <div className="flex items-center justify-between gap-3 rounded-md border border-[var(--field-border)] bg-field px-3 py-2">
           <div className="min-w-0">
             <p className="truncate font-semibold text-[var(--heading)]">{selected.companyName}</p>
-            <p className="break-words text-xs text-muted">{[selected.contactName, contractorMeta(selected)].filter(Boolean).join(" · ")}</p>
+            <p className="break-words text-xs text-muted">{[selected.contactName, contractorMeta(selected, selectedStand || shownStands(selected))].filter(Boolean).join(" · ")}</p>
           </div>
-          <Button type="button" size="sm" onClick={() => onSelect("")}>Change</Button>
+          <Button type="button" size="sm" onClick={() => { setSelectedStand(""); onSelect(""); }}>Change</Button>
         </div>
       </div>
     );
@@ -508,7 +525,7 @@ function ContractorPicker({ contractors, selected, onSelect }: { contractors: Co
               onClick={() => choose(row)}
             >
               <span className="block truncate font-medium text-[var(--heading)]">{row.companyName}</span>
-              <span className="block truncate text-xs text-muted">{contractorMeta(row)}</span>
+              <span className="block truncate text-xs text-muted">{contractorMeta(row, shownStands(row, search))}</span>
             </li>
           )) : (
             <li className="px-3 py-3 text-muted">No contractors match your search.</li>

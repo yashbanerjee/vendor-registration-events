@@ -345,7 +345,7 @@ export function InvoiceDrafts({
                     >
                       <option value="">Select a contractor</option>
                       {contractors.map((row) => (
-                        <option key={row.id} value={row.id}>{row.companyName} · {row.email}</option>
+                        <option key={row.id} value={row.id}>{row.companyName} · {row.stands.join(", ") || row.email}</option>
                       ))}
                     </select>
                   </Field>
