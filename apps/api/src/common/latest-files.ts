@@ -75,6 +75,19 @@ export function onlyCurrentUploads<T extends UploadRow>(rows: T[]): T[] {
   return rows.filter((row) => !row.assignmentId || !row.fieldId || keep.has(row.id));
 }
 
+/**
+ * Last designs left after the current 3D render field was emptied.
+ * Returns nothing while a current upload is still on the field.
+ */
+export function previousUploadSet<T extends UploadRow & { status?: string }>(rows: T[]): T[] {
+  if (rows.some((row) => row.status === "AVAILABLE")) return [];
+  const past = rows.filter((row) => {
+    if (row.status && row.status !== "ARCHIVED" && row.status !== "REPLACED") return false;
+    return !(row.category || "").startsWith(RETIRED_FILE_PREFIX);
+  });
+  return currentUploadSet(past);
+}
+
 /** Ids of AVAILABLE uploads that an earlier upload set left behind. */
 export async function supersededDocumentIds(tx: Tx, where: Prisma.DocumentWhereInput): Promise<string[]> {
   const rows = await tx.document.findMany({

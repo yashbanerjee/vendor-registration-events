@@ -20,6 +20,7 @@ const OPEN_STATUSES = new Set([
   "APPROVED",
 ]);
 const ADDRESS_KEY = "national_address";
+const ADDRESS_PDF_KEY = "address_pdf";
 const VAT_KEY = "vat_certificate";
 const POWER_SESSION_KEY = "vmp-power-popup-dismissed";
 const MATERIAL_SESSION_KEY = "vmp-material-popup-dismissed";
@@ -58,10 +59,12 @@ function assignmentNeedsCompliance(assignment: VendorAssignment) {
   if (!OPEN_STATUSES.has(assignment.status)) return false;
   const address = fieldByKey(assignment, ADDRESS_KEY);
   const vat = fieldByKey(assignment, VAT_KEY);
-  if (!address && !vat) return false;
+  const addressPdf = fieldByKey(assignment, ADDRESS_PDF_KEY);
+  if (!address && !vat && !addressPdf?.required) return false;
   const values = assignment.values ?? {};
   if (address && isBlankText(values[address.id])) return true;
   if (vat && !hasDocument(values[vat.id])) return true;
+  if (addressPdf?.required && !hasDocument(values[addressPdf.id])) return true;
   return false;
 }
 
@@ -82,14 +85,18 @@ export function ComplianceFieldsPopup({
 }) {
   const client = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
+  const addressPdfRef = useRef<HTMLInputElement>(null);
   const [address, setAddress] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [addressPdfFile, setAddressPdfFile] = useState<File | null>(null);
   const [error, setError] = useState("");
 
   const targets = useMemo(() => assignments.filter(assignmentNeedsCompliance), [assignments]);
   const primary = targets[0] ?? null;
   const addressField = primary ? fieldByKey(primary, ADDRESS_KEY) : null;
   const vatField = primary ? fieldByKey(primary, VAT_KEY) : null;
+  const addressPdfField = primary ? fieldByKey(primary, ADDRESS_PDF_KEY) : null;
+  const addressPdfRequired = Boolean(addressPdfField?.required);
 
   useEffect(() => {
     if (!primary || !addressField) return;
@@ -104,19 +111,32 @@ export function ComplianceFieldsPopup({
     return String((value as { filename?: string }).filename || "").trim();
   })();
 
+  const existingAddressPdfName = (() => {
+    if (!primary || !addressPdfField) return "";
+    const value = primary.values?.[addressPdfField.id];
+    if (!value || typeof value !== "object" || Array.isArray(value)) return "";
+    return String((value as { filename?: string }).filename || "").trim();
+  })();
+
   const save = useMutation({
     mutationFn: async () => {
       if (!primary) throw new Error("No open form.");
-      if (!address.trim()) throw new Error("Enter your national address.");
-      if (!file && !existingVatName) throw new Error("Upload your VAT certificate PDF.");
+      if (addressField && !address.trim()) throw new Error("Enter your national address.");
+      if (vatField && !file && !existingVatName) throw new Error("Upload your VAT certificate PDF.");
       if (file && !pdfFileAllowed(file)) {
         throw new Error("VAT Certificate must be a PDF.");
+      }
+      if (addressPdfRequired && !addressPdfFile && !existingAddressPdfName) throw new Error("Upload your address PDF.");
+      if (addressPdfFile && !pdfFileAllowed(addressPdfFile)) {
+        throw new Error("Address PDF must be a PDF.");
       }
 
       for (const assignment of targets) {
         const addressTarget = fieldByKey(assignment, ADDRESS_KEY);
         const vatTarget = fieldByKey(assignment, VAT_KEY);
+        const addressPdfTarget = fieldByKey(assignment, ADDRESS_PDF_KEY);
         let vatValue = assignment.values?.[vatTarget?.id ?? ""] ?? null;
+        let addressPdfValue = assignment.values?.[addressPdfTarget?.id ?? ""] ?? null;
 
         if (vatTarget && file) {
           const body = new FormData();
@@ -134,9 +154,26 @@ export function ComplianceFieldsPopup({
           };
         }
 
+        if (addressPdfTarget?.required && addressPdfFile) {
+          const body = new FormData();
+          body.set("file", addressPdfFile);
+          body.set("assignmentId", assignment.id);
+          body.set("fieldId", addressPdfTarget.id);
+          body.set("vendorId", assignment.vendor.id);
+          const uploaded = await api<{ data: { id: string; versions: { filename: string }[] } }>("/documents", {
+            method: "POST",
+            body,
+          });
+          addressPdfValue = {
+            documentId: uploaded.data.id,
+            filename: uploaded.data.versions[0]?.filename ?? addressPdfFile.name,
+          };
+        }
+
         const nextValues = { ...(assignment.values ?? {}) };
         if (addressTarget) nextValues[addressTarget.id] = address.trim();
         if (vatTarget && vatValue) nextValues[vatTarget.id] = vatValue;
+        if (addressPdfTarget?.required && addressPdfValue) nextValues[addressPdfTarget.id] = addressPdfValue;
 
         const saved = await api<{ data: VendorAssignment }>(`/assignments/${assignment.id}/draft`, {
           method: "PUT",
@@ -164,14 +201,14 @@ export function ComplianceFieldsPopup({
     onError: (caught) => {
       const message = caught instanceof Error ? caught.message : "";
       setError(
-        /national address|VAT Certificate|PDF/i.test(message)
+        /national address|VAT Certificate|address PDF|PDF/i.test(message)
           ? message
           : vendorErrorMessage(caught, "Could not save. Please try again."),
       );
     },
   });
 
-  if (!standsComplete || !primary || (!addressField && !vatField)) return null;
+  if (!standsComplete || !primary || (!addressField && !vatField && !addressPdfRequired)) return null;
 
   return (
     <Modal open title="Please complete required details" dismissible={false} width="w-[min(560px,calc(100%-1.5rem))]" onClose={() => undefined}>
@@ -180,8 +217,9 @@ export function ComplianceFieldsPopup({
         onSubmit={(event) => {
           event.preventDefault();
           setError("");
-          if (!address.trim()) return setError("Enter your national address.");
-          if (!file && !existingVatName) return setError("Upload your VAT certificate PDF.");
+          if (addressField && !address.trim()) return setError("Enter your national address.");
+          if (vatField && !file && !existingVatName) return setError("Upload your VAT certificate PDF.");
+          if (addressPdfRequired && !addressPdfFile && !existingAddressPdfName) return setError("Upload your address PDF.");
           save.mutate();
         }}
       >
@@ -192,6 +230,12 @@ export function ComplianceFieldsPopup({
           <p className="min-w-0 text-sm leading-6 text-muted">
             Before you continue, enter your <strong className="font-semibold text-[var(--heading)]">National Address</strong> and upload your{" "}
             <strong className="font-semibold text-[var(--heading)]">VAT Certificate</strong> (PDF). Both are mandatory.
+            {addressPdfRequired ? (
+              <>
+                {" "}
+                Upload your <strong className="font-semibold text-[var(--heading)]">Address PDF</strong> as well.
+              </>
+            ) : null}
           </p>
         </div>
         <ErrorNote message={error} />
@@ -220,6 +264,20 @@ export function ComplianceFieldsPopup({
               onChange={(event) => setFile(event.target.files?.[0] ?? null)}
             />
             {file ? <p className="mt-1 truncate text-xs text-muted">{file.name}</p> : null}
+          </Field>
+        ) : null}
+        {addressPdfRequired && addressPdfField ? (
+          <Field label="Address PDF *" hint={existingAddressPdfName && !addressPdfFile ? `Current file: ${existingAddressPdfName}` : "PDF only"}>
+            <input
+              ref={addressPdfRef}
+              className={inputClass}
+              type="file"
+              accept=".pdf,application/pdf"
+              disabled={save.isPending}
+              required={!existingAddressPdfName}
+              onChange={(event) => setAddressPdfFile(event.target.files?.[0] ?? null)}
+            />
+            {addressPdfFile ? <p className="mt-1 truncate text-xs text-muted">{addressPdfFile.name}</p> : null}
           </Field>
         ) : null}
         <ModalActions>

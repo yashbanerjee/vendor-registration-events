@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ADDED_FILE_CATEGORY, currentUploadSet, onlyCurrentUploads, servedDocumentId } from "./latest-files";
+import { ADDED_FILE_CATEGORY, currentUploadSet, onlyCurrentUploads, previousUploadSet, servedDocumentId } from "./latest-files";
 
 const upload = (id: string, minutes: number, extra: { category?: string; checksum?: string; fieldId?: string } = {}) => {
   const createdAt = new Date(Date.UTC(2026, 11, 20) + minutes * 60_000);
@@ -45,4 +45,21 @@ test("an older link is rewritten onto the newest upload", () => {
 
 test("with no current upload, the requested file is served", () => {
   assert.equal(servedDocumentId({ id: "archived-render", status: "ARCHIVED" }, []), "archived-render");
+});
+
+test("an empty render field shows the last removed designs", () => {
+  const rows = [
+    { ...upload("older", 0), status: "REPLACED" },
+    { ...upload("removed-a", 600), status: "ARCHIVED" },
+    { ...upload("removed-b", 605), status: "ARCHIVED" },
+  ];
+  assert.deepEqual(ids(previousUploadSet(rows)), ["removed-b", "removed-a"]);
+});
+
+test("a filled render field does not show previous designs", () => {
+  const rows = [
+    { ...upload("removed", 0), status: "ARCHIVED" },
+    { ...upload("current", 600), status: "AVAILABLE" },
+  ];
+  assert.deepEqual(ids(previousUploadSet(rows)), []);
 });

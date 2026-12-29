@@ -124,7 +124,7 @@ export async function buildContractorDocumentsReport(tx: Tx, organizationId: str
     const parsed = formSchemaDefinition.safeParse(version.schema);
     if (!parsed.success) continue;
     for (const field of parsed.data.fields) {
-      if (field.key === "national_address" || /national address/i.test(field.label)) idsByGroup.get("address")?.add(field.id);
+      if (field.key === "national_address" || (field.type === "text" && /national address/i.test(field.label))) idsByGroup.get("address")?.add(field.id);
       for (const group of Object.keys(FILE_KEYS) as Array<keyof typeof FILE_KEYS>) {
         if (fieldMatches(field, FILE_KEYS[group], FILE_LABELS[group])) idsByGroup.get(group)?.add(field.id);
       }

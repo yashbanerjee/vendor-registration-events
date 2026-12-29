@@ -13,7 +13,7 @@ import { TenantService, type Tx } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
 import { formLockBaseline } from "../common/form-baseline";
 import { assignmentsWithRemovedVerifiedDesign, verifiedDesignDocuments } from "./verified-designs";
-import { ADDED_FILE_CATEGORY, RETIRED_FILE_PREFIX, retiredFileCategory, currentUploadSet, onlyCurrentUploads, resolveLatestDocumentId, supersededDocumentIds } from "../common/latest-files";
+import { ADDED_FILE_CATEGORY, RETIRED_FILE_PREFIX, retiredFileCategory, currentUploadSet, onlyCurrentUploads, previousUploadSet, resolveLatestDocumentId, supersededDocumentIds } from "../common/latest-files";
 import { cellText } from "../platform/review-export";
 import { extensionForMime, fileMatchesAccept, isPreviewableMime, mimeForFilename, prepareUploadFilename, scanBuffer } from "./scan";
 
@@ -482,6 +482,7 @@ export class DocumentsService {
         return {
           id: row.id,
           unread,
+          previous: false,
           status: row.assignment?.status || row.status,
           filename: row.versions[0]?.filename || "design-file",
           mimeType: row.versions[0]?.mimeType || "",
@@ -503,9 +504,86 @@ export class DocumentsService {
           assignmentId: row.assignmentId,
         };
       });
+      const currentAssignments = new Set(documents.map((row) => row.assignmentId).filter((id): id is string => Boolean(id)));
+      const past = await tx.document.findMany({
+        where: {
+          organizationId: user.organizationId,
+          deletedAt: null,
+          status: { in: ["ARCHIVED", "REPLACED"] },
+          fieldId: { in: fieldIds },
+          vendor: ACTIVE_CONTRACTOR,
+          NOT: { category: { startsWith: RETIRED_FILE_PREFIX } },
+          ...(currentAssignments.size ? { assignmentId: { notIn: [...currentAssignments] } } : {}),
+        },
+        include: {
+          vendor: {
+            select: {
+              id: true,
+              companyName: true,
+              contactName: true,
+              email: true,
+              phone: true,
+              standNumber: true,
+              sponsorCompanyName: true,
+              stands: {
+                orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+                select: { standNumber: true, sponsorCompanyName: true },
+              },
+            },
+          },
+          assignment: {
+            select: {
+              id: true,
+              status: true,
+              vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
+            },
+          },
+          versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true, mimeType: true, sizeBytes: true, createdAt: true, checksum: true } },
+        },
+        orderBy: [{ createdAt: "desc" }, { updatedAt: "desc" }],
+        take: 2000,
+      });
+      const previousGroups = new Map<string, typeof past>();
+      for (const row of past) {
+        if (!row.assignmentId || !row.fieldId || currentAssignments.has(row.assignmentId)) continue;
+        const key = `${row.assignmentId}:${row.fieldId}`;
+        const group = previousGroups.get(key);
+        if (group) group.push(row);
+        else previousGroups.set(key, [row]);
+      }
+      for (const group of previousGroups.values()) {
+        for (const row of previousUploadSet(group)) {
+          const stands = this.designStands(row);
+          const stand = stands[0] ?? { standNumber: "", sponsorCompanyName: "" };
+          data.push({
+            id: row.id,
+            unread: false,
+            previous: true,
+            status: row.assignment?.status || row.status,
+            filename: row.versions[0]?.filename || "design-file",
+            mimeType: row.versions[0]?.mimeType || "",
+            sizeBytes: row.versions[0]?.sizeBytes ?? 0,
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt,
+            uploadedAt: row.versions[0]?.createdAt ?? row.createdAt,
+            designApproved: Boolean(row.designApprovedAt),
+            designApprovedAt: row.designApprovedAt,
+            vendor: {
+              id: row.vendor.id,
+              companyName: row.vendor.companyName,
+              contactName: row.vendor.contactName,
+              email: row.vendor.email,
+              phone: row.vendor.phone,
+            },
+            stand,
+            stands,
+            assignmentId: row.assignmentId,
+          });
+        }
+      }
       data.sort((left, right) => right.uploadedAt.getTime() - left.uploadedAt.getTime());
       const standKeys = new Set(
-        data.map((row) => normalizeStandKey(row.stand.standNumber)).filter(Boolean),
+        data.filter((row) => !row.previous).map((row) => normalizeStandKey(row.stand.standNumber)).filter(Boolean),
       );
       return { data, unreadCount: data.filter((row) => row.unread).length, standCount: standKeys.size };
     }, { timeout: 25_000, maxWait: 10_000 });

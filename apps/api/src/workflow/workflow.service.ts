@@ -16,6 +16,7 @@ import {
   toCsv,
   unfilledFieldIds,
   validateSubmission,
+  withAddressPdfRequirement,
   type AssignmentStatus,
   type FormSchemaDefinition,
 } from "@vmp/shared";
@@ -35,6 +36,7 @@ import {
   ADDED_FILE_CATEGORY,
   RETIRED_FILE_PREFIX,
   latestDocumentsByAssignmentField,
+  previousUploadSet,
   withLatestFileAnswers,
 } from "../common/latest-files";
 import {
@@ -272,7 +274,8 @@ export class WorkflowService {
       }
       const latestFiles = await latestDocumentsByAssignmentField(tx, user.organizationId, [assignment.id]);
       const baseline = await this.baselineValues(tx, assignment);
-      const retired = !user.vendorId && user.permissions.includes("documents.read")
+      const staffFiles = !user.vendorId && user.permissions.includes("documents.read");
+      const retired = staffFiles
         ? await tx.document.findMany({
             where: {
               organizationId: user.organizationId,
@@ -290,7 +293,29 @@ export class WorkflowService {
             },
           })
         : [];
-      return { assignment, latestFiles, baseline, retired };
+      const schema = formSchemaDefinition.parse(assignment.formVersion.schema);
+      const renderFields = schema.fields.filter((field) => field.key === "renders_3d" || field.key === "files_7");
+      const previous = staffFiles && renderFields.length
+        ? await tx.document.findMany({
+            where: {
+              organizationId: user.organizationId,
+              assignmentId: assignment.id,
+              fieldId: { in: renderFields.map((field) => field.id) },
+              deletedAt: null,
+              status: { in: ["AVAILABLE", "ARCHIVED", "REPLACED"] },
+            },
+            select: {
+              id: true,
+              fieldId: true,
+              assignmentId: true,
+              category: true,
+              status: true,
+              createdAt: true,
+              versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { filename: true, createdAt: true, checksum: true } },
+            },
+          })
+        : [];
+      return { assignment, latestFiles, baseline, retired, previous, renderFields };
     }, { timeout: 25_000, maxWait: 10_000 });
     return {
       data: {
@@ -305,6 +330,15 @@ export class WorkflowService {
                 filename: file.versions[0]?.filename || "Uploaded file",
                 uploadedAt: file.versions[0]?.createdAt ?? file.createdAt,
               })),
+              previousFiles: row.renderFields.flatMap((field) => {
+                const group = row.previous.filter((file) => file.fieldId === field.id);
+                return previousUploadSet(group).map((file) => ({
+                  documentId: file.id,
+                  fieldKey: field.key,
+                  filename: file.versions[0]?.filename || "Uploaded file",
+                  uploadedAt: file.versions[0]?.createdAt ?? file.createdAt,
+                }));
+              }),
             }),
       },
     };
@@ -917,7 +951,7 @@ export class WorkflowService {
       if (!(completing && assignment.status === "RESUBMITTED_PENDING_REVIEW")) {
         assertTransition(assignment.status, next);
       }
-      const schema = formSchemaDefinition.parse(assignment.formVersion.schema);
+      const schema = this.formSchemaFor(assignment);
       const previous = this.currentValues(assignment);
       // Only this stand's number / sponsor are filled in — each booth has its own form copy.
       const vendorDetails = { stands: this.assignmentStands(assignment) };
@@ -1546,7 +1580,10 @@ export class WorkflowService {
       const latest = assignment.submission?.revisions[0]?.data;
       const values = latest && typeof latest === "object" && !Array.isArray(latest) ? (latest as Record<string, unknown>) : {};
       const parsed = formSchemaDefinition.safeParse(assignment.formVersion.schema);
-      const fields = parsed.success ? fieldAnswers(parsed.data, values) : [];
+      const schema = parsed.success
+        ? withAddressPdfRequirement(parsed.data, this.assignmentStands(assignment).map((stand) => stand.standNumber))
+        : null;
+      const fields = schema ? fieldAnswers(schema, values) : [];
       const electrical = parsed.success
         ? parsed.data.fields
             .filter((field) => electricalKeys.has(field.key))
@@ -2278,6 +2315,19 @@ export class WorkflowService {
     return standsFromLegacy(assignment.vendor.standNumber, assignment.vendor.sponsorCompanyName);
   }
 
+  /** Published form, with the address PDF required only for listed stands. */
+  private formSchemaFor(assignment: {
+    formVersion: { schema: unknown };
+    vendorStand: { standNumber: string; sponsorCompanyName: string } | null;
+    vendor: { standNumber: string; sponsorCompanyName: string };
+  }): FormSchemaDefinition {
+    const schema = formSchemaDefinition.parse(assignment.formVersion.schema);
+    return withAddressPdfRequirement(
+      schema,
+      this.assignmentStands(assignment).map((stand) => stand.standNumber),
+    );
+  }
+
   private async load(tx: Tx, user: AuthContext, id: string) {
     const assignment = await tx.formAssignment.findFirst({
       where: { id, organizationId: user.organizationId, ...(user.vendorId ? { vendorId: user.vendorId } : {}) },
@@ -2350,7 +2400,7 @@ export class WorkflowService {
     latestFiles?: Awaited<ReturnType<typeof latestDocumentsByAssignmentField>>,
     baselineValues?: Record<string, unknown>,
   ) {
-    const fullSchema = formSchemaDefinition.parse(assignment.formVersion.schema);
+    const fullSchema = this.formSchemaFor(assignment);
     const standDetails = { stands: this.assignmentStands(assignment) };
     // Contractors do not see stand / sponsor questions again — those come from this stand's registration.
     const schema = vendorView ? withoutProvidedDetails(fullSchema, standDetails) : fullSchema;

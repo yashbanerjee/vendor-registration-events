@@ -12,7 +12,7 @@
  */
 import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { PrismaClient } from "@prisma/client";
-import { fieldAnswers, formSchemaDefinition, looksLikePowerOrderFilename, matchStandFromFilename, normalizeStandKey } from "@vmp/shared";
+import { fieldAnswers, formSchemaDefinition, looksLikePowerOrderFilename, matchStandFromFilename, normalizeStandKey, withAddressPdfRequirement } from "@vmp/shared";
 import { ACTIVE_CONTRACTOR } from "../src/common/active-vendor";
 import { fileEntries, revisionValues } from "../src/common/form-baseline";
 import { latestDocumentsByAssignmentField, withLatestFileAnswers } from "../src/common/latest-files";
@@ -336,8 +336,9 @@ async function main() {
 
       const gaps: StandGap[] = [];
       for (const assignment of vendor.assignments) {
-        const schema = schemas.get(assignment.formVersionId)!;
+        const published = schemas.get(assignment.formVersionId)!;
         const stand = assignment.vendorStand ?? stands[0] ?? { standNumber: "", sponsorCompanyName: "" };
+        const schema = withAddressPdfRequirement(published, [stand.standNumber]);
         const values = withLatestFileAnswers(schema, revisionValues(assignment.submission?.revisions[0]?.data), latestFiles, assignment.id);
         const answers = new Map(fieldAnswers(schema, values).map((answer) => [answer.id, answer] as const));
         const correction = assignment.status === "CORRECTION_REQUESTED" ? assignment.submission?.corrections[0] : undefined;

@@ -43,13 +43,18 @@ function MasterForm() {
     if (!["INVITED", "IN_PROGRESS", "CORRECTION_REQUESTED", "EXPIRED", "SUBMITTED_PENDING_REVIEW", "RESUBMITTED_PENDING_REVIEW", "APPROVED"].includes(assignment.status)) return false;
     const address = assignment.form.schema.fields.find((field) => field.key === "national_address");
     const vat = assignment.form.schema.fields.find((field) => field.key === "vat_certificate");
-    if (!address && !vat) return false;
+    const addressPdf = assignment.form.schema.fields.find((field) => field.key === "address_pdf");
+    if (!address && !vat && !addressPdf?.required) return false;
     const values = assignment.values ?? {};
     const addressMissing = address && (typeof values[address.id] !== "string" || !String(values[address.id]).trim());
     const vatValue = vat ? values[vat.id] : null;
     const vatMissing =
       vat && !(vatValue && typeof vatValue === "object" && !Array.isArray(vatValue) && (vatValue as { documentId?: string }).documentId);
-    return Boolean(addressMissing || vatMissing);
+    const addressPdfValue = addressPdf ? values[addressPdf.id] : null;
+    const addressPdfMissing =
+      Boolean(addressPdf?.required) &&
+      !(addressPdfValue && typeof addressPdfValue === "object" && !Array.isArray(addressPdfValue) && (addressPdfValue as { documentId?: string }).documentId);
+    return Boolean(addressMissing || vatMissing || addressPdfMissing);
   });
 
   useEffect(() => {

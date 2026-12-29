@@ -26,6 +26,7 @@ type Review = {
     form: { name: string; versionNumber: number; schema: FormSchemaDefinition };
     values: Record<string, unknown>;
     retiredFiles?: RetiredFile[];
+    previousFiles?: RetiredFile[];
     revisions: { id: string; revisionNumber: number; createdAt: string }[];
     notes: { id: string; body: string; createdAt: string }[];
     correction: { fields: { fieldId: string; note: string; files?: AttachedFile[] }[] } | null;
@@ -269,6 +270,7 @@ export default function ReviewDetailPage() {
             schema={review.form.schema}
             values={review.values}
             retiredFiles={review.retiredFiles ?? []}
+            previousFiles={review.previousFiles ?? []}
             stand={review.stand}
             previous={review.correction?.fields ?? []}
             reviewable={reviewable}
@@ -365,6 +367,7 @@ function AnswerList({
   schema,
   values,
   retiredFiles,
+  previousFiles,
   stand,
   previous,
   reviewable,
@@ -391,6 +394,7 @@ function AnswerList({
   schema: FormSchemaDefinition;
   values: Record<string, unknown>;
   retiredFiles: RetiredFile[];
+  previousFiles: RetiredFile[];
   stand: Review["data"]["stand"];
   previous: { fieldId: string; note: string; files?: AttachedFile[] }[];
   reviewable: boolean;
@@ -434,6 +438,10 @@ function AnswerList({
                 const files = attached[field.id] ?? [];
                 const on = Boolean(marked[field.id]);
                 const oldFiles = retiredFiles.filter((file) => file.fieldKey === field.key);
+                const currentFiles = fileEntries(values[field.id]);
+                const earlierDesigns = (field.key === "renders_3d" || field.key === "files_7") && currentFiles.length === 0
+                  ? previousFiles.filter((file) => file.fieldKey === field.key)
+                  : [];
                 return (
                   <article key={field.id} className={`grid min-w-0 gap-2 rounded-lg border p-3 sm:p-4 ${on ? "border-brand bg-[var(--badge-info-bg)]" : "border-border"}`}>
                     <h3 className="text-sm font-semibold">{field.label}</h3>
@@ -456,6 +464,18 @@ function AnswerList({
                       <div className="mt-2 grid min-w-0 gap-3 border-t border-border pt-3">
                         <h4 className="text-sm font-semibold">{field.label} (Old)</h4>
                         {oldFiles.map((file) => (
+                          <div key={file.documentId} className="grid min-w-0 gap-1">
+                            <p className="text-xs text-muted">Uploaded {formatDate(file.uploadedAt)}</p>
+                            <InlineFilePreview documentId={file.documentId} filename={file.filename} />
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                    {earlierDesigns.length ? (
+                      <div className="mt-2 grid min-w-0 gap-3 border-t border-border pt-3">
+                        <h4 className="text-sm font-semibold">Previous designs</h4>
+                        <p className="text-xs text-muted">These files were removed and the 3D Renders field is empty.</p>
+                        {earlierDesigns.map((file) => (
                           <div key={file.documentId} className="grid min-w-0 gap-1">
                             <p className="text-xs text-muted">Uploaded {formatDate(file.uploadedAt)}</p>
                             <InlineFilePreview documentId={file.documentId} filename={file.filename} />

@@ -29,6 +29,7 @@ type DesignRow = {
   assignmentId: string | null;
   designApproved?: boolean;
   designApprovedAt?: string | null;
+  previous?: boolean;
   vendor: { id: string; companyName: string; contactName: string; email: string; phone: string };
   stand: { standNumber: string; sponsorCompanyName: string };
   stands?: { standNumber: string; sponsorCompanyName: string }[];
@@ -127,7 +128,8 @@ export default function RenderDesignPage() {
     });
   }, [standRows, q, showingRenders, designFilter]);
   const rows = usePagedRows(filtered, `${fieldKey}:${q}:${showingRenders ? designFilter : ""}`);
-  const standCount = uniqueStandCount(standRows);
+  const standCount = uniqueStandCount(standRows.filter((row) => !row.previous));
+  const previousCount = uniqueStandCount(standRows.filter((row) => row.previous));
   const unreadCount = showingRenders ? standRows.filter((row) => row.unread).length : 0;
 
   async function refreshUnread() {
@@ -198,7 +200,7 @@ export default function RenderDesignPage() {
         phone: row.vendor.phone || "",
         designReceived: row.designApproved || /SUBMITTED|APPROVED|CORRECTION|REJECTED|RESUBMITTED/.test(row.status || "") ? "YES" : "",
         status: row.status || "",
-        designStatus: showingRenders ? (row.designApproved ? "Approved" : "Waiting for design approval") : "",
+        designStatus: showingRenders ? (row.previous ? "Previous design" : row.designApproved ? "Approved" : "Waiting for design approval") : "",
         created: formatDate(uploadedAt(row)),
         value: row.files.map((file) => file.value || file.filename || "").filter(Boolean).join("; ") || row.value || row.filename || "",
         link:
@@ -245,8 +247,8 @@ export default function RenderDesignPage() {
         description={
           showingRenders
             ? unreadCount
-              ? `${standCount} stand${standCount === 1 ? "" : "s"} with a render, counted once · ${unreadCount} unread for you. Approve a design without approving the rest of the form.`
-              : `${standCount} stand${standCount === 1 ? "" : "s"} with a render, counted once. Approve a design on its own; form approval stays separate.`
+              ? `${standCount} stand${standCount === 1 ? "" : "s"} with a render, counted once · ${unreadCount} unread for you.${previousCount ? ` ${previousCount} stand${previousCount === 1 ? "" : "s"} with a previous design after the field was emptied.` : ""} Approve a design without approving the rest of the form.`
+              : `${standCount} stand${standCount === 1 ? "" : "s"} with a render, counted once.${previousCount ? ` ${previousCount} stand${previousCount === 1 ? "" : "s"} with a previous design after the field was emptied.` : ""} Approve a design on its own; form approval stays separate.`
             : `${selectedField?.label || "Selected field"} answers and uploads. Each stand is listed once. Choose 3D Renders to return to the design files.`
         }
         actions={
@@ -346,7 +348,7 @@ export default function RenderDesignPage() {
                 </td>
                 {showingRenders ? (
                   <td data-label="Design">
-                    <Badge tone={row.designApproved ? "success" : "warning"}>{row.designApproved ? "Approved" : "Waiting"}</Badge>
+                    <Badge tone={row.previous ? "neutral" : row.designApproved ? "success" : "warning"}>{row.previous ? "Previous" : row.designApproved ? "Approved" : "Waiting"}</Badge>
                   </td>
                 ) : null}
                 <td data-label={valueLabel}>
@@ -377,7 +379,7 @@ export default function RenderDesignPage() {
                           </Button>
                         </span>
                       ))}
-                      {showingRenders ? (
+                      {showingRenders && !row.previous ? (
                         <Button
                           size="sm"
                           disabled={approving === row.id}

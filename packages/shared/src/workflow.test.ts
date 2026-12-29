@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assertTransition, WorkflowError } from "./workflow";
-import { assertLockedFieldsUnchanged, collectDocumentIds, fieldAnswers, formSchemaDefinition, LockedFieldError, stripUnknownAnswers, unfilledFieldIds, validateSubmission } from "./form-schema";
+import { ADDRESS_PDF_KEY, assertLockedFieldsUnchanged, collectDocumentIds, fieldAnswers, formSchemaDefinition, LockedFieldError, stripUnknownAnswers, unfilledFieldIds, validateSubmission, withAddressPdfRequirement } from "./form-schema";
 import { escapeSpreadsheetCell, toCsv } from "./csv";
 
 const sectionId = "11111111-1111-4111-8111-111111111111";
@@ -187,6 +187,42 @@ test("spreadsheet cells neutralize formula injection", () => {
   assert.equal(escapeSpreadsheetCell("+1"), "'+1");
   const csv = toCsv([{ name: "@SUM(A1)" }], ["name"]);
   assert.match(csv, /'@SUM/);
+});
+
+test("address PDF stays optional unless the stand is listed", () => {
+  const pdfId = "55555555-5555-4555-8555-555555555555";
+  const withPdf = formSchemaDefinition.parse({
+    sections: schema.sections,
+    fields: [
+      ...schema.fields,
+      {
+        id: pdfId,
+        key: ADDRESS_PDF_KEY,
+        type: "file",
+        label: "Address PDF",
+        required: false,
+        sectionId,
+        order: 3,
+        file: { accept: [".pdf"], maxFiles: 1 },
+      },
+    ],
+  });
+  const optional = withAddressPdfRequirement(withPdf, ["H1-G01"], []);
+  assert.equal(optional.fields.find((field) => field.key === ADDRESS_PDF_KEY)?.required, false);
+  assert.doesNotThrow(() => validateSubmission({ schema: optional, values: { [companyId]: "Harbor", [boothId]: "A1" } }));
+
+  const required = withAddressPdfRequirement(withPdf, ["te-p04"], ["TE-P04"]);
+  assert.equal(required.fields.find((field) => field.key === ADDRESS_PDF_KEY)?.required, true);
+  assert.throws(() => validateSubmission({ schema: required, values: { [companyId]: "Harbor", [boothId]: "A1" } }));
+  assert.doesNotThrow(() =>
+    validateSubmission({
+      schema: required,
+      values: { [companyId]: "Harbor", [boothId]: "A1", [pdfId]: { documentId: "doc-1", filename: "address.pdf" } },
+    }),
+  );
+
+  const otherStand = withAddressPdfRequirement(withPdf, ["H1-G01"], ["TE-P04"]);
+  assert.equal(otherStand.fields.find((field) => field.key === ADDRESS_PDF_KEY)?.required, false);
 });
 
 test("stale keys from a removed field are ignored when unchanged", () => {

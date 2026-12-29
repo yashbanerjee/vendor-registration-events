@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { normalizeStandKey } from "./filenames";
 
 export const FIELD_TYPES = [
   "text",
@@ -436,6 +437,40 @@ export function validateSubmission(input: {
     validateLeaf(field, input.values[field.id], issues);
   }
   if (issues.length) throw new FormValidationError(issues);
+}
+
+/** Address PDF upload. Optional on the form unless the stand is listed below. */
+export const ADDRESS_PDF_KEY = "address_pdf";
+
+/**
+ * Stands that must upload the address PDF.
+ * Leave empty until the compulsory stand numbers are provided.
+ */
+export const ADDRESS_PDF_REQUIRED_STANDS: readonly string[] = [];
+
+export function addressPdfRequiredForStands(
+  standNumbers: readonly string[],
+  requiredStands: readonly string[] = ADDRESS_PDF_REQUIRED_STANDS,
+): boolean {
+  if (!requiredStands.length) return false;
+  const required = new Set(requiredStands.map((stand) => normalizeStandKey(stand)).filter(Boolean));
+  return standNumbers.some((stand) => required.has(normalizeStandKey(stand)));
+}
+
+/** Marks the address PDF required only for the stands that must upload it. */
+export function withAddressPdfRequirement(
+  schema: FormSchemaDefinition,
+  standNumbers: readonly string[],
+  requiredStands: readonly string[] = ADDRESS_PDF_REQUIRED_STANDS,
+): FormSchemaDefinition {
+  const required = addressPdfRequiredForStands(standNumbers, requiredStands);
+  let changed = false;
+  const fields = schema.fields.map((field) => {
+    if (field.key !== ADDRESS_PDF_KEY || field.required === required) return field;
+    changed = true;
+    return { ...field, required };
+  });
+  return changed ? { ...schema, fields } : schema;
 }
 
 export function collectDocumentIds(fields: FormField[], values: Record<string, unknown>): string[] {
