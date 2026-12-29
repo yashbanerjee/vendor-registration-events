@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { composeEmailTemplate } from "./email-catalog";
 import { absoluteUrl, publicActionUrl, renderEmail } from "./email-templates";
 
 test("submission received mail to a contractor carries the WhatsApp support number", () => {
@@ -61,4 +62,24 @@ test("invitation button keeps the public link when the sender origin is local", 
   });
   assert.match(rendered.html, new RegExp(`href="${publicLink}"`));
   assert.doesNotMatch(rendered.html, /localhost/);
+});
+
+test("national address PDF receipt mail names the contractor and stand", () => {
+  const copy = composeEmailTemplate("national-address-pdf-received-admin", {
+    companyName: "Flash Diamond Trading Company",
+    contactName: "Masood Thondi Poyil",
+    email: "masood.tp@flashd-sa.com",
+    phone: "00966501848973",
+    standNumber: "H1-G02",
+    sponsorCompanyName: "Honeywell Technologies",
+    filename: "National Address.pdf",
+    exhibitionName: "iktva 2027",
+    link: "https://iktva.raa-controldeck.com/admin/national-address-pdf",
+  });
+  assert.equal(copy.audience, "admin");
+  assert.match(copy.subject, /Flash Diamond Trading Company/);
+  assert.match(copy.subject, /H1-G02/);
+  assert.match(copy.body, /Masood Thondi Poyil/);
+  assert.match(copy.body, /Stand: H1-G02/);
+  assert.match(copy.body, /National Address\.pdf/);
 });

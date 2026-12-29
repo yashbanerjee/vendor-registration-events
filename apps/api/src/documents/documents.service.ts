@@ -8,6 +8,7 @@ import { decodeCursor, encodeCursor } from "../common/http";
 import { env } from "../config/env";
 import { AuditService } from "../audit/audit.service";
 import { OutboxProcessor, OutboxService } from "../jobs/jobs.service";
+import { composeEmailTemplate } from "../jobs/email-catalog";
 import { effectiveSettings, parseStored } from "../platform/org-settings";
 import { TenantService, type Tx } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
@@ -67,6 +68,7 @@ export class DocumentsService {
       if (!vendor) throw new NotFoundException();
       const storageKey = `org/${user.organizationId}/vendor/${vendorId}/${documentId}/${versionId}`;
       let fieldUpload = false;
+      let addressPdfUpload = false;
       let keepIds: string[] = [];
       let draftTarget: { fieldType: string; formVersionId: string } | null = null;
       if (fields.assignmentId) {
@@ -114,6 +116,7 @@ export class DocumentsService {
             throw new ConflictException(`${field.label} must be ${megabytes} MB or smaller.`);
           }
           fieldUpload = true;
+          addressPdfUpload = field.key === ADDRESS_PDF_KEY;
           if (field.type === "files" && fields.append === "true") {
             const existing = await tx.document.findMany({
               where: { organizationId: user.organizationId, vendorId, assignmentId: assignment.id, fieldId: field.id, status: "AVAILABLE", deletedAt: null },
@@ -305,6 +308,14 @@ export class DocumentsService {
         fieldId: fields.fieldId ?? null,
         newValue: { filename, size: file.size },
       });
+      if (addressPdfUpload && fields.assignmentId) {
+        await this.notifyAddressPdfReceived(tx, user.organizationId, {
+          vendorId,
+          assignmentId: fields.assignmentId,
+          documentId,
+          filename,
+        });
+      }
       return document;
     }, { timeout: 120_000, maxWait: 10_000 });
     // Do not wait for the mail/scan queue here. Awaiting it held the upload response open until
@@ -740,6 +751,73 @@ export class DocumentsService {
         }),
       };
     });
+  }
+
+  private async notifyAddressPdfReceived(
+    tx: Tx,
+    organizationId: string,
+    input: { vendorId: string; assignmentId: string; documentId: string; filename: string },
+  ) {
+    const vendor = await tx.vendor.findFirst({
+      where: { id: input.vendorId, organizationId, ...ACTIVE_CONTRACTOR },
+      select: {
+        companyName: true,
+        contactName: true,
+        email: true,
+        phone: true,
+        standNumber: true,
+        sponsorCompanyName: true,
+        stands: { orderBy: { sortOrder: "asc" }, select: { standNumber: true, sponsorCompanyName: true } },
+      },
+    });
+    if (!vendor) return;
+    const assignment = await tx.formAssignment.findFirst({
+      where: { id: input.assignmentId, organizationId, vendorId: input.vendorId },
+      select: { vendorStand: { select: { standNumber: true, sponsorCompanyName: true } } },
+    });
+    const { stand } = this.standFor({ vendor, assignment });
+    const organization = await tx.organization.findUnique({ where: { id: organizationId }, select: { settings: true } });
+    const linkPath = "/admin/national-address-pdf";
+    const origin = env().WEB_ORIGIN.replace(/\/$/, "");
+    const publicOrigin = /localhost|127\.0\.0\.1/i.test(origin) ? "https://iktva.raa-controldeck.com" : origin;
+    const vars = {
+      companyName: vendor.companyName,
+      contactName: vendor.contactName,
+      email: vendor.email,
+      phone: vendor.phone || "Not provided",
+      standNumber: stand.standNumber || "Not provided",
+      sponsorCompanyName: stand.sponsorCompanyName || "Not provided",
+      filename: input.filename,
+      exhibitionName: "iktva 2027",
+      link: `${publicOrigin}${linkPath}`,
+    };
+    const copy = composeEmailTemplate("national-address-pdf-received-admin", vars, parseStored(organization?.settings).emailTemplates);
+    const recipients = env()
+      .SUBMISSION_NOTIFY_EMAILS.split(",")
+      .map((address) => address.trim().toLowerCase())
+      .filter(Boolean);
+    const addresses = recipients.length ? recipients : ["saadbhati1002@gmail.com"];
+    for (const address of addresses) {
+      const key = `national-address-pdf-received:${input.documentId}:${address}`;
+      await this.outbox.enqueue(tx, {
+        organizationId,
+        type: "email.national-address-pdf",
+        idempotencyKey: key,
+        payload: {
+          to: address,
+          template: "national-address-pdf-received-admin",
+          audience: "admin",
+          subject: copy.subject,
+          title: copy.title,
+          text: `${copy.body}\n\n${publicOrigin}${linkPath}`,
+          actionLabel: copy.actionLabel,
+          vars,
+          link: linkPath,
+          actionUrl: `${publicOrigin}${linkPath}`,
+          idempotencyKey: key,
+        },
+      });
+    }
   }
 
   /** Every active stand, with the National Address PDF when the contractor has uploaded one. */

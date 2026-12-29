@@ -25,6 +25,7 @@ export type EmailTemplateKey =
   | "material-specification"
   | "material-specification-reupload"
   | "material-specification-submitted-admin"
+  | "national-address-pdf-received-admin"
   | "power-deadline"
   | "render-deadline"
   | "power-render-deadline"
@@ -449,6 +450,27 @@ export const EMAIL_TEMPLATES: EmailTemplateDefinition[] = [
     ],
   },
   {
+    key: "national-address-pdf-received-admin",
+    label: "National Address PDF received",
+    description: "Sent when a contractor uploads a National Address PDF.",
+    audience: "admin",
+    actionLabel: "Open National Address PDF",
+    subject: "National Address PDF received from {{companyName}} – stand {{standNumber}}",
+    title: "National Address PDF received",
+    body: "{{companyName}} uploaded a National Address PDF for {{exhibitionName}}.\n\nUploaded by: {{companyName}}\nContractor name: {{contactName}}\nEmail: {{email}}\nMobile: {{phone}}\nStand: {{standNumber}}\nSponsor / exhibitor: {{sponsorCompanyName}}\nFile: {{filename}}\n\nOpen the admin National Address PDF tab to view or download the file:\n{{link}}",
+    variables: [
+      { key: "companyName", label: "Contractor company name" },
+      { key: "contactName", label: "Contractor name" },
+      { key: "email", label: "Contractor email" },
+      { key: "phone", label: "Mobile number" },
+      { key: "standNumber", label: "Stand number" },
+      { key: "sponsorCompanyName", label: "Sponsor / exhibitor" },
+      { key: "filename", label: "Uploaded file name" },
+      { key: "exhibitionName", label: "Event name" },
+      { key: "link", label: "Admin National Address PDF link" },
+    ],
+  },
+  {
     key: "material-specification-reupload",
     label: "Material specification upload again",
     description: "Asks a contractor to upload the material specification sheet again, with the organizer note and reference files.",
@@ -532,6 +554,7 @@ const adminKeyByTemplate: Record<string, EmailTemplateKey> = {
   "submission-ack": "submission-admin",
   "packet-submitted-admin": "packet-submitted-admin",
   "material-specification-submitted-admin": "material-specification-submitted-admin",
+  "national-address-pdf-received-admin": "national-address-pdf-received-admin",
   "invitations-queued": "invitations-queued",
 };
 
