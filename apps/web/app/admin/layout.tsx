@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, BadgeCheck, Box, ClipboardCheck, ClipboardList, Clock3, Download, FilePenLine, Files, History, Layers, LayoutDashboard, Lock, Mail, Send, Settings, Store, Table2, Tickets, UsersRound, Workflow, Zap } from "lucide-react";
+import { AlertTriangle, BadgeCheck, Box, ClipboardCheck, ClipboardList, Clock3, Download, FilePenLine, FileText, Files, History, Layers, LayoutDashboard, Lock, Mail, Send, Settings, Store, Table2, Tickets, UsersRound, Workflow, Zap } from "lucide-react";
 import { useMemo } from "react";
 import { usePathname } from "next/navigation";
 import { api } from "@/lib/api";
@@ -23,6 +23,7 @@ const BASE_ITEMS: NavItem[] = [
   { href: "/admin/render-design", label: "Render design", icon: <Box size={16} />, permission: ["submissions.review"] },
   { href: "/admin/approved-designs", label: "Approved designs", icon: <BadgeCheck size={16} />, permission: ["submissions.review"] },
   { href: "/admin/material-specification", label: "Material Specification", icon: <Layers size={16} />, permission: ["submissions.review"] },
+  { href: "/admin/national-address-pdf", label: "National Address PDF", icon: <FileText size={16} />, permission: ["submissions.review"] },
   { href: "/admin/send-email", label: "Send email", icon: <Send size={16} />, permission: ["assignments.write"] },
   { href: "/admin/documents", label: "Files", icon: <Files size={16} />, secondary: true, permission: ["documents.read"] },
   { href: "/admin/submissions", label: "All answers", icon: <ClipboardList size={16} />, secondary: true, permission: ["submissions.read"] },
@@ -49,6 +50,7 @@ const ROUTE_ACCESS: { prefix: string; permission: string[] }[] = [
   { prefix: "/admin/render-design", permission: ["submissions.review", "submissions.read"] },
   { prefix: "/admin/approved-designs", permission: ["submissions.review", "submissions.read"] },
   { prefix: "/admin/material-specification", permission: ["submissions.review", "submissions.read"] },
+  { prefix: "/admin/national-address-pdf", permission: ["submissions.review", "submissions.read"] },
   { prefix: "/admin/send-email", permission: ["assignments.write"] },
   { prefix: "/admin/documents", permission: ["documents.read"] },
   { prefix: "/admin/files", permission: ["documents.read"] },
@@ -130,6 +132,13 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     refetchInterval: 60_000,
     retry: 4,
   });
+  const addressPdfs = useQuery({
+    queryKey: ["address-pdf", userId],
+    queryFn: () => api<{ data: unknown[]; missingRequiredCount?: number }>("/documents/address-pdf"),
+    enabled: canReview && Boolean(userId),
+    refetchInterval: 60_000,
+    retry: 4,
+  });
   const approvedDesigns = useQuery({
     queryKey: ["renders-3d", "approved", userId],
     queryFn: () => api<{ data: { stand?: { standNumber?: string }; stands?: { standNumber?: string }[] }[] }>("/documents/renders-3d/approved"),
@@ -147,9 +156,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         if (item.href === "/admin/approved-designs") return { ...item, badge: uniqueStandCount(approvedDesigns.data?.data ?? []) };
         if (item.href === "/admin/power-orders") return { ...item, badge: powerUnread.data?.data.unreadCount ?? 0 };
         if (item.href === "/admin/material-specification") return { ...item, badge: materialUnread.data?.data.unreadCount ?? 0 };
+        if (item.href === "/admin/national-address-pdf") return { ...item, badge: addressPdfs.data?.missingRequiredCount ?? 0 };
         return item;
       }),
-    [unread.data?.data.unreadCount, approved.data?.data.length, notSubmitted.data?.data.length, renderUnread.data?.data.standCount, renderUnread.data?.data.unreadCount, approvedDesigns.data?.data, powerUnread.data?.data.unreadCount, materialUnread.data?.data.unreadCount],
+    [unread.data?.data.unreadCount, approved.data?.data.length, notSubmitted.data?.data.length, renderUnread.data?.data.standCount, renderUnread.data?.data.unreadCount, approvedDesigns.data?.data, powerUnread.data?.data.unreadCount, materialUnread.data?.data.unreadCount, addressPdfs.data?.missingRequiredCount],
   );
 
   return (

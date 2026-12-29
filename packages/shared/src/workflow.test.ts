@@ -207,9 +207,12 @@ test("address PDF stays optional unless the stand is listed", () => {
       },
     ],
   });
-  const optional = withAddressPdfRequirement(withPdf, ["H1-G01"], []);
+  const optional = withAddressPdfRequirement(withPdf, ["H1-S01"]);
   assert.equal(optional.fields.find((field) => field.key === ADDRESS_PDF_KEY)?.required, false);
   assert.doesNotThrow(() => validateSubmission({ schema: optional, values: { [companyId]: "Harbor", [boothId]: "A1" } }));
+
+  const listed = withAddressPdfRequirement(withPdf, ["H1-G01"]);
+  assert.equal(listed.fields.find((field) => field.key === ADDRESS_PDF_KEY)?.required, true);
 
   const required = withAddressPdfRequirement(withPdf, ["te-p04"], ["TE-P04"]);
   assert.equal(required.fields.find((field) => field.key === ADDRESS_PDF_KEY)?.required, true);

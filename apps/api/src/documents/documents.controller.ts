@@ -50,6 +50,12 @@ export class DocumentsController {
     return this.documents.unapproveDesign(request.user!, id);
   }
 
+  @Get("address-pdf")
+  @RequirePermissions(PERMISSIONS.submissionsReview)
+  listAddressPdfs(@Req() request: AuthedRequest) {
+    return this.documents.listAddressPdfs(request.user!);
+  }
+
   @Get("form-fields")
   @RequirePermissions(PERMISSIONS.submissionsReview)
   listFormFields(@Req() request: AuthedRequest) {

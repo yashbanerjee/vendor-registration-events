@@ -1,6 +1,6 @@
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
-import { canCompleteMissingFields, fieldAnswers, formSchemaDefinition, normalizeStandKey, standFileDownloadFilename, type AssignmentStatus } from "@vmp/shared";
+import { ADDRESS_PDF_KEY, addressPdfRequiredForStands, canCompleteMissingFields, fieldAnswers, formSchemaDefinition, normalizeStandKey, standFileDownloadFilename, type AssignmentStatus } from "@vmp/shared";
 import { z } from "zod";
 import type { AuthContext } from "../common/auth";
 import { ACTIVE_CONTRACTOR } from "../common/active-vendor";
@@ -740,6 +740,82 @@ export class DocumentsService {
         }),
       };
     });
+  }
+
+  /** Every active stand, with the National Address PDF when the contractor has uploaded one. */
+  async listAddressPdfs(user: AuthContext) {
+    if (user.vendorId) throw new ForbiddenException("Vendors cannot open the national address PDF list.");
+    return this.tenant.transaction(user.organizationId, async (tx) => {
+      const catalog = await this.formFieldCatalog(tx, user.organizationId);
+      const fieldIds = catalog.idsByKey.get(ADDRESS_PDF_KEY) ?? [];
+      const uploads = fieldIds.length ? await this.listFieldFiles(tx, user, fieldIds) : [];
+      const uploadByAssignment = new Map<string, (typeof uploads)[number]>();
+      for (const upload of uploads) {
+        if (upload.assignmentId && !uploadByAssignment.has(upload.assignmentId)) uploadByAssignment.set(upload.assignmentId, upload);
+      }
+      const assignments = await tx.formAssignment.findMany({
+        where: {
+          organizationId: user.organizationId,
+          status: { not: "REVOKED" },
+          vendor: ACTIVE_CONTRACTOR,
+        },
+        select: {
+          id: true,
+          status: true,
+          vendor: {
+            select: {
+              id: true,
+              companyName: true,
+              contactName: true,
+              email: true,
+              phone: true,
+              standNumber: true,
+              sponsorCompanyName: true,
+              stands: {
+                orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+                select: { standNumber: true, sponsorCompanyName: true },
+              },
+            },
+          },
+          vendorStand: { select: { standNumber: true, sponsorCompanyName: true } },
+        },
+        take: 5000,
+      });
+      const data = assignments.map((assignment) => {
+        const { stand, stands } = this.standFor({ vendor: assignment.vendor, assignment: { vendorStand: assignment.vendorStand } });
+        const upload = uploadByAssignment.get(assignment.id);
+        const required = addressPdfRequiredForStands(stands.map((item) => item.standNumber));
+        return {
+          id: upload?.id ?? assignment.id,
+          assignmentId: assignment.id,
+          status: assignment.status,
+          uploaded: Boolean(upload),
+          required,
+          unread: Boolean(upload?.unread),
+          filename: upload?.filename ?? "",
+          uploadedAt: upload?.uploadedAt ?? null,
+          vendor: {
+            id: assignment.vendor.id,
+            companyName: assignment.vendor.companyName,
+            contactName: assignment.vendor.contactName,
+            email: assignment.vendor.email,
+            phone: assignment.vendor.phone,
+          },
+          stand,
+          stands,
+        };
+      }).sort((left, right) => {
+        if (left.uploaded !== right.uploaded) return left.uploaded ? 1 : -1;
+        if (left.required !== right.required) return left.required ? -1 : 1;
+        return (left.stand.standNumber || "").localeCompare(right.stand.standNumber || "");
+      });
+      return {
+        data,
+        unreadCount: data.filter((row) => row.unread).length,
+        uploadedCount: data.filter((row) => row.uploaded).length,
+        missingRequiredCount: data.filter((row) => row.required && !row.uploaded).length,
+      };
+    }, { timeout: 30_000, maxWait: 10_000 });
   }
 
   /** Rows for one form field. File fields return current uploads; other fields return saved answers. */
