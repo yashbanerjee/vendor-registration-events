@@ -12,7 +12,9 @@ import {
   fieldAnswers,
   formatAnswerForExport,
   formSchemaDefinition,
+  isElectricPowerOrderField,
   isReviewable,
+  lockedUploadedPowerFieldIds,
   toCsv,
   unfilledFieldIds,
   validateSubmission,
@@ -68,6 +70,7 @@ import { effectiveSettings, parseStored } from "../platform/org-settings";
 import { TenantService, type Tx } from "../prisma/prisma.service";
 import { mimeForFilename, prepareUploadFilename, scanBuffer } from "../documents/scan";
 import { StorageService } from "../storage/storage.service";
+import { PacketsService } from "../packets/packets.service";
 
 /** Files a reviewer can attach to one field's comment, and how big each may be (they travel by email). */
 const CORRECTION_FILES_PER_FIELD = 5;
@@ -125,6 +128,7 @@ export class WorkflowService {
     @Inject(OutboxService) private readonly outbox: OutboxService,
     @Inject(OutboxProcessor) private readonly processor: OutboxProcessor,
     @Inject(StorageService) private readonly storage: StorageService,
+    @Inject(PacketsService) private readonly packets: PacketsService,
   ) {}
 
   /** Stores one file on a field's comment. It is sent with the email once the correction is requested. */
@@ -919,6 +923,13 @@ export class WorkflowService {
           next: draftValues,
           editableFieldIds: editable,
         });
+      } else {
+        this.assertUploadedPowerUnchanged(
+          draftSchema,
+          withLatestFileAnswers(draftSchema, withLiveStandAnswers(draftSchema, vendorDetails, previous), latestFiles, assignment.id),
+          draftValues,
+          assignment,
+        );
       }
       await this.appendRevision(tx, assignment, submission.id, draftValues, user.id);
       const updated = await tx.formAssignment.updateMany({
@@ -1020,6 +1031,12 @@ export class WorkflowService {
         if (assignment.status !== "IN_PROGRESS" && assignment.status !== "INVITED" && assignment.status !== "EXPIRED") {
           throw new ConflictException("This form cannot be submitted from its current state.");
         }
+        this.assertUploadedPowerUnchanged(
+          schema,
+          withLatestFileAnswers(schema, withLiveStandAnswers(schema, vendorDetails, previous), latestFiles, assignment.id),
+          values,
+          assignment,
+        );
         validateSubmission({ schema, values });
       }
       // Remember stand / sponsor on the profile so they are not asked again.
@@ -1364,6 +1381,8 @@ export class WorkflowService {
       const removedLabels: string[] = [];
       const uploadedLabels: string[] = [];
       const removedAnswers: { label: string; text: string }[] = [];
+      let removedPowerField = false;
+      let removedPowerStorageKeys: string[] = [];
       const standForDetails = this.assignmentStands(assignment)[0] ?? null;
       const fieldsById = new Map(schema.fields.map((field) => [field.id, field]));
       for (const fieldId of [...new Set(input.removedFieldIds)]) {
@@ -1388,9 +1407,24 @@ export class WorkflowService {
             vendorId: assignment.vendorId,
             deletedAt: null,
           },
-          select: { id: true, fieldId: true },
+          select: {
+            id: true,
+            fieldId: true,
+            versions: { orderBy: { versionNumber: "desc" }, take: 1, select: { storageKey: true } },
+          },
         });
         if (documents.length !== removed.size) throw new ConflictException("A file to remove was not found on this form.");
+        removedPowerStorageKeys = documents
+          .filter((document) => {
+            const field = document.fieldId ? fileFields.get(document.fieldId) : undefined;
+            return Boolean(field && isElectricPowerOrderField(field));
+          })
+          .map((document) => document.versions[0]?.storageKey)
+          .filter((key): key is string => Boolean(key));
+        removedPowerField = documents.some((document) => {
+          const field = document.fieldId ? fileFields.get(document.fieldId) : undefined;
+          return Boolean(field && isElectricPowerOrderField(field));
+        });
         for (const field of fileFields.values()) {
           const current = fileEntries(values[field.id]);
           const removing = current.filter((file) => file.documentId && removed.has(file.documentId));
@@ -1462,6 +1496,23 @@ export class WorkflowService {
           values[field.id] = entry;
         }
         uploadedLabels.push(field.label);
+      }
+
+      const powerFieldIds = schema.fields.filter((field) => isElectricPowerOrderField(field)).map((field) => field.id);
+      const powerStillFilled = powerFieldIds.some((fieldId) => {
+        const value = values[fieldId];
+        if (!value) return false;
+        if (Array.isArray(value)) return value.length > 0;
+        return typeof value === "object" && Boolean((value as { documentId?: string }).documentId);
+      });
+      if (removedPowerField && !powerStillFilled) {
+        await this.packets.reopenPowerOrdersAfterRemoval(tx, {
+          organizationId: user.organizationId,
+          vendorId: assignment.vendorId,
+          exhibitionId: assignment.exhibitionId,
+          standNumber: standForDetails?.standNumber || assignment.vendor.standNumber || "",
+          storageKeys: removedPowerStorageKeys,
+        });
       }
 
       const revision = await this.appendRevision(tx, assignment, submission.id, values, user.id);
@@ -2424,7 +2475,7 @@ export class WorkflowService {
           : rawValues,
       ),
     );
-    const editableFieldIds =
+    const openEditableFieldIds =
       assignment.status === "CORRECTION_REQUESTED"
         ? [...new Set([...(open?.fields.map((field) => field.fieldId) ?? []), ...missingFieldIds])]
         : assignment.status === "INVITED" || assignment.status === "IN_PROGRESS" || assignment.status === "EXPIRED"
@@ -2432,6 +2483,14 @@ export class WorkflowService {
           : canCompleteMissingFields(assignment.status as AssignmentStatus)
             ? missingFieldIds
             : [];
+    const lockedPowerFieldIds = vendorView
+      ? lockedUploadedPowerFieldIds(
+          schema.fields,
+          values,
+          assignment.status === "CORRECTION_REQUESTED" ? (open?.fields.map((field) => field.fieldId) ?? []) : [],
+        )
+      : new Set<string>();
+    const editableFieldIds = openEditableFieldIds.filter((fieldId) => !lockedPowerFieldIds.has(fieldId));
     return {
       id: assignment.id,
       // Contractors never see an approval state. An approved form stays "Waiting for review".
@@ -2506,6 +2565,35 @@ export class WorkflowService {
       createdAt: assignment.createdAt,
       updatedAt: assignment.updatedAt,
     };
+  }
+
+  /** Contractors cannot change an electric power requirement after it is uploaded, unless a correction marks that field. */
+  private assertUploadedPowerUnchanged(
+    schema: FormSchemaDefinition,
+    previous: Record<string, unknown>,
+    next: Record<string, unknown>,
+    assignment: {
+      status: string;
+      submission: { corrections: { status: string; fields: { fieldId: string }[] }[] } | null;
+    },
+  ) {
+    const correctionFieldIds =
+      assignment.status === "CORRECTION_REQUESTED"
+        ? (assignment.submission?.corrections.find((correction) => correction.status === "OPEN")?.fields.map((field) => field.fieldId) ?? [])
+        : [];
+    const locked = lockedUploadedPowerFieldIds(schema.fields, previous, correctionFieldIds);
+    if (!locked.size) return;
+    const editable = new Set(schema.fields.map((field) => field.id).filter((fieldId) => !locked.has(fieldId)));
+    try {
+      assertLockedFieldsUnchanged({
+        fields: schema.fields,
+        previous,
+        next,
+        editableFieldIds: editable,
+      });
+    } catch {
+      throw new ConflictException("This electric power requirement was already uploaded and cannot be replaced.");
+    }
   }
 
   /** Upserts a read receipt for this admin only (unique on assignmentId + userId). */

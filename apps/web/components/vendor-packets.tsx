@@ -30,7 +30,10 @@ export type Packet = {
 
 export function PacketCard({ form, onChange }: { form: Packet; onChange: () => Promise<void> }) {
   const client = useQueryClient();
+  const power = isPowerPacket(form);
+  const powerUploaded = power && Boolean(form.filledName) && form.status !== "REUPLOAD";
   const locked = form.status === "SUBMITTED";
+  const canReplaceFilled = !locked && !powerUploaded;
   const docRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
   const [docName, setDocName] = useState("");
@@ -48,7 +51,6 @@ export function PacketCard({ form, onChange }: { form: Packet; onChange: () => P
     onError: (caught) => setError(vendorErrorMessage(caught, "Could not save that file. Please try again.")),
   });
   const busy = run.isPending ? run.variables?.kind ?? "" : "";
-  const power = isPowerPacket(form);
   const steps = power
     ? ["Get the form", "Upload it", "Add another stand", "Send"]
     : ["Get the form", "Upload it", "Add papers", "Send"];
@@ -82,6 +84,7 @@ export function PacketCard({ form, onChange }: { form: Packet; onChange: () => P
           {power ? (
             <p className="mt-2 text-sm leading-6 text-muted">
               Download the blank Electrical Power Supply Order, fill it for your stand, upload the completed PDF, then Send.
+              After upload, the file stays locked unless the organizer removes it.
               If you have more than one stand, add one filled power order per stand and put the stand number in the file name.
             </p>
           ) : null}
@@ -110,12 +113,17 @@ export function PacketCard({ form, onChange }: { form: Packet; onChange: () => P
         </p>
       ) : null}
       <ErrorNote message={error} />
+      {powerUploaded && !locked ? (
+        <p className="mb-3 text-sm text-muted">This electric power requirement is locked. You can upload again only if the organizer removes it.</p>
+      ) : null}
       {!locked ? (
         <div className="mt-4 grid gap-4">
-          <Field label={power ? "Upload the filled electric requirement PDF" : "Upload the filled PDF"}>
-            <input type="file" accept="application/pdf,.pdf" disabled={run.isPending} onChange={(event) => uploadFilled(event.target.files?.[0] ?? null)} />
-            <UploadStatus pending={busy === "filled"} />
-          </Field>
+          {canReplaceFilled ? (
+            <Field label={power ? "Upload the filled electric requirement PDF" : "Upload the filled PDF"}>
+              <input type="file" accept="application/pdf,.pdf" disabled={run.isPending} onChange={(event) => uploadFilled(event.target.files?.[0] ?? null)} />
+              <UploadStatus pending={busy === "filled"} />
+            </Field>
+          ) : null}
           <form className="grid min-w-0 items-start gap-3 rounded-lg border border-border bg-secondary p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end sm:p-4" onSubmit={uploadDocument}>
             <Field label={power ? "Stand number" : "Document name"}>
               <input
@@ -148,7 +156,7 @@ export function PacketCard({ form, onChange }: { form: Packet; onChange: () => P
                 </div>
               </div>
               {file.adminNote ? <p className="mt-1 break-words">Replace this document. {file.adminNote}</p> : null}
-              {file.status === "REUPLOAD" || file.status === "READY" ? (
+              {(power ? file.status === "REUPLOAD" : file.status === "REUPLOAD" || file.status === "READY") ? (
                 <div className="mt-2 grid min-w-0 gap-1 overflow-hidden">
                   <input type="file" disabled={run.isPending} aria-label={`Replace ${file.name}`} onChange={(event) => {
                     const next = event.target.files?.[0];
@@ -169,7 +177,13 @@ export function PacketCard({ form, onChange }: { form: Packet; onChange: () => P
         <div className="mt-4">
           <Button className="w-full sm:w-auto" variant="primary" disabled={run.isPending || !form.filledName} onClick={() => run.mutate({ kind: "submit", task: () => api(`/my/pdf-forms/${form.id}/submit`, { method: "POST" }) })}>{busy === "submit" ? "Sending…" : "Send"}</Button>
         </div>
-      ) : <p className="mt-3 text-sm text-muted">Sent. You can upload again only if the organizer asks for a new copy.</p>}
+      ) : (
+        <p className="mt-3 text-sm text-muted">
+          {power
+            ? "This electric power requirement is locked. You can upload again only if the organizer removes it."
+            : "Sent. You can upload again only if the organizer asks for a new copy."}
+        </p>
+      )}
       </CardContent>
     </Card>
   );

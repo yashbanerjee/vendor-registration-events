@@ -221,6 +221,8 @@ export class PacketsService {
       const standNumbers = vendor?.stands.length
         ? vendor.stands.map((stand) => stand.standNumber)
         : [vendor?.standNumber || ""];
+      // Keep this contractor's power packet in step with a file uploaded on the stand form.
+      await this.syncVendorPowerPacket(tx, user.organizationId, vendorId);
       const forms = await tx.exhibitionForm.findMany({
         where: {
           organizationId: user.organizationId,
@@ -437,6 +439,9 @@ export class PacketsService {
       const form = await this.vendorForm(tx, user.organizationId, vendorId, formId);
       const current = await this.ensureReturn(tx, user.organizationId, form.id, vendorId);
       if (current.status === "SUBMITTED") throw new ConflictException("This form is already with the reviewer.");
+      if (POWER_ORDER_PACKET_NAME.test(form.name) && current.status !== "REUPLOAD" && current.filename && current.storageKey) {
+        throw new ConflictException("This electric power requirement was already uploaded and cannot be replaced.");
+      }
       if (POWER_ORDER_PACKET_NAME.test(form.name)) {
         const vendor = await tx.vendor.findFirst({
           where: { id: vendorId, organizationId: user.organizationId },
@@ -514,6 +519,9 @@ export class PacketsService {
             );
           }
         }
+        if (current.status !== "REUPLOAD") {
+          await this.assertStandPowerStillOpen(tx, user.organizationId, vendorId, form.exhibitionId, matchedStand?.standNumber || standOptions[0]?.standNumber || "");
+        }
       }
       await tx.exhibitionFormReturn.update({
         where: { id: current.id },
@@ -534,6 +542,22 @@ export class PacketsService {
       const form = await this.vendorForm(tx, user.organizationId, vendorId, formId);
       const current = await this.ensureReturn(tx, user.organizationId, form.id, vendorId);
       if (current.status === "SUBMITTED") throw new ConflictException("This form is already with the reviewer.");
+      if (POWER_ORDER_PACKET_NAME.test(form.name) && current.status !== "REUPLOAD") {
+        await this.assertStandPowerStillOpen(tx, user.organizationId, vendorId, form.exhibitionId, label);
+        const standKey = normalizeStandKey(label);
+        const extras = await tx.exhibitionFormFile.findMany({
+          where: { organizationId: user.organizationId, returnId: current.id },
+          select: { name: true, filename: true },
+        });
+        const alreadyListed = Boolean(
+          standKey &&
+            ((current.filename && filenameMentionsStand(current.filename, standKey)) ||
+              extras.some((file) => filenameMentionsStand(file.filename, standKey) || filenameMentionsStand(file.name, standKey))),
+        );
+        if (alreadyListed) {
+          throw new ConflictException("This electric power requirement was already uploaded and cannot be replaced.");
+        }
+      }
       await tx.exhibitionFormFile.create({
         data: {
           organizationId: user.organizationId,
@@ -1282,6 +1306,228 @@ export class PacketsService {
         fieldId: field.id,
         newValue: { filename: file.filename, assignmentId: assignment.id, source: "power-order-packet" },
       });
+    }
+  }
+
+  /** Copy this contractor's stand-form power upload onto an empty power packet so the card stays locked. */
+  private async syncVendorPowerPacket(tx: Tx, organizationId: string, vendorId: string) {
+    const forms = await tx.exhibitionForm.findMany({
+      where: {
+        organizationId,
+        exhibition: { vendors: { some: { vendorId } } },
+        NOT: HIDDEN_PACKET_FORM,
+      },
+      select: { id: true, name: true, exhibitionId: true },
+    });
+    const powerForms = forms.filter((form) => POWER_ORDER_PACKET_NAME.test(form.name));
+    if (!powerForms.length) return;
+
+    const assignments = await tx.formAssignment.findMany({
+      where: { organizationId, vendorId, status: { not: "REVOKED" } },
+      select: {
+        id: true,
+        exhibitionId: true,
+        formVersion: { select: { schema: true } },
+        documents: {
+          where: { deletedAt: null, status: "AVAILABLE" },
+          orderBy: { updatedAt: "desc" },
+          select: {
+            fieldId: true,
+            updatedAt: true,
+            versions: {
+              orderBy: { versionNumber: "desc" },
+              take: 1,
+              select: { filename: true, storageKey: true, mimeType: true, sizeBytes: true, checksum: true, createdAt: true },
+            },
+          },
+        },
+      },
+    });
+
+    for (const powerForm of powerForms) {
+      const current = await tx.exhibitionFormReturn.findFirst({
+        where: { organizationId, exhibitionFormId: powerForm.id, vendorId },
+        select: { id: true, filename: true, storageKey: true },
+      });
+      if (current?.filename && current.storageKey) continue;
+
+      const upload = assignments
+        .filter((assignment) => assignment.exhibitionId === powerForm.exhibitionId)
+        .flatMap((assignment) => {
+          const parsed = formSchemaDefinition.safeParse(assignment.formVersion.schema);
+          if (!parsed.success) return [];
+          const fieldIds = new Set(parsed.data.fields.filter((field) => ELECTRIC_ORDER_FIELD_KEYS.has(field.key)).map((field) => field.id));
+          return assignment.documents
+            .filter((document) => document.fieldId && fieldIds.has(document.fieldId) && document.versions[0]?.storageKey)
+            .map((document) => ({ file: document.versions[0]!, updatedAt: document.versions[0]!.createdAt || document.updatedAt }));
+        })
+        .sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime())[0];
+      if (!upload?.file.storageKey || !upload.file.filename) continue;
+
+      const data = {
+        storageKey: upload.file.storageKey,
+        filename: upload.file.filename,
+        mimeType: upload.file.mimeType || "application/pdf",
+        sizeBytes: upload.file.sizeBytes,
+        checksum: upload.file.checksum,
+        uploadedAt: upload.updatedAt,
+        submittedAt: upload.updatedAt,
+        status: "SUBMITTED" as const,
+      };
+      if (current) await tx.exhibitionFormReturn.update({ where: { id: current.id }, data });
+      else {
+        await tx.exhibitionFormReturn.create({
+          data: { organizationId, exhibitionFormId: powerForm.id, vendorId, ...data },
+        });
+      }
+    }
+  }
+
+  /**
+   * After an organizer removes a stand's electric power requirement, clear that packet file
+   * and reopen the packet so the contractor can upload again. No mail is sent here.
+   */
+  async reopenPowerOrdersAfterRemoval(
+    tx: Tx,
+    input: {
+      organizationId: string;
+      vendorId: string;
+      exhibitionId: string;
+      standNumber: string;
+      storageKeys: string[];
+    },
+  ) {
+    const forms = await tx.exhibitionForm.findMany({
+      where: {
+        organizationId: input.organizationId,
+        exhibitionId: input.exhibitionId,
+        NOT: HIDDEN_PACKET_FORM,
+      },
+      select: { id: true, name: true },
+    });
+    const powerFormIds = forms.filter((form) => POWER_ORDER_PACKET_NAME.test(form.name)).map((form) => form.id);
+    if (!powerFormIds.length) return;
+
+    const returns = await tx.exhibitionFormReturn.findMany({
+      where: {
+        organizationId: input.organizationId,
+        vendorId: input.vendorId,
+        exhibitionFormId: { in: powerFormIds },
+      },
+      include: {
+        files: true,
+        vendor: {
+          select: {
+            standNumber: true,
+            sponsorCompanyName: true,
+            stands: { select: { standNumber: true, sponsorCompanyName: true } },
+          },
+        },
+      },
+    });
+    const removedKeys = new Set(input.storageKeys.filter(Boolean));
+    const standKey = normalizeStandKey(input.standNumber);
+
+    for (const row of returns) {
+      const stands = row.vendor.stands.length
+        ? row.vendor.stands
+        : [{ standNumber: row.vendor.standNumber || input.standNumber, sponsorCompanyName: row.vendor.sponsorCompanyName || "" }];
+      const primaryMatch = row.filename ? matchStandFromFilename(row.filename, stands) : null;
+      const primaryCoversStand = Boolean(
+        row.storageKey &&
+          row.filename &&
+          ((standKey && primaryMatch && normalizeStandKey(primaryMatch.standNumber) === standKey) ||
+            (standKey && filenameMentionsStand(row.filename, standKey)) ||
+            (!primaryMatch && stands.length <= 1) ||
+            removedKeys.has(row.storageKey)),
+      );
+      const extraIds = row.files
+        .filter((file) => {
+          if (removedKeys.has(file.storageKey)) return true;
+          if (!standKey) return false;
+          const matched = matchStandFromFilename(file.filename, stands) || matchStandFromFilename(file.name, stands);
+          return Boolean(
+            (matched && normalizeStandKey(matched.standNumber) === standKey) ||
+              filenameMentionsStand(file.filename, standKey) ||
+              filenameMentionsStand(file.name, standKey),
+          );
+        })
+        .map((file) => file.id);
+
+      if (!primaryCoversStand && !extraIds.length) continue;
+
+      if (extraIds.length) {
+        await tx.exhibitionFormFile.deleteMany({
+          where: { organizationId: input.organizationId, id: { in: extraIds } },
+        });
+      }
+      await tx.exhibitionFormReturn.update({
+        where: { id: row.id },
+        data: {
+          status: "AWAITING",
+          submittedAt: null,
+          requestedAt: null,
+          adminNote: "",
+          ...(primaryCoversStand
+            ? {
+                storageKey: "",
+                filename: "",
+                mimeType: "",
+                sizeBytes: 0,
+                checksum: "",
+                uploadedAt: null,
+              }
+            : {}),
+        },
+      });
+    }
+  }
+
+  private async assertStandPowerStillOpen(
+    tx: Tx,
+    organizationId: string,
+    vendorId: string,
+    exhibitionId: string,
+    standNumber: string,
+  ) {
+    const assignments = await tx.formAssignment.findMany({
+      where: {
+        organizationId,
+        vendorId,
+        exhibitionId,
+        status: { not: "REVOKED" },
+      },
+      select: {
+        id: true,
+        vendorStand: { select: { standNumber: true } },
+        vendor: { select: { standNumber: true } },
+        formVersion: { select: { schema: true } },
+      },
+    });
+    const standKey = normalizeStandKey(standNumber);
+    const matching = assignments.filter((assignment) => {
+      const assignmentStand = assignment.vendorStand?.standNumber || assignment.vendor.standNumber || "";
+      if (!standKey) return assignments.length <= 1;
+      return normalizeStandKey(assignmentStand) === standKey || (!assignment.vendorStand && assignments.length <= 1);
+    });
+    for (const assignment of matching) {
+      const parsed = formSchemaDefinition.safeParse(assignment.formVersion.schema);
+      if (!parsed.success) continue;
+      const fieldIds = parsed.data.fields.filter((field) => ELECTRIC_ORDER_FIELD_KEYS.has(field.key)).map((field) => field.id);
+      if (!fieldIds.length) continue;
+      const existing = await tx.document.findFirst({
+        where: {
+          organizationId,
+          assignmentId: assignment.id,
+          fieldId: { in: fieldIds },
+          status: "AVAILABLE",
+          deletedAt: null,
+        },
+        select: { id: true },
+      });
+      if (existing) {
+        throw new ConflictException("This electric power requirement was already uploaded and cannot be replaced.");
+      }
     }
   }
 

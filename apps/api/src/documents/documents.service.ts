@@ -1,6 +1,6 @@
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
-import { ADDRESS_PDF_KEY, addressPdfRequiredForStands, canCompleteMissingFields, fieldAnswers, formSchemaDefinition, normalizeStandKey, standFileDownloadFilename, type AssignmentStatus } from "@vmp/shared";
+import { ADDRESS_PDF_KEY, addressPdfRequiredForStands, canCompleteMissingFields, fieldAnswers, formSchemaDefinition, isElectricPowerOrderField, normalizeStandKey, standFileDownloadFilename, type AssignmentStatus } from "@vmp/shared";
 import { z } from "zod";
 import type { AuthContext } from "../common/auth";
 import { ACTIVE_CONTRACTOR } from "../common/active-vendor";
@@ -106,6 +106,26 @@ export class DocumentsService {
               : {};
             const answer = fieldAnswers(schema, values).find((item) => item.id === field.id);
             if (!answer || answer.filled) throw new ConflictException("This file was already submitted and cannot be replaced.");
+          }
+          if (user.vendorId && isElectricPowerOrderField(field)) {
+            const correctionAllowsReplace =
+              assignment.status === "CORRECTION_REQUESTED" &&
+              Boolean(assignment.submission?.corrections.some((correction) => correction.fields.some((item) => item.fieldId === field.id)));
+            if (!correctionAllowsReplace) {
+              const existingPower = await tx.document.findFirst({
+                where: {
+                  organizationId: user.organizationId,
+                  assignmentId: assignment.id,
+                  fieldId: field.id,
+                  status: "AVAILABLE",
+                  deletedAt: null,
+                },
+                select: { id: true },
+              });
+              if (existingPower) {
+                throw new ConflictException("This electric power requirement was already uploaded and cannot be replaced.");
+              }
+            }
           }
           if (field.type === "image" && !mimeType.startsWith("image/")) throw new ConflictException(`${field.label} must be an image.`);
           if (field.file?.accept?.length && !fileMatchesAccept(field.file.accept, filename, mimeType)) {

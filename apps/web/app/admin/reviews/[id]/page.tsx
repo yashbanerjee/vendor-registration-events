@@ -265,7 +265,7 @@ export default function ReviewDetailPage() {
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
         <div className="grid min-w-0 gap-4">
           {reviewable ? <p className="text-sm text-muted">Each answer is shown below. Mark a field that needs a change and write a comment on that field. The vendor gets one email with every marked field and its comment.</p> : null}
-          {canEditDocuments ? <p className="text-sm text-muted">Remove a text field or a file, or upload a replacement, then Save. The contractor and the review team are emailed. The email includes any text that was removed. A removed answer or file must be filled again by the contractor.</p> : null}
+          {canEditDocuments ? <p className="text-sm text-muted">Remove a text field or a file, or upload a replacement, then Save. The contractor and the review team are emailed. The email includes any text that was removed. A removed answer or file must be filled again by the contractor. After an electric power requirement is removed, the contractor can upload it again.</p> : null}
           <AnswerList
             schema={review.form.schema}
             values={review.values}

@@ -120,7 +120,7 @@ function MasterForm() {
             </h2>
             <p className="mt-1 text-sm text-muted">
               {pdfForms.every(isPowerPacket)
-                ? "Download the blank Electrical Power Supply Order, fill it in, upload the completed file, then Send."
+                ? "Download the blank Electrical Power Supply Order, fill it in, upload the completed file, then Send. After upload, the file stays locked unless the organizer removes it."
                 : "Download the blank PDF, fill it in, upload the completed file, then Send."}
             </p>
           </div>

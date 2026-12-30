@@ -5,5 +5,6 @@ import { PacketsService } from "./packets.service";
 @Module({
   controllers: [PacketsController],
   providers: [PacketsService],
+  exports: [PacketsService],
 })
 export class PacketsModule {}
