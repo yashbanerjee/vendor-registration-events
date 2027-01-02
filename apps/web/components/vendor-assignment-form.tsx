@@ -381,7 +381,7 @@ export function VendorAssignmentForm({
         if (typeof value === "object") return Boolean((value as { documentId?: string }).documentId) || Object.keys(value as object).length > 0;
         return true;
       })) {
-        throw new Error("Fill at least one empty field before submitting.");
+        throw new Error("Fill at least one removed field before submitting.");
       }
       return api<{ data: VendorAssignment }>(`/assignments/${assignment.id}/submit`, {
         method: "POST",
@@ -492,7 +492,7 @@ export function VendorAssignmentForm({
         <ErrorNote message={error} />
         <Notice message={message} />
         {completingMissing ? (
-          <Alert><AlertDescription>Some answers are still empty. Fill only those questions, then submit again. Answers you already sent stay locked.</AlertDescription></Alert>
+          <Alert><AlertDescription>The organizer removed some answers. Fill only those questions, then submit again. Other answers stay locked.</AlertDescription></Alert>
         ) : assignment.status === "SUBMITTED_PENDING_REVIEW" || assignment.status === "RESUBMITTED_PENDING_REVIEW" || (assignment.status === "APPROVED" && !completingMissing) ? (
           <Alert><AlertDescription>Sent. The organizer will look at it.</AlertDescription></Alert>
         ) : null}

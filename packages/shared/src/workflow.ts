@@ -44,7 +44,7 @@ export function canVendorEdit(status: AssignmentStatus): boolean {
   return status === "INVITED" || status === "IN_PROGRESS" || status === "CORRECTION_REQUESTED" || status === "EXPIRED";
 }
 
-/** Already-submitted forms stay locked except for answers the contractor never filled. */
+/** Already-submitted forms stay locked except for answers the organizer later cleared. */
 export function canCompleteMissingFields(status: AssignmentStatus): boolean {
   return status === "SUBMITTED_PENDING_REVIEW" || status === "RESUBMITTED_PENDING_REVIEW" || status === "APPROVED";
 }

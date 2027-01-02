@@ -46,14 +46,17 @@ function MasterForm() {
     const addressPdf = assignment.form.schema.fields.find((field) => field.key === "address_pdf");
     if (!address && !vat && !addressPdf?.required) return false;
     const values = assignment.values ?? {};
-    const addressMissing = address && (typeof values[address.id] !== "string" || !String(values[address.id]).trim());
+    const editable = new Set(assignment.editableFieldIds);
+    const stillOpen = ["INVITED", "IN_PROGRESS", "EXPIRED"].includes(assignment.status);
+    const addressMissing = Boolean(address && (typeof values[address.id] !== "string" || !String(values[address.id]).trim()) && (stillOpen || editable.has(address.id)));
     const vatValue = vat ? values[vat.id] : null;
     const vatMissing =
-      vat && !(vatValue && typeof vatValue === "object" && !Array.isArray(vatValue) && (vatValue as { documentId?: string }).documentId);
+      Boolean(vat && !(vatValue && typeof vatValue === "object" && !Array.isArray(vatValue) && (vatValue as { documentId?: string }).documentId) && (stillOpen || (vat && editable.has(vat.id))));
     const addressPdfValue = addressPdf ? values[addressPdf.id] : null;
     const addressPdfMissing =
       Boolean(addressPdf?.required) &&
-      !(addressPdfValue && typeof addressPdfValue === "object" && !Array.isArray(addressPdfValue) && (addressPdfValue as { documentId?: string }).documentId);
+      !(addressPdfValue && typeof addressPdfValue === "object" && !Array.isArray(addressPdfValue) && (addressPdfValue as { documentId?: string }).documentId) &&
+      (stillOpen || Boolean(addressPdf && editable.has(addressPdf.id)));
     return Boolean(addressMissing || vatMissing || addressPdfMissing);
   });
 
@@ -220,7 +223,7 @@ function FormCard({ assignment }: { assignment: VendorAssignment }) {
         <p className="mt-3 text-sm text-[var(--badge-warning-fg)]">{corrections === 1 ? "1 question needs a change." : `${corrections} questions need a change.`}</p>
       ) : null}
       {canContinue && (assignment.status === "SUBMITTED_PENDING_REVIEW" || assignment.status === "RESUBMITTED_PENDING_REVIEW" || assignment.status === "APPROVED") ? (
-        <p className="mt-3 text-sm text-muted">Some answers are still empty. Open the form, fill those questions, then submit again.</p>
+        <p className="mt-3 text-sm text-muted">The organizer removed some answers. Open the form, fill those questions, then submit again.</p>
       ) : assignment.status === "SUBMITTED_PENDING_REVIEW" || assignment.status === "RESUBMITTED_PENDING_REVIEW" || assignment.status === "APPROVED" ? (
         <p className="mt-3 text-sm text-muted">Sent{assignment.submittedAt ? ` ${formatDate(assignment.submittedAt)}` : ""}. The organizer will look at it.</p>
       ) : null}

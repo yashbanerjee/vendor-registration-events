@@ -55,6 +55,11 @@ function fieldByKey(assignment: VendorAssignment, key: string) {
   return assignment.form.schema.fields.find((field) => field.key === key) ?? null;
 }
 
+function fieldStillOpen(assignment: VendorAssignment, fieldId: string) {
+  if (["INVITED", "IN_PROGRESS", "EXPIRED"].includes(assignment.status)) return true;
+  return assignment.editableFieldIds.includes(fieldId);
+}
+
 function assignmentNeedsCompliance(assignment: VendorAssignment) {
   if (!OPEN_STATUSES.has(assignment.status)) return false;
   const address = fieldByKey(assignment, ADDRESS_KEY);
@@ -62,9 +67,9 @@ function assignmentNeedsCompliance(assignment: VendorAssignment) {
   const addressPdf = fieldByKey(assignment, ADDRESS_PDF_KEY);
   if (!address && !vat && !addressPdf?.required) return false;
   const values = assignment.values ?? {};
-  if (address && isBlankText(values[address.id])) return true;
-  if (vat && !hasDocument(values[vat.id])) return true;
-  if (addressPdf?.required && !hasDocument(values[addressPdf.id])) return true;
+  if (address && isBlankText(values[address.id]) && fieldStillOpen(assignment, address.id)) return true;
+  if (vat && !hasDocument(values[vat.id]) && fieldStillOpen(assignment, vat.id)) return true;
+  if (addressPdf?.required && !hasDocument(values[addressPdf.id]) && fieldStillOpen(assignment, addressPdf.id)) return true;
   return false;
 }
 

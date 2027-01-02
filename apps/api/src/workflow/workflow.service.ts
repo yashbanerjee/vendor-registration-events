@@ -15,6 +15,7 @@ import {
   isElectricPowerOrderField,
   isReviewable,
   lockedUploadedPowerFieldIds,
+  organizerReopenedFieldIds,
   toCsv,
   unfilledFieldIds,
   validateSubmission,
@@ -30,7 +31,9 @@ import { decodeCursor, encodeCursor } from "../common/http";
 import {
   chooseLockRevision,
   fileEntries,
+  formBaselines,
   formLockBaseline,
+  pickSubmitBaseline,
   revisionValues,
   staffIdsForRevisions,
 } from "../common/form-baseline";
@@ -263,7 +266,10 @@ export class WorkflowService {
     const page = rows.found.slice(0, limit);
     const last = page.at(-1);
     return {
-      data: page.map((row) => this.present(row, Boolean(user.vendorId), rows.latestFiles, rows.baselines.get(row.id))),
+      data: page.map((row) => {
+        const baselines = rows.baselines.get(row.id);
+        return this.present(row, Boolean(user.vendorId), rows.latestFiles, baselines?.lock, baselines?.submitted);
+      }),
       nextCursor: rows.found.length > limit && last ? encodeCursor(last.createdAt, last.id) : null,
     };
   }
@@ -277,7 +283,9 @@ export class WorkflowService {
         await this.markAssignmentRead(tx, user, assignment.id, assignment.updatedAt);
       }
       const latestFiles = await latestDocumentsByAssignmentField(tx, user.organizationId, [assignment.id]);
-      const baseline = await this.baselineValues(tx, assignment);
+      const baselines = assignment.submission
+        ? await formBaselines(tx, assignment.submission.id, assignment.submittedAt)
+        : { lock: {}, submitted: {} };
       const staffFiles = !user.vendorId && user.permissions.includes("documents.read");
       const retired = staffFiles
         ? await tx.document.findMany({
@@ -319,11 +327,11 @@ export class WorkflowService {
             },
           })
         : [];
-      return { assignment, latestFiles, baseline, retired, previous, renderFields };
+      return { assignment, latestFiles, baseline: baselines.lock, submitted: baselines.submitted, retired, previous, renderFields };
     }, { timeout: 25_000, maxWait: 10_000 });
     return {
       data: {
-        ...this.present(row.assignment, Boolean(user.vendorId), row.latestFiles, row.baseline),
+        ...this.present(row.assignment, Boolean(user.vendorId), row.latestFiles, row.baseline, row.submitted),
         unread: false,
         ...(user.vendorId
           ? {}
@@ -876,7 +884,7 @@ export class WorkflowService {
       await this.adoptLatestPublished(tx, assignment);
       this.assertVendorActor(user, assignment.vendorId);
       const completing = canCompleteMissingFields(assignment.status as AssignmentStatus);
-      // Past deadline / correction requests must not block completing required details (address, VAT, etc.).
+      // Submitted forms stay locked except for answers the organizer cleared.
       if (!canVendorEdit(assignment.status as AssignmentStatus) && !completing) {
         throw new ConflictException("This form is not open for editing.");
       }
@@ -910,8 +918,8 @@ export class WorkflowService {
       );
       if (completing) {
         const baseline = withLiveStandAnswers(draftSchema, vendorDetails, await this.baselineValues(tx, assignment));
-        const editable = new Set(unfilledFieldIds(draftSchema, baseline));
-        if (!editable.size) throw new ConflictException("Every field on this form is already filled.");
+        const editable = new Set(await this.reopenedFieldIds(tx, assignment, draftSchema, vendorDetails));
+        if (!editable.size) throw new ConflictException("This form is not open for editing.");
         for (const field of providedDetailFields(draftSchema, vendorDetails)) {
           const live = withLiveStandAnswers(draftSchema, vendorDetails, {});
           if (live[field.id] === undefined) delete draftValues[field.id];
@@ -923,6 +931,31 @@ export class WorkflowService {
           next: draftValues,
           editableFieldIds: editable,
         });
+      } else if (assignment.status === "CORRECTION_REQUESTED") {
+        const baseline = withLiveStandAnswers(draftSchema, vendorDetails, await this.baselineValues(tx, assignment));
+        const open = assignment.submission?.corrections.find((correction) => correction.status === "OPEN");
+        const editable = new Set([
+          ...(open?.fields.map((field) => field.fieldId) ?? []),
+          ...(await this.reopenedFieldIds(tx, assignment, draftSchema, vendorDetails)),
+        ]);
+        for (const field of providedDetailFields(draftSchema, vendorDetails)) {
+          if (editable.has(field.id)) continue;
+          const live = withLiveStandAnswers(draftSchema, vendorDetails, {});
+          if (live[field.id] === undefined) delete draftValues[field.id];
+          else draftValues[field.id] = live[field.id];
+        }
+        assertLockedFieldsUnchanged({
+          fields: draftSchema.fields,
+          previous: withLatestFileAnswers(draftSchema, baseline, latestFiles, assignment.id),
+          next: draftValues,
+          editableFieldIds: editable,
+        });
+        this.assertUploadedPowerUnchanged(
+          draftSchema,
+          withLatestFileAnswers(draftSchema, withLiveStandAnswers(draftSchema, vendorDetails, previous), latestFiles, assignment.id),
+          draftValues,
+          assignment,
+        );
       } else {
         this.assertUploadedPowerUnchanged(
           draftSchema,
@@ -978,8 +1011,8 @@ export class WorkflowService {
       const skipFieldIds = new Set(providedDetailFields(schema, vendorDetails).map((field) => field.id));
       if (completing) {
         const baseline = withLiveStandAnswers(schema, vendorDetails, await this.baselineValues(tx, assignment));
-        const editable = new Set(unfilledFieldIds(schema, baseline));
-        if (!editable.size) throw new ConflictException("Every field on this form is already filled.");
+        const editable = new Set(await this.reopenedFieldIds(tx, assignment, schema, vendorDetails));
+        if (!editable.size) throw new ConflictException("This form is not open for editing.");
         for (const field of providedDetailFields(schema, vendorDetails)) {
           if (editable.has(field.id)) continue;
           const live = withLiveStandAnswers(schema, vendorDetails, {});
@@ -1004,7 +1037,7 @@ export class WorkflowService {
         const baseline = withLiveStandAnswers(schema, vendorDetails, Object.keys(submitted).length ? submitted : previous);
         const editable = new Set([
           ...open.fields.map((field) => field.fieldId),
-          ...unfilledFieldIds(schema, baseline),
+          ...(await this.reopenedFieldIds(tx, assignment, schema, vendorDetails)),
         ]);
         for (const field of providedDetailFields(schema, vendorDetails)) {
           if (editable.has(field.id)) continue;
@@ -2416,11 +2449,26 @@ export class WorkflowService {
     return formLockBaseline(tx, assignment.submission.id, assignment.submittedAt);
   }
 
+  private async reopenedFieldIds(
+    tx: Tx,
+    assignment: { id: string; submittedAt: Date | null; submission: { id: string } | null },
+    schema: FormSchemaDefinition,
+    vendorDetails: { stands: { standNumber: string; sponsorCompanyName: string }[] },
+  ) {
+    if (!assignment.submission) return [];
+    const baselines = await formBaselines(tx, assignment.submission.id, assignment.submittedAt);
+    return organizerReopenedFieldIds(
+      schema,
+      withLiveStandAnswers(schema, vendorDetails, baselines.submitted),
+      withLiveStandAnswers(schema, vendorDetails, baselines.lock),
+    );
+  }
+
   private async baselineMap(
     tx: Tx,
     assignments: { id: string; status: string; submittedAt: Date | null; submission: { id: string } | null }[],
   ) {
-    const result = new Map<string, Record<string, unknown>>();
+    const result = new Map<string, { lock: Record<string, unknown>; submitted: Record<string, unknown> }>();
     const relevant = assignments.filter((assignment) =>
       assignment.submission &&
       (canCompleteMissingFields(assignment.status as AssignmentStatus) || assignment.status === "CORRECTION_REQUESTED"),
@@ -2439,8 +2487,11 @@ export class WorkflowService {
       bySubmission.set(revision.submissionId, list);
     }
     for (const assignment of relevant) {
-      const chosen = chooseLockRevision(bySubmission.get(assignment.submission!.id) ?? [], assignment.submittedAt, staffIds);
-      result.set(assignment.id, revisionValues(chosen?.data));
+      const submissionRevisions = bySubmission.get(assignment.submission!.id) ?? [];
+      result.set(assignment.id, {
+        lock: revisionValues(chooseLockRevision(submissionRevisions, assignment.submittedAt, staffIds)?.data),
+        submitted: revisionValues(pickSubmitBaseline(submissionRevisions, assignment.submittedAt)?.data),
+      });
     }
     return result;
   }
@@ -2450,6 +2501,7 @@ export class WorkflowService {
     vendorView: boolean,
     latestFiles?: Awaited<ReturnType<typeof latestDocumentsByAssignmentField>>,
     baselineValues?: Record<string, unknown>,
+    submittedValues?: Record<string, unknown>,
   ) {
     const fullSchema = this.formSchemaFor(assignment);
     const standDetails = { stands: this.assignmentStands(assignment) };
@@ -2463,25 +2515,26 @@ export class WorkflowService {
     const values = latestFiles
       ? withLatestFileAnswers(fullSchema, withStands, latestFiles, assignment.id)
       : withStands;
-    // Missing answers are judged from the saved revision, not from a newer upload overlay,
-    // so a file uploaded for an empty field stays editable until the contractor submits.
-    const missingFieldIds = unfilledFieldIds(
+    // After submit, only answers the organizer cleared stay open. Fields the contractor never submitted stay locked.
+    const lockValues = withLiveStandAnswers(
       schema,
-      withLiveStandAnswers(
-        schema,
-        standDetails,
-        canCompleteMissingFields(assignment.status as AssignmentStatus) || assignment.status === "CORRECTION_REQUESTED"
-          ? (baselineValues ?? rawValues)
-          : rawValues,
-      ),
+      standDetails,
+      canCompleteMissingFields(assignment.status as AssignmentStatus) || assignment.status === "CORRECTION_REQUESTED"
+        ? (baselineValues ?? rawValues)
+        : rawValues,
     );
+    const submittedBaseline = withLiveStandAnswers(schema, standDetails, submittedValues ?? baselineValues ?? rawValues);
+    const reopenedFieldIds =
+      canCompleteMissingFields(assignment.status as AssignmentStatus) || assignment.status === "CORRECTION_REQUESTED"
+        ? organizerReopenedFieldIds(schema, submittedBaseline, lockValues)
+        : [];
     const openEditableFieldIds =
       assignment.status === "CORRECTION_REQUESTED"
-        ? [...new Set([...(open?.fields.map((field) => field.fieldId) ?? []), ...missingFieldIds])]
+        ? [...new Set([...(open?.fields.map((field) => field.fieldId) ?? []), ...reopenedFieldIds])]
         : assignment.status === "INVITED" || assignment.status === "IN_PROGRESS" || assignment.status === "EXPIRED"
           ? schema.fields.filter((field) => field.type !== "heading" && field.type !== "info").map((field) => field.id)
           : canCompleteMissingFields(assignment.status as AssignmentStatus)
-            ? missingFieldIds
+            ? reopenedFieldIds
             : [];
     const lockedPowerFieldIds = vendorView
       ? lockedUploadedPowerFieldIds(

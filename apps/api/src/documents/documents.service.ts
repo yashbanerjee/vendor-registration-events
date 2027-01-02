@@ -1,6 +1,6 @@
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
-import { ADDRESS_PDF_KEY, addressPdfRequiredForStands, canCompleteMissingFields, fieldAnswers, formSchemaDefinition, isElectricPowerOrderField, normalizeStandKey, standFileDownloadFilename, type AssignmentStatus } from "@vmp/shared";
+import { ADDRESS_PDF_KEY, addressPdfRequiredForStands, canCompleteMissingFields, fieldAnswers, formSchemaDefinition, isElectricPowerOrderField, normalizeStandKey, organizerReopenedFieldIds, standFileDownloadFilename, type AssignmentStatus } from "@vmp/shared";
 import { z } from "zod";
 import type { AuthContext } from "../common/auth";
 import { ACTIVE_CONTRACTOR } from "../common/active-vendor";
@@ -12,7 +12,7 @@ import { composeEmailTemplate } from "../jobs/email-catalog";
 import { effectiveSettings, parseStored } from "../platform/org-settings";
 import { TenantService, type Tx } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
-import { formLockBaseline } from "../common/form-baseline";
+import { formBaselines } from "../common/form-baseline";
 import { assignmentsWithRemovedVerifiedDesign, verifiedDesignDocuments } from "./verified-designs";
 import { ADDED_FILE_CATEGORY, RETIRED_FILE_PREFIX, retiredFileCategory, currentUploadSet, onlyCurrentUploads, previousUploadSet, resolveLatestDocumentId, supersededDocumentIds } from "../common/latest-files";
 import { cellText } from "../platform/review-export";
@@ -87,7 +87,7 @@ export class DocumentsService {
         if (!assignment) throw new NotFoundException();
         // Same edit window as draft save: invited / in progress / expired / correction requested
         // (so the National Address + VAT popup can upload while a correction is open).
-        // Submitted forms can still receive a file for a field that was left empty.
+        // After submit, a file can be uploaded only for an answer the organizer cleared.
         const completingMissing = canCompleteMissingFields(assignment.status as AssignmentStatus);
         const openForUpload =
           assignment.status === "INVITED" ||
@@ -100,12 +100,19 @@ export class DocumentsService {
           const schema = formSchemaDefinition.parse(assignment.formVersion.schema);
           const field = schema.fields.find((item) => item.id === fields.fieldId);
           if (!field || !["file", "files", "image", "reupload"].includes(field.type)) throw new ConflictException("That field does not accept files.");
-          if (user.vendorId && completingMissing) {
-            const values = assignment.submission
-              ? await formLockBaseline(tx, assignment.submission.id, assignment.submittedAt)
-              : {};
-            const answer = fieldAnswers(schema, values).find((item) => item.id === field.id);
-            if (!answer || answer.filled) throw new ConflictException("This file was already submitted and cannot be replaced.");
+          if (user.vendorId && (completingMissing || assignment.status === "CORRECTION_REQUESTED")) {
+            const baselines = assignment.submission
+              ? await formBaselines(tx, assignment.submission.id, assignment.submittedAt)
+              : { lock: {}, submitted: {} };
+            const reopened = new Set(organizerReopenedFieldIds(schema, baselines.submitted, baselines.lock));
+            const correctionFieldIds = assignment.status === "CORRECTION_REQUESTED"
+              ? (assignment.submission?.corrections.flatMap((correction) => correction.fields.map((item) => item.fieldId)) ?? [])
+              : [];
+            if (!correctionFieldIds.includes(field.id) && !reopened.has(field.id)) {
+              const answer = fieldAnswers(schema, baselines.lock).find((item) => item.id === field.id);
+              if (!answer?.filled) throw new ConflictException("This field was not submitted and cannot be updated.");
+              throw new ConflictException("This file was already submitted and cannot be replaced.");
+            }
           }
           if (user.vendorId && isElectricPowerOrderField(field)) {
             const correctionAllowsReplace =

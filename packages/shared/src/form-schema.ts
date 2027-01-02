@@ -239,6 +239,19 @@ export function unfilledFieldIds(schema: FormSchemaDefinition, values: Record<st
   return fieldAnswers(schema, values).filter((answer) => !answer.filled).map((answer) => answer.id);
 }
 
+/**
+ * Fields the contractor already submitted, then the organizer cleared.
+ * Answers the contractor never submitted stay locked after the form is sent.
+ */
+export function organizerReopenedFieldIds(
+  schema: FormSchemaDefinition,
+  submittedValues: Record<string, unknown>,
+  currentValues: Record<string, unknown>,
+): string[] {
+  const filledAtSubmit = new Set(fieldAnswers(schema, submittedValues).filter((answer) => answer.filled).map((answer) => answer.id));
+  return unfilledFieldIds(schema, currentValues).filter((fieldId) => filledAtSubmit.has(fieldId));
+}
+
 /** Answerable fields on a form, and whether the current answers include a value for each one. */
 export function fieldAnswers(schema: FormSchemaDefinition, values: Record<string, unknown>): FieldAnswer[] {
   const byId = new Map<string, FormField>();

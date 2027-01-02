@@ -67,12 +67,23 @@ export async function staffIdsForRevisions(tx: Tx, revisions: { createdById: str
   return new Set(staff.map((user) => user.id));
 }
 
-export async function formLockBaseline(tx: Tx, submissionId: string, submittedAt: Date | null) {
+export async function formBaselines(tx: Tx, submissionId: string, submittedAt: Date | null) {
   const revisions = await tx.submissionRevision.findMany({
     where: { submissionId },
     orderBy: { revisionNumber: "asc" },
     select: { data: true, createdAt: true, revisionNumber: true, createdById: true },
   });
   const staffIds = await staffIdsForRevisions(tx, revisions);
-  return revisionValues(chooseLockRevision(revisions, submittedAt, staffIds)?.data);
+  return {
+    lock: revisionValues(chooseLockRevision(revisions, submittedAt, staffIds)?.data),
+    submitted: revisionValues(pickSubmitBaseline(revisions, submittedAt)?.data),
+  };
+}
+
+export async function formLockBaseline(tx: Tx, submissionId: string, submittedAt: Date | null) {
+  return (await formBaselines(tx, submissionId, submittedAt)).lock;
+}
+
+export async function formSubmitBaseline(tx: Tx, submissionId: string, submittedAt: Date | null) {
+  return (await formBaselines(tx, submissionId, submittedAt)).submitted;
 }

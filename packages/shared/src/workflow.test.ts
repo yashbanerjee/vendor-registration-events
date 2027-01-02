@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assertTransition, WorkflowError } from "./workflow";
-import { ADDRESS_PDF_KEY, assertLockedFieldsUnchanged, collectDocumentIds, fieldAnswers, formSchemaDefinition, LockedFieldError, stripUnknownAnswers, unfilledFieldIds, validateSubmission, withAddressPdfRequirement } from "./form-schema";
+import { ADDRESS_PDF_KEY, assertLockedFieldsUnchanged, collectDocumentIds, fieldAnswers, formSchemaDefinition, LockedFieldError, organizerReopenedFieldIds, stripUnknownAnswers, unfilledFieldIds, validateSubmission, withAddressPdfRequirement } from "./form-schema";
 import { escapeSpreadsheetCell, toCsv } from "./csv";
 
 const sectionId = "11111111-1111-4111-8111-111111111111";
@@ -110,6 +110,14 @@ test("field answers mark filled and empty inputs", () => {
     { id: notesId, label: "Notes", filled: false, required: false },
   ]);
   assert.deepEqual(unfilledFieldIds(schema, { [companyId]: "Harbor", [boothId]: "  ", [notesId]: "" }), [boothId, notesId]);
+});
+
+test("after submit, only organizer-cleared answers reopen", () => {
+  const submitted = { [companyId]: "Harbor", [boothId]: "A1" };
+  const afterOrganizerClear = { [companyId]: "Harbor" };
+  assert.deepEqual(organizerReopenedFieldIds(schema, submitted, submitted), []);
+  assert.deepEqual(organizerReopenedFieldIds(schema, submitted, afterOrganizerClear), [boothId]);
+  assert.deepEqual(organizerReopenedFieldIds(schema, submitted, { [companyId]: "Harbor", [boothId]: "A1", [notesId]: "" }), []);
 });
 
 test("a download and reupload field requires the vendor file", () => {
